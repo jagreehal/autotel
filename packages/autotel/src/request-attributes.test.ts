@@ -102,7 +102,8 @@ describe('requestCtx attributes on the spans a request starts', () => {
       ],
       { cwd: new URL('..', import.meta.url), timeout: 10_000, stdio: 'pipe' },
     );
-  });
+    // Above the child's 10s: a cold tsx start on a busy CI runner can pass vitest's 5s default.
+  }, 15_000);
 
   it('sees later ancestor tags through an already-started child', async () => {
     await span({ name: 'parent' }, async () => {
