@@ -1,6 +1,6 @@
 {
   "name": "autotel-tanstack",
-  "version": "3.0.11",
+  "version": "4.0.0",
   "description": "OpenTelemetry instrumentation for TanStack Start - automatic tracing for server functions, middleware, and route loaders",
   "type": "module",
   "main": "./dist/index.js",

@@ -1,5 +1,13 @@
 # autotel-adapters
 
+## 3.1.17
+
+### Patch Changes
+
+- Updated dependencies [609819e]
+  - autotel@9.8.0
+  - autotel-edge@7.1.0
+
 ## 3.1.16
 
 ### Patch Changes
