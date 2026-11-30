@@ -795,7 +795,7 @@ All instrumentation follows [OpenTelemetry AWS Semantic Conventions](https://ope
 
 **Lambda:**
 
-- `faas.name`, `faas.version`, `faas.invocation_id`
+- `faas.name`, `faas.version`, `faas.invocation.id`
 - `faas.coldstart`, `faas.trigger`
 - `cloud.provider`, `cloud.region`, `cloud.account.id`
 

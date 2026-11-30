@@ -128,6 +128,8 @@ type FakeResult =
   | { changes: number }
   | FakeColumn[][]
   | FakeExplainResponse
+  // postgres.js resolves to the rows themselves.
+  | FakeExplainResponse['rows']
   | undefined;
 
 /**
@@ -137,7 +139,10 @@ type FakeResult =
  */
 interface FakeTransaction {
   execute: (query: DrizzleQuery) => Promise<FakeResult>;
-  session?: { prepareQuery?: (query: DrizzleQuery) => FakePreparedQuery };
+  session?: {
+    client?: FakeQueryClient;
+    prepareQuery?: (query: DrizzleQuery) => FakePreparedQuery;
+  };
 }
 
 /** The SQL a test handed to a fake driver, however the driver wrapped it. */
@@ -167,9 +172,25 @@ interface FakePreparedQuery {
   query?: DrizzleQuery;
 }
 
+/** A node-postgres Pool: a connection of its own on connect(). */
+interface FakePgPool {
+  totalCount: number;
+  query: () => void;
+  connect: () => Promise<{
+    query: (statement: string) => Promise<FakeResult>;
+    release: () => void;
+  }>;
+}
+
 /** A fake client that answers raw SQL, used for the EXPLAIN tests. */
-interface FakeQueryClient {
-  query: (statement: string, params?: FakeColumn[]) => Promise<FakeResult>;
+type FakeQueryClient =
+  | { query: (statement: string, params?: FakeColumn[]) => Promise<FakeResult> }
+  | FakePostgresJsSql;
+
+/** postgres.js's `sql`: a callable whose raw-SQL method is unsafe(). */
+interface FakePostgresJsSql {
+  (): never;
+  unsafe: (statement: string) => Promise<FakeResult>;
 }
 
 /**
@@ -1490,17 +1511,19 @@ describe('explain inside a transaction', () => {
    */
   function sharedSessionDb(
     connection: { query: (statement: string) => Promise<FakeResult> },
-    $client?: object,
+    $client?: FakePgPool,
   ) {
     const session: any = {
       client: connection,
-      prepareQuery: vi.fn((query: DrizzleQuery): FakePreparedQuery => ({
-        execute: vi.fn(async () =>
-          connection.query(typeof query === 'string' ? query : readSql(query)),
-        ),
-        client: connection as never,
-        query,
-      })),
+      prepareQuery: vi.fn(
+        (query: Exclude<DrizzleQuery, string>): FakePreparedQuery => ({
+          execute: vi.fn(async () => connection.query(readSql(query))),
+          // SAFETY: the instrumentation reads only query() off a prepared
+          // query's client, which this connection provides.
+          client: connection as never,
+          query,
+        }),
+      ),
     };
     session.transaction = vi.fn(
       async (callback: (tx: any) => Promise<FakeResult>) =>
@@ -1664,18 +1687,20 @@ describe('explain keeps every write inside its transaction', () => {
 
   /** drizzle(pgClient): BEGIN, the callback, then COMMIT or ROLLBACK, all
    *  through tx.execute on the session the database was given. */
-  function drizzleShapedDb(connection: {
+  function drizzleTransactionDb(connection: {
     query: (s: string) => Promise<FakeResult>;
   }) {
     const session: any = {
       client: connection,
-      prepareQuery: vi.fn((query: DrizzleQuery): FakePreparedQuery => ({
-        execute: vi.fn(async () =>
-          connection.query(typeof query === 'string' ? query : readSql(query)),
-        ),
-        client: connection as never,
-        query,
-      })),
+      prepareQuery: vi.fn(
+        (query: Exclude<DrizzleQuery, string>): FakePreparedQuery => ({
+          execute: vi.fn(async () => connection.query(readSql(query))),
+          // SAFETY: the instrumentation reads only query() off a prepared
+          // query's client, which this connection provides.
+          client: connection as never,
+          query,
+        }),
+      ),
     };
     const run = (sql: string) =>
       session.prepareQuery({ sql, params: [] }).execute();
@@ -1701,7 +1726,7 @@ describe('explain keeps every write inside its transaction', () => {
 
   it('runs the rollback after every statement the transaction started', async () => {
     const { connection, committed } = persistingConnection();
-    const db = drizzleShapedDb(connection);
+    const db = drizzleTransactionDb(connection);
     instrumentDrizzleClient(
       db,
       testConfig({ dbSystem: 'postgresql', explain: 'plan' }),
@@ -1722,7 +1747,7 @@ describe('explain keeps every write inside its transaction', () => {
 
   it('fails a statement still queued when the transaction ends without it', async () => {
     const { connection, committed } = persistingConnection();
-    const db = drizzleShapedDb(connection);
+    const db = drizzleTransactionDb(connection);
     // A driver with native transactions: BEGIN and ROLLBACK go straight to
     // the connection, never through the instrumented methods.
     db.session.transaction = vi.fn(
@@ -1759,5 +1784,127 @@ describe('explain keeps every write inside its transaction', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(committed).toEqual([]);
+  });
+});
+
+describe('postgres.js', () => {
+  beforeEach(() => {
+    spans.length = 0;
+  });
+
+  const plan = [
+    { 'QUERY PLAN': [{ Plan: { 'Node Type': 'Seq Scan', 'Actual Rows': 3 } }] },
+  ];
+
+  /**
+   * postgres.js's `sql`: a tagged-template function that carries unsafe() for
+   * raw SQL. unsafe() resolves to the rows themselves, not a { rows } result.
+   */
+  function fakeSql(name: string, log: string[]) {
+    return Object.assign(
+      () => {
+        throw new Error('the instrumentation never uses sql as a tag');
+      },
+      {
+        unsafe: vi.fn(async (statement: string) => {
+          log.push(`${name}: ${statement}`);
+          return statement.startsWith('EXPLAIN') ? plan : [];
+        }),
+      },
+    );
+  }
+
+  it('runs EXPLAIN through sql.unsafe and reads the rows it resolves to', async () => {
+    const log: string[] = [];
+    const sql = fakeSql('pool', log);
+    const db = {
+      $client: sql,
+      session: {
+        prepareQuery: vi.fn((_query: DrizzleQuery) => ({
+          execute: vi.fn(async () => []),
+          client: sql,
+        })),
+      },
+    };
+    instrumentDrizzleClient(
+      db,
+      testConfig({ dbSystem: 'postgresql', explain: 'plan' }),
+    );
+
+    await db.session
+      .prepareQuery({ sql: 'select 1 from "t"', params: [] })
+      .execute();
+
+    expect(log).toEqual(['pool: EXPLAIN (FORMAT JSON) select 1 from "t"']);
+    expect(getSpan(0).attributes).toMatchObject({
+      'db.plan.status': 'captured',
+      'db.plan.node': 'Seq Scan',
+    });
+  });
+
+  it("plans a statement in a transaction on a reserved connection, never the transaction's own", async () => {
+    const log: string[] = [];
+    const reserved = Object.assign(fakeSql('reserved', log), {
+      release: vi.fn(),
+    });
+    const pool = Object.assign(fakeSql('pool', log), {
+      reserve: vi.fn(async () => reserved),
+    });
+    const txSql = fakeSql('tx', log);
+    const db = {
+      $client: pool,
+      session: {
+        client: pool,
+        prepareQuery: vi.fn((_query: DrizzleQuery) => ({
+          execute: vi.fn(async () => []),
+          client: pool,
+        })),
+        transaction: vi.fn(
+          async (callback: (tx: FakeTransaction) => Promise<FakeResult>) =>
+            callback({
+              execute: vi.fn(async () => []),
+              session: {
+                client: txSql,
+                prepareQuery: vi.fn((_query: DrizzleQuery) => ({
+                  execute: vi.fn(async () => {
+                    log.push('tx: the application statement');
+                    return [];
+                  }),
+                  client: txSql,
+                })),
+              },
+            }),
+        ),
+      },
+    };
+    instrumentDrizzleClient(
+      db,
+      testConfig({ dbSystem: 'postgresql', explain: 'plan' }),
+    );
+
+    await db.session.transaction(async (tx: any) =>
+      tx.session
+        .prepareQuery({ sql: 'select 1 from "t"', params: [] })
+        .execute(),
+    );
+    await vi.waitFor(() =>
+      expect(
+        spans.some((span) => span.attributes['db.plan.status'] === 'captured'),
+      ).toBe(true),
+    );
+
+    // The transaction's connection carries only what the application sent.
+    expect(log.filter((line) => line.startsWith('tx:'))).toEqual([
+      'tx: the application statement',
+    ]);
+    // The plan came from a reserved connection, in a transaction rolled back.
+    expect(log.filter((line) => line.startsWith('reserved:'))).toEqual([
+      'reserved: BEGIN',
+      "reserved: SET LOCAL lock_timeout = '100ms'",
+      "reserved: SET LOCAL statement_timeout = '5s'",
+      'reserved: EXPLAIN (FORMAT JSON) select 1 from "t"',
+      'reserved: ROLLBACK',
+    ]);
+    expect(reserved.release).toHaveBeenCalledTimes(1);
   });
 });

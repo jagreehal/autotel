@@ -111,7 +111,7 @@ instrumentDrizzleClient(db, { dbSystem: 'postgresql', explain: 'plan' });
 Spans gain `db.plan.*` from `autotel-db`: `stages`, `full_scan` (a `Seq Scan`), `blocking_sort`, `indexes`, `cost`, `rows_estimated`, and with `'analyze'` `rows_examined`, `rows_returned` and `execution_ms`. `db.plan.status` records `captured`, `failed` (sanitised reason in `db.plan.error`) or `unsupported` (DDL, other dialects).
 
 - `'analyze'` executes reads only; writes are planned with plain `EXPLAIN`.
-- Inside `db.transaction()` statements run exactly as without instrumentation. With `drizzle(pool)` the plan comes from a separate pooled connection, rolled back, with a lock timeout; with `drizzle(client)` those statements record `unsupported`.
+- Inside `db.transaction()` statements run exactly as without instrumentation. With a node-postgres `Pool` or postgres.js the plan comes from a separate connection (`pool.connect()` or `sql.reserve()`), rolled back, with a lock timeout; with a single node-postgres `Client` those statements record `unsupported`.
 - Use it in development, CI, or on a sample of traffic: it adds a round trip per query.
 
 ### Disabling SQL capture (PII safety)
@@ -192,4 +192,4 @@ SQL statements built by Drizzle may embed user-supplied values (e.g., email addr
 
 ## Version
 
-Targets autotel-drizzle v0.3.6 with drizzle-orm >= 0.45.4 (peer dep). Requires autotel as a dependency.
+Targets autotel-drizzle 1.x with drizzle-orm >= 0.45.4 (peer dep). Requires autotel as a dependency.

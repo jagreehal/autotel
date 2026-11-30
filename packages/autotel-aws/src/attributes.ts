@@ -10,7 +10,7 @@ export const AWS_ATTRS = {
   // Lambda
   LAMBDA_FUNCTION_NAME: 'faas.name',
   LAMBDA_FUNCTION_VERSION: 'faas.version',
-  LAMBDA_INVOCATION_ID: 'faas.invocation_id',
+  LAMBDA_INVOCATION_ID: 'faas.invocation.id',
   LAMBDA_COLD_START: 'faas.coldstart',
   LAMBDA_TRIGGER: 'faas.trigger',
 
@@ -66,7 +66,7 @@ export function buildLambdaAttributes(context: {
   functionVersion: string;
   coldStart?: boolean;
   trigger?: string;
-}): Record<string, string | boolean> {
+}) {
   return {
     [AWS_ATTRS.LAMBDA_FUNCTION_NAME]: context.functionName,
     [AWS_ATTRS.LAMBDA_FUNCTION_VERSION]: context.functionVersion,
@@ -92,7 +92,7 @@ export function buildSDKAttributes(metadata: {
   httpStatusCode?: number;
   extendedRequestId?: string;
   cfId?: string;
-}): Record<string, string | number> {
+}) {
   return {
     'rpc.system.name': 'aws-api',
     [AWS_ATTRS.AWS_SERVICE]: metadata.service,
@@ -119,7 +119,7 @@ export function buildDynamoDBAttributes(operation: {
   tableName: string;
   operation: string;
   consumedCapacity?: number;
-}): Record<string, string | number | string[]> {
+}) {
   return {
     'db.system.name': 'aws.dynamodb',
     'db.operation.name': operation.operation,
@@ -138,7 +138,7 @@ export function buildS3Attributes(operation: {
   bucket: string;
   key?: string;
   copySource?: string;
-}): Record<string, string> {
+}) {
   return {
     [AWS_ATTRS.S3_BUCKET]: operation.bucket,
     ...(operation.key && {
@@ -158,7 +158,7 @@ export function buildSQSAttributes(operation: {
   queueUrl?: string;
   messageId?: string;
   operation: 'send' | 'receive';
-}): Record<string, string> {
+}) {
   return {
     'messaging.system': 'aws_sqs',
     [AWS_ATTRS.SQS_QUEUE_NAME]: operation.queueName,
@@ -178,7 +178,7 @@ export function buildSQSAttributes(operation: {
 export function buildSNSAttributes(operation: {
   topicArn: string;
   messageId?: string;
-}): Record<string, string> {
+}) {
   return {
     'messaging.system': 'aws_sns',
     [AWS_ATTRS.SNS_TOPIC_ARN]: operation.topicArn,
@@ -196,7 +196,7 @@ export function buildKinesisAttributes(operation: {
   streamName: string;
   shardId?: string;
   operation: 'put' | 'get';
-}): Record<string, string> {
+}) {
   return {
     'messaging.system': 'aws_kinesis',
     [AWS_ATTRS.KINESIS_STREAM_NAME]: operation.streamName,
@@ -214,7 +214,7 @@ export function buildStepFunctionsAttributes(operation: {
   stateMachineArn: string;
   executionArn?: string;
   activityArn?: string;
-}): Record<string, string> {
+}) {
   return {
     [AWS_ATTRS.SFN_STATE_MACHINE_ARN]: operation.stateMachineArn,
     ...(operation.executionArn && {
@@ -233,7 +233,7 @@ export function buildEventBridgeAttributes(operation: {
   eventBus: string;
   source: string;
   detailType: string;
-}): Record<string, string> {
+}) {
   return {
     [AWS_ATTRS.EVENTBRIDGE_EVENT_BUS]: operation.eventBus,
     [AWS_ATTRS.EVENTBRIDGE_SOURCE]: operation.source,

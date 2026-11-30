@@ -53,8 +53,8 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/instrumentation": "^0.301.0",
-    "@opentelemetry/semantic-conventions": "^1.44.0",
+    "@opentelemetry/instrumentation": "^0.301.2",
+    "@opentelemetry/semantic-conventions": "^1.45.0",
     "autotel": "workspace:*",
     "autotel-db": "workspace:*"
   },
@@ -63,9 +63,13 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
-    "@opentelemetry/core": "^3.1.0",
+    "@opentelemetry/core": "^3.1.1",
+    "@opentelemetry/sdk-trace": "^3.1.1",
     "@types/node": "^26.6.5",
+    "@types/pg": "8.23.1",
     "drizzle-orm": "^0.45.4",
+    "pg": "8.23.1",
+    "postgres": "4.1.1",
     "tsdown": "^0.23.1",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5"

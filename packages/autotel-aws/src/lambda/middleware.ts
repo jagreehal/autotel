@@ -110,7 +110,7 @@ interface TracingRequest<
  * Semantic attributes set automatically:
  * - `faas.name` - Function name
  * - `faas.version` - Function version
- * - `faas.invocation_id` - AWS request ID
+ * - `faas.invocation.id` - AWS request ID
  * - `faas.coldstart` - Whether this is a cold start
  * - `faas.trigger` - Trigger type (http, pubsub, datasource, timer, other)
  * - `cloud.provider` - 'aws'

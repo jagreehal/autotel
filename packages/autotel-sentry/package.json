@@ -34,7 +34,7 @@
   },
   "devDependencies": {
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/sdk-trace": "^3.1.0",
+    "@opentelemetry/sdk-trace": "^3.1.1",
     "@sentry/browser": "11.9.0",
     "@types/node": "^26.6.5",
     "autotel-web": "workspace:*",
