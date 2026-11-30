@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.9
+
+### Patch Changes
+
+- Updated dependencies [9ac5828]
+  - autotel@9.8.1
+
 ## 0.6.8
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # autotel-devtools
 
+## 31.11.6
+
+### Patch Changes
+
+- Updated dependencies [9ac5828]
+  - autotel@9.8.1
+
 ## 31.11.5
 
 ### Patch Changes
