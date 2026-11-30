@@ -30,7 +30,7 @@
     "type-check": "tsc --noEmit"
   },
   "peerDependencies": {
-    "autotel-web": "^4.0.0"
+    "autotel-web": "^4.0.1"
   },
   "keywords": [
     "webmcp",
