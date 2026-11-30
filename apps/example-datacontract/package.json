@@ -13,7 +13,7 @@
     "contract-check": "autotel-datacontract lint datacontracts/customers_v1.odcs.yaml && autotel-datacontract satisfies datacontracts/customers_v1.odcs.yaml expectations/cross-sell.odcs.yaml"
   },
   "dependencies": {
-    "@opentelemetry/sdk-metrics": "^3.1.0",
+    "@opentelemetry/sdk-metrics": "^3.1.1",
     "autotel": "workspace:*",
     "autotel-datacontract": "workspace:*"
   },

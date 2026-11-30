@@ -41,14 +41,30 @@ await db.select().from(users).where(eq(users.id, 123));
 
 ## Configuration
 
-| Option               | Default  | Description                               |
-| -------------------- | -------- | ----------------------------------------- |
-| `dbSystem`           | required | `'postgresql'` \| `'mysql'` \| `'sqlite'` |
-| `dbName`             | —        | Database name                             |
-| `captureQueryText`   | `false`  | Capture SQL text (may contain PII)        |
-| `maxQueryTextLength` | `2048`   | Max captured query length                 |
-| `peerName`           | —        | Database hostname                         |
-| `peerPort`           | —        | Database port                             |
+| Option               | Default        | Description                                     |
+| -------------------- | -------------- | ----------------------------------------------- |
+| `dbSystem`           | `'postgresql'` | `'postgresql'` \| `'mysql'` \| `'sqlite'`       |
+| `dbName`             | unset          | Database name                                   |
+| `captureQueryText`   | `true`         | Capture SQL text (may contain PII)              |
+| `maxQueryTextLength` | `1000`         | Max captured query length                       |
+| `peerName`           | unset          | Database hostname                               |
+| `peerPort`           | unset          | Database port                                   |
+| `explain`            | `false`        | `'plan'` or `'analyze'`: Postgres plan on spans |
+
+## Query Plans
+
+Set `explain` to put the Postgres plan on each span as `db.plan.*` attributes:
+the scan type, the indexes used, rows examined, and a `db.plan.hash` that
+changes when the planner picks a different plan.
+
+```typescript
+instrumentDrizzleClient(db, { dbSystem: 'postgresql', explain: 'analyze' });
+```
+
+Plans work with node-postgres and postgres.js. Inside `db.transaction()` the
+plan comes from a separate connection in a rolled-back transaction, so your
+transaction's statements run exactly as they would without instrumentation.
+`'analyze'` runs reads only; writes get a plain `EXPLAIN`.
 
 ## Examples
 

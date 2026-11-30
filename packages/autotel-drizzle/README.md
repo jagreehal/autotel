@@ -259,13 +259,15 @@ CI, or behind a sample of production traffic.
   a separate pooled connection, inside a transaction that is always rolled
   back, with a 100ms lock timeout (the application's transaction may hold
   locks the `EXPLAIN` needs). The span ends at the statement's own end time.
-  - `drizzle(pool)` (node-postgres `Pool`): plans are captured this way. A
-    statement whose table the transaction has locked records
-    `db.plan.status: failed` with the lock timeout, and is not slowed.
-  - `drizzle(client)`, an embedded database, or any other driver: there is no
-    separate connection, so statements inside a transaction record
-    `db.plan.status: unsupported`. The same statements outside a transaction
-    are planned as usual.
+  - `drizzle(pool)` (node-postgres `Pool`) and `drizzle(sql)` (postgres.js):
+    plans are captured this way. node-postgres checks out a pooled connection;
+    postgres.js reserves one with `sql.reserve()`. A statement whose table the
+    transaction has locked records `db.plan.status: failed` with the lock
+    timeout, and is not slowed.
+  - A single node-postgres `Client`, an embedded database, or any other
+    driver: there is no separate connection, so statements inside a
+    transaction record `db.plan.status: unsupported`. The same statements
+    outside a transaction are planned as usual.
   - A transaction is recognised by its connection, not by which session issued
     the statement, so this holds for `drizzle(client)` (where the transaction
     reuses the session it was given) and for nested transactions. Open
@@ -285,6 +287,16 @@ CI, or behind a sample of production traffic.
   deleted, tables it has created. The plan describes the query against the
   committed data, and a statement on a table the transaction created records
   `db.plan.status: failed`.
+
+## Testing
+
+```bash
+pnpm test
+POSTGRES_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres pnpm test:integration
+```
+
+The integration suite runs drizzle over postgres.js and node-postgres against a
+real server, and checks plans outside and inside `db.transaction()`.
 
 ## Security Considerations
 

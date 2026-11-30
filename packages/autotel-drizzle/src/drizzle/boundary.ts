@@ -60,6 +60,31 @@ export function asDriverObject(value: unknown): DriverObject | undefined {
   return value as DriverObject;
 }
 
+/**
+ * A connection, accepted as an object or as a callable. node-postgres hands
+ * over objects; postgres.js hands over its `sql` tagged-template function,
+ * which carries the connection's methods (`unsafe`, `reserve`, `release`)
+ * as properties.
+ */
+export function asConnection(value: unknown): DriverObject | undefined {
+  return isConnection(value) ? value : undefined;
+}
+
+/** An object or a callable: either can carry a driver's connection methods. */
+function isConnection(value: unknown): value is DriverObject {
+  return (
+    typeof value === 'function' || (value !== null && typeof value === 'object')
+  );
+}
+
+/** The connection behind a session, prepared query or transaction. */
+export function readConnection(
+  target: DriverObject,
+  name = 'client',
+): DriverObject | undefined {
+  return asConnection(target[name]);
+}
+
 /** Whether the named property is callable, without reading it as one. */
 export function hasMethod(target: DriverObject, name: string): boolean {
   return typeof target[name] === 'function';
@@ -104,9 +129,13 @@ function isPgPool(value: DriverObject): boolean {
  * transaction, which is the same deadlock.
  */
 export function isolatedExplainClient(
-  value: DriverValue,
+  candidate: DriverValue,
 ): QueryClient | undefined {
-  if (!isDriverObject(value) || !isPgPool(value)) return undefined;
+  const value = asConnection(candidate);
+  if (value === undefined) return undefined;
+  const postgresJs = isolatedPostgresJsClient(value);
+  if (postgresJs !== undefined) return postgresJs;
+  if (!isPgPool(value)) return undefined;
   const connect = asFunction(value.connect)!;
   return {
     query: async (statement, params) => {
@@ -132,6 +161,43 @@ export function isolatedExplainClient(
             connection,
             error instanceof Error ? error.message : String(error),
           );
+        }
+      }
+    },
+  };
+}
+
+/**
+ * The postgres.js form of isolatedExplainClient: `sql.reserve()` checks a
+ * connection out of the pool, so the EXPLAIN gets the same rolled-back
+ * transaction and timeouts on a connection the application isn't using.
+ * Only the root `sql` has `reserve`; a transaction's own `sql` does not.
+ */
+function isolatedPostgresJsClient(
+  value: DriverObject,
+): QueryClient | undefined {
+  const reserve = asFunction(value.reserve);
+  if (reserve === undefined || asFunction(value.unsafe) === undefined) {
+    return undefined;
+  }
+  return {
+    query: async (statement, params) => {
+      const reserved = asConnection(await reserve.call(value));
+      const run = reserved && asFunction(reserved.unsafe);
+      if (reserved === undefined || run === undefined) {
+        throw new Error('postgres.js reserved no connection');
+      }
+      try {
+        await run.call(reserved, 'BEGIN', []);
+        await run.call(reserved, "SET LOCAL lock_timeout = '100ms'", []);
+        await run.call(reserved, "SET LOCAL statement_timeout = '5s'", []);
+        return await run.call(reserved, statement, params);
+      } finally {
+        try {
+          await run.call(reserved, 'ROLLBACK', []);
+        } finally {
+          // postgres.js closes a connection that broke, so release is enough.
+          asFunction(reserved.release)?.call(reserved);
         }
       }
     },
@@ -237,13 +303,24 @@ export function readQueryClient(target: DriverValue): QueryClient | undefined {
     return undefined;
   }
 
-  return asQueryClient(readObject(target, 'client'));
+  return asQueryClient(readConnection(target));
 }
 
 /** A candidate client, accepted only when it can run raw SQL. */
-export function asQueryClient(value: DriverValue): QueryClient | undefined {
-  if (!isDriverObject(value)) {
+export function asQueryClient(candidate: DriverValue): QueryClient | undefined {
+  const value = asConnection(candidate);
+
+  if (value === undefined) {
     return undefined;
+  }
+
+  // postgres.js has no query(): raw SQL goes through sql.unsafe(), which
+  // resolves to the rows themselves rather than a { rows } result.
+  const unsafe = asFunction(value.unsafe);
+  if (unsafe !== undefined) {
+    return {
+      query: async (statement, params) => unsafe.call(value, statement, params),
+    };
   }
 
   const run = asFunction(value.query);
@@ -338,8 +415,8 @@ function* flattenPlan(node: DriverValue): Generator<PlanNode> {
 export function parseExplainResponse(
   result: unknown,
 ): ExplainPayload | undefined {
-  const response = asDriverObject(result);
-  const rows = response === undefined ? result : response.rows;
+  // node-postgres resolves to { rows }; postgres.js to the rows array itself.
+  const rows = Array.isArray(result) ? result : asDriverObject(result)?.rows;
 
   if (!Array.isArray(rows) || rows.length === 0) {
     return undefined;

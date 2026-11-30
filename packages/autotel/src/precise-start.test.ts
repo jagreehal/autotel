@@ -86,6 +86,7 @@ describe('PreciseStartTracer', () => {
 
   it('keeps durations and events precise, inside their span', () => {
     const tracer = new PreciseStartTracer(provider.getTracer('test'));
+    const before = performance.now();
     const span = tracer.startSpan('work');
     const until = performance.now() + 0.3;
     while (performance.now() < until) {
@@ -93,11 +94,14 @@ describe('PreciseStartTracer', () => {
     }
     span.addEvent('checkpoint');
     span.end();
+    const elapsed = performance.now() - before;
     const done = exporter.getFinishedSpans()[0]!;
     const start = startMs(done.startTime);
     const duration = startMs(done.duration);
     expect(duration).toBeGreaterThan(0.25);
-    expect(duration).toBeLessThan(5);
+    // Bounded by the time measured around the span, so a busy machine that
+    // pauses the test still passes.
+    expect(duration).toBeLessThanOrEqual(elapsed + 0.01);
     expect(duration % 1).not.toBe(0);
     const event = startMs(done.events[0]!.time);
     expect(event).toBeGreaterThanOrEqual(start);

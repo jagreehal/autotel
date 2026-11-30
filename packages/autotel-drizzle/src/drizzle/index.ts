@@ -11,6 +11,7 @@ import {
   readMethod,
   readObject,
   readParams,
+  readConnection,
   readQueryClient,
   readQueryText,
   type DriverObject,
@@ -499,7 +500,7 @@ function resolveExplainClient(
 ): { client: QueryClient; connection?: object } | undefined {
   const own = readQueryClient(target);
   if (own && isDriverObject(target)) {
-    return { client: own, connection: readObject(target, 'client') };
+    return { client: own, connection: readConnection(target) };
   }
   return state.explainClient ? { client: state.explainClient } : undefined;
 }
@@ -519,7 +520,7 @@ function transactionConnections(tx: DriverValue): DriverObject[] {
   if (!isDriverObject(tx)) return [];
   const found: DriverObject[] = [];
   for (const holder of [tx, ...readSessions(tx)]) {
-    const connection = readObject(holder, 'client');
+    const connection = readConnection(holder);
     if (connection !== undefined && !found.includes(connection)) {
       found.push(connection);
     }
@@ -759,17 +760,15 @@ function runAlongsidePlan<T>(
   planned: Promise<PlanAttributes | undefined>,
   fn: () => T,
 ): T {
-  const end = (error?: unknown) => {
+  const end = (failure?: Error) => {
     const endTime = performance.timeOrigin + performance.now();
     void planned
       .then((attributes) => {
         if (attributes) span.setAttributes(attributes);
       })
       .finally(() => {
-        if (error) {
-          span.recordException(
-            error instanceof Error ? error : new Error(String(error)),
-          );
+        if (failure) {
+          span.recordException(failure);
           span.setStatus({ code: SpanStatusCode.ERROR });
         } else {
           span.setStatus({ code: SpanStatusCode.OK });
@@ -789,7 +788,7 @@ function runAlongsidePlan<T>(
             return value;
           },
           (error) => {
-            end(error);
+            end(error instanceof Error ? error : new Error(String(error)));
             throw error;
           },
         ) as T;
@@ -797,7 +796,7 @@ function runAlongsidePlan<T>(
       end();
       return result;
     } catch (error) {
-      end(error);
+      end(error instanceof Error ? error : new Error(String(error)));
       throw error;
     }
   });

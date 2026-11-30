@@ -28,11 +28,8 @@ describe('asQueryClient', () => {
   });
 
   it('calls any other client on itself', async () => {
-    const plain = {
-      query: vi.fn(async function (this: unknown) {
-        return this;
-      }),
-    };
-    expect(await asQueryClient(plain)!.query('SELECT 1', [])).toBe(plain);
+    const plain = { query: vi.fn(async () => {}) };
+    await asQueryClient(plain)!.query('SELECT 1', []);
+    expect(plain.query.mock.contexts[0]).toBe(plain);
   });
 });

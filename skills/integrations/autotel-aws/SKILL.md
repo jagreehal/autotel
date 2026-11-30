@@ -51,7 +51,7 @@ export const handler = wrapHandler(async (event, context) => {
 });
 ```
 
-Automatically sets: `faas.name`, `faas.version`, `faas.invocation_id`, `faas.coldstart`, `faas.trigger`, `cloud.provider`, `cloud.region`, `cloud.account.id`.
+Automatically sets: `faas.name`, `faas.version`, `faas.invocation.id`, `faas.coldstart`, `faas.trigger`, `cloud.provider`, `cloud.region`, `cloud.account.id`.
 
 **With trace context access (`traceLambda`):**
 
