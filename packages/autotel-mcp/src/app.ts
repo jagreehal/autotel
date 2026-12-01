@@ -99,6 +99,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<App> {
     registerTools(server, backend, availability, {
       toolsets: config.toolsets,
       omitTools: config.omitTools,
+      fileImport: config.transport === 'stdio',
     });
     registerTelemetryEvents(server, backend);
     registerSkills(server);

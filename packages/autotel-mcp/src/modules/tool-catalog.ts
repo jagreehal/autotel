@@ -45,6 +45,12 @@ export function buildToolCatalog(): ToolCatalogEntry[] {
       intent: 'open one trace',
     },
     {
+      name: 'import_traces',
+      description:
+        'Load an OTLP file (JSON, JSON lines or length-prefixed protobuf) into the built-in collector.',
+      intent: "read a CI run's spans",
+    },
+    {
       name: 'summarize_trace',
       description: 'Summarize a trace into a compact incident-friendly view.',
       intent: 'read a trace summary',

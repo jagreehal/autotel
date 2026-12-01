@@ -145,6 +145,13 @@ export interface MapOptions extends GlobalOptions {
   minScore?: string;
   /** Compare against a committed map: a path, `git:<ref>`, or `true`. */
   baseline?: string | boolean;
+  /**
+   * Exit 1 when the committed `autotel.map.json` no longer matches the code.
+   * Never writes the map.
+   */
+  check?: boolean;
+  /** With a baseline, exit 1 when a new entry point's trace check fails. */
+  requireTraceOnNew?: boolean;
   /** Write `autotel.map.json`. */
   write: boolean;
   json: boolean;

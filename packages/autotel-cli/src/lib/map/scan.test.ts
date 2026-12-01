@@ -4,8 +4,13 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { scan } from './scan';
 import { collectProjectFacts } from './project-facts';
-import { compareToBaseline, hasRegressed, loadBaseline } from './baseline';
-import type { MapFile } from './types';
+import {
+  compareToBaseline,
+  hasRegressed,
+  loadBaseline,
+  staleEntries,
+} from './baseline';
+import type { MapFile, RouteEntry } from './types';
 
 const roots: string[] = [];
 
@@ -574,6 +579,91 @@ describe('baseline', () => {
     expect(added.added).toHaveLength(1);
     expect(added.added[0]?.dark).toBe(true);
     expect(hasRegressed(added)).toBe(false);
+  });
+
+  it('compares a handler moved to another file under its method and path', () => {
+    const before = scanFixture(INSTRUMENTED).map;
+    const moved: MapFile = {
+      ...before,
+      routes: scanFixture(DARK).map.routes.map((route) => ({
+        ...route,
+        id: `${route.method} ${route.path} (src/routes/users.ts)`,
+        file: 'src/routes/users.ts',
+      })),
+    };
+
+    const comparison = compareToBaseline(before, moved, source);
+
+    expect(comparison.regressions.map((r) => r.check)).toContain('trace');
+    expect(comparison.added).toEqual([]);
+    expect(comparison.removed).toEqual([]);
+  });
+
+  it('gates a new untraced route only when asked to', () => {
+    const before = scanFixture(INSTRUMENTED).map;
+    const newRoute = (route: RouteEntry, at: string): RouteEntry => ({
+      ...route,
+      id: `GET ${at} (src/new.ts)`,
+      path: at,
+      file: 'src/new.ts',
+    });
+    const untraced: MapFile = {
+      ...before,
+      routes: [
+        ...before.routes,
+        newRoute(scanFixture(DARK).map.routes[0]!, '/new'),
+      ],
+    };
+    const traced: MapFile = {
+      ...before,
+      routes: [...before.routes, newRoute(before.routes[0]!, '/new')],
+    };
+
+    const withUntraced = compareToBaseline(before, untraced, source);
+    const withTraced = compareToBaseline(before, traced, source);
+
+    expect(withUntraced.added[0]?.untraced).toBe(true);
+    expect(hasRegressed(withUntraced)).toBe(false);
+    expect(hasRegressed(withUntraced, { requireTraceOnNew: true })).toBe(true);
+    expect(hasRegressed(withTraced, { requireTraceOnNew: true })).toBe(false);
+  });
+});
+
+describe('staleEntries', () => {
+  it('ignores where handlers sit and when the map was generated', () => {
+    const committed = scanFixture(INSTRUMENTED).map;
+    const relocated: MapFile = {
+      ...committed,
+      generatedAt: '2000-01-01T00:00:00.000Z',
+      routes: committed.routes.map((route) => ({
+        ...route,
+        id: `${route.method} ${route.path} (src/elsewhere.ts)`,
+        file: 'src/elsewhere.ts',
+        handler: { line: 99, column: 3 },
+      })),
+    };
+
+    expect(staleEntries(committed, relocated)).toEqual([]);
+  });
+
+  it('names the entry points whose checks changed, appeared or went', () => {
+    const committed = scanFixture(INSTRUMENTED).map;
+    const fresh: MapFile = {
+      ...scanFixture(DARK).map,
+      routes: [
+        ...scanFixture(DARK).map.routes,
+        { ...committed.routes[0]!, id: 'GET /new (src/new.ts)', path: '/new' },
+      ],
+    };
+    const gone: MapFile = { ...committed, routes: [] };
+
+    expect(staleEntries(committed, fresh)).toEqual([
+      'GET /users/:id changed',
+      'GET /new is not in the committed map',
+    ]);
+    expect(staleEntries(committed, gone)).toEqual([
+      'GET /users/:id is in the committed map but no longer in the code',
+    ]);
   });
 });
 

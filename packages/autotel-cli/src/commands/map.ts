@@ -9,6 +9,8 @@ import {
   hasRegressed,
   loadBaseline,
   MAP_FILE_NAME,
+  readCommittedMap,
+  staleEntries,
   writeMapFile,
   type BaselineComparison,
 } from '../lib/map/baseline';
@@ -22,6 +24,7 @@ import {
   formatInspect,
   formatMatrix,
   formatReport,
+  formatStale,
   formatWarnings,
 } from '../lib/map/report';
 import { scan } from '../lib/map/scan';
@@ -39,6 +42,10 @@ export interface MapResult {
   mapPath: string | null;
   /** Diff against the committed map, when `--baseline` was passed. */
   baseline: BaselineComparison | null;
+  /** With `--check`: how the committed map differs from the code; empty when current. */
+  stale: string[] | null;
+  /** Whether the baseline comparison fails the run, under the flags passed. */
+  regressed: boolean;
 }
 
 /**
@@ -185,19 +192,23 @@ export function runMapScan(options: MapOptions): MapResult {
       )
     : null;
 
+  const committedMap = options.check ? readCommittedMap(projectRoot) : null;
+
   const result = scan({ projectRoot, framework, project: facts });
 
   const baseline = baselineMap
     ? compareToBaseline(baselineMap.map, result.map, baselineMap.source)
     : null;
+  const regressed =
+    baseline !== null &&
+    hasRegressed(baseline, { requireTraceOnNew: options.requireTraceOnNew });
 
   /* A run that just reported a regression must not overwrite the file it
      compared against: that moves the ratchet down to the worse state, and the
-     same command run a second time reports no regression and exits 0. */
-  const wouldClobberBaseline = baseline !== null && hasRegressed(baseline);
-
+     same command run a second time reports no regression and exits 0. A
+     --check run only reads the map it checks. */
   const mapPath =
-    options.write && !wouldClobberBaseline
+    options.write && !options.check && !regressed
       ? writeMapFile(projectRoot, result.map)
       : null;
 
@@ -208,6 +219,8 @@ export function runMapScan(options: MapOptions): MapResult {
     scan: result,
     mapPath,
     baseline,
+    stale: committedMap ? staleEntries(committedMap, result.map) : null,
+    regressed,
   };
 }
 
@@ -220,7 +233,12 @@ export function runMapScan(options: MapOptions): MapResult {
  */
 export function formatMapResult(
   result: MapResult,
-  options: { all?: boolean; entry?: string; minScore?: number },
+  options: {
+    all?: boolean;
+    entry?: string;
+    minScore?: number;
+    requireTraceOnNew?: boolean;
+  },
 ): string {
   const sections: string[] = [];
 
@@ -243,7 +261,14 @@ export function formatMapResult(
     sections.push(formatReport(result.scan, { mapPath: result.mapPath }));
   }
 
-  if (result.baseline) sections.push(formatBaseline(result.baseline));
+  if (result.stale) sections.push(formatStale(result.stale));
+  if (result.baseline) {
+    sections.push(
+      formatBaseline(result.baseline, {
+        requireTraceOnNew: options.requireTraceOnNew,
+      }),
+    );
+  }
   if (options.minScore !== undefined) {
     sections.push(formatGate(result.scan.map.score, options.minScore));
   }
@@ -271,6 +296,7 @@ export function runMap(options: MapOptions): void {
       all: options.all,
       entry: options.entry,
       minScore,
+      requireTraceOnNew: options.requireTraceOnNew,
     });
 
   if (format === 'github') {
@@ -284,7 +310,12 @@ export function runMap(options: MapOptions): void {
           projectRoot: result.projectRoot,
           workspace: process.env.GITHUB_WORKSPACE,
         },
-        { limit, minScore },
+        {
+          limit,
+          minScore,
+          requireTraceOnNew: options.requireTraceOnNew,
+          stale: result.stale ?? undefined,
+        },
       )}\n`,
     );
     process.stderr.write(`${human()}\n`);
@@ -301,6 +332,7 @@ export function runMap(options: MapOptions): void {
       warnings: [...result.frameworkWarnings, ...result.scan.warnings],
       // undefined, not null, so JSON.stringify leaves the key out
       baseline: result.baseline ?? undefined,
+      stale: result.stale ?? undefined,
       map: result.scan.map,
     });
   } else {
@@ -311,7 +343,7 @@ export function runMap(options: MapOptions): void {
     process.exitCode = 1;
     return;
   }
-  if (result.baseline && hasRegressed(result.baseline)) {
+  if (result.regressed || (result.stale && result.stale.length > 0)) {
     process.exitCode = 1;
   }
 }

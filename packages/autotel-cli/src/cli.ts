@@ -229,6 +229,14 @@ export function createProgram(): Command {
       '--baseline [source]',
       'Compare against a committed autotel.map.json and exit 1 on regression (path, or git:<ref>)',
     )
+    .option(
+      '--check',
+      'Exit 1 when the committed autotel.map.json no longer matches the code (ignores file and line moves); never writes it',
+    )
+    .option(
+      '--require-trace-on-new',
+      'With --baseline, exit 1 when a new entry point is not traced',
+    )
     .option('--no-write', 'Skip writing autotel.map.json')
     .option('--json', 'Output machine-readable JSON (same as --format json)')
     .option(
@@ -258,6 +266,8 @@ export function createProgram(): Command {
         all: opts.all ?? false,
         minScore: opts.minScore,
         baseline: opts.baseline,
+        check: opts.check ?? false,
+        requireTraceOnNew: opts.requireTraceOnNew ?? false,
         // Commander maps --no-write to opts.write = false.
         write: opts.write !== false,
         json: opts.json ?? false,

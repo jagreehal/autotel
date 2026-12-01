@@ -31,6 +31,10 @@ export interface AnnotationOptions {
    * and drops the rest without a word, so past that the list is not a list.
    */
   limit: number;
+  /** With a baseline, a new entry point whose trace check fails is an error. */
+  requireTraceOnNew?: boolean;
+  /** From `--check`: how the committed map differs from the code. */
+  stale?: readonly string[];
 }
 
 function rebase(file: string, location: AnnotationLocation): string {
@@ -83,6 +87,33 @@ function regressions(
   });
 }
 
+/** New entry points whose trace check fails, for `--require-trace-on-new`. */
+function untracedNew(
+  scan: ScanResult,
+  baseline: BaselineComparison,
+): Finding[] {
+  return baseline.added
+    .filter((added) => added.untraced)
+    .flatMap((added) => {
+      const route = scan.map.routes.find(
+        (candidate) =>
+          candidate.method === added.method &&
+          candidate.path === added.path &&
+          candidate.file === added.file,
+      );
+      if (!route) return [];
+      return [
+        {
+          file: route.file,
+          line: route.handler?.line ?? 1,
+          check: 'trace' as const,
+          message:
+            `${added.method ?? ''} ${added.path} is new and not traced`.trim(),
+        },
+      ];
+    });
+}
+
 /* GitHub reads workflow commands off stdout and unescapes these three in the
    message and these five in the properties; anything else passes through. */
 function escapeMessage(text: string): string {
@@ -124,7 +155,10 @@ export function formatGithubAnnotations(
   options: AnnotationOptions,
 ): string {
   const findings = baseline
-    ? regressions(scan, baseline)
+    ? [
+        ...regressions(scan, baseline),
+        ...(options.requireTraceOnNew ? untracedNew(scan, baseline) : []),
+      ]
     : fixFirst(scan.map.routes).flatMap(failures);
   const level = baseline ? 'error' : 'warning';
   const lines = findings.slice(0, options.limit).map((finding) =>
@@ -156,7 +190,16 @@ export function formatGithubAnnotations(
       title,
       `${summary}; below --min-score ${options.minScore}`,
     );
-  } else if (baseline && hasRegressed(baseline)) {
+  } else if (options.stale && options.stale.length > 0) {
+    headline = annotation(
+      'error',
+      title,
+      `${summary}; autotel.map.json no longer matches the code (${options.stale.length} entry point${options.stale.length === 1 ? '' : 's'}): run autotel map and commit it`,
+    );
+  } else if (
+    baseline &&
+    hasRegressed(baseline, { requireTraceOnNew: options.requireTraceOnNew })
+  ) {
     headline = annotation(
       'error',
       title,

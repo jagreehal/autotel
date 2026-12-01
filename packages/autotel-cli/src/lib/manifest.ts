@@ -250,6 +250,16 @@ export const COMMANDS: CommandSpec[] = [
         description:
           'Compare against a committed autotel.map.json and exit 1 on regression (path, or git:<ref>)',
       },
+      {
+        name: '--check',
+        description:
+          'Exit 1 when the committed autotel.map.json no longer matches the code (ignores file and line moves); never writes it',
+      },
+      {
+        name: '--require-trace-on-new',
+        description:
+          'With --baseline, exit 1 when a new entry point is not traced',
+      },
       { name: '--no-write', description: 'Skip writing autotel.map.json' },
       {
         name: '--workspace-root',
@@ -283,6 +293,12 @@ export const COMMANDS: CommandSpec[] = [
       {
         description: 'Fail the build when a check regresses against main',
         command: 'autotel map --baseline git:origin/main',
+      },
+      {
+        description:
+          'In CI: the committed map is current, nothing regressed, and new routes are traced',
+        command:
+          'autotel map --check --baseline git:origin/main --require-trace-on-new',
       },
     ],
   },

@@ -4,7 +4,9 @@ import {
   type SourceMapResolverOptions,
 } from 'autotel-devtools/sourcemaps';
 import { CollectorStore } from './store';
-import { OtlpReceiver } from './receiver';
+import { readFile } from 'node:fs/promises';
+import { OtlpReceiver, parseTraceFile } from './receiver';
+import type { SourceMapResolver } from 'autotel-devtools/sourcemaps';
 import type {
   BackendHealth,
   BackendCapabilities,
@@ -46,6 +48,7 @@ export class CollectorBackend implements TelemetryBackend {
   readonly kind = 'collector';
   private store: CollectorStore;
   private receiver: OtlpReceiver;
+  private resolver?: SourceMapResolver;
 
   constructor(opts: CollectorBackendOptions) {
     const url = opts.persist ? `file:${opts.persist}` : 'file::memory:';
@@ -54,11 +57,21 @@ export class CollectorBackend implements TelemetryBackend {
       retentionMs: opts.retentionMs,
       url,
     });
-    this.receiver = new OtlpReceiver(
-      this.store,
-      opts.port,
-      opts.sourceMaps ? createSourceMapResolver(opts.sourceMaps) : undefined,
-    );
+    this.resolver = opts.sourceMaps
+      ? createSourceMapResolver(opts.sourceMaps)
+      : undefined;
+    this.receiver = new OtlpReceiver(this.store, opts.port, this.resolver);
+  }
+
+  async importTraces(
+    path: string,
+  ): Promise<{ spanCount: number; traceIds: string[] }> {
+    const spans = parseTraceFile(await readFile(path), this.resolver);
+    await this.store.insertSpans(spans);
+    return {
+      spanCount: spans.length,
+      traceIds: [...new Set(spans.map((span) => span.traceId))],
+    };
   }
 
   async start(): Promise<void> {

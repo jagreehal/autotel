@@ -104,9 +104,12 @@ reasons, queue lag, freshness, release context) is in
 ```bash
 npx autotel-cli map --min-score 70                            # a floor
 npx autotel-cli map --baseline git:origin/main                # a ratchet
+npx autotel-cli map --check --baseline git:origin/main --require-trace-on-new
 ```
 
-`--min-score` fails below an absolute bar. `--baseline` compares check by check, so a refactor that instruments one route and breaks another still fails even though the average did not move. Turning a passing check into a disable comment counts as a regression. New dark routes are reported without failing the build; that bar belongs to `--min-score`.
+`--min-score` fails below an absolute bar. `--baseline` compares check by check, so a refactor that instruments one route and breaks another still fails even though the average did not move. Turning a passing check into a disable comment counts as a regression. New dark routes show in the report and pass the build unless you add `--require-trace-on-new`, which fails on a new route whose `trace` check fails. A handler moved to another file compares with the route it was.
+
+`--check` fails when the committed `autotel.map.json` no longer matches the code. File and line moves don't count, and it never writes the map.
 
 `--baseline` reads from disk or through `git show`. No network and no token, so a private repo gates like a public one.
 
