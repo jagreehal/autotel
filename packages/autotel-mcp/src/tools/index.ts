@@ -19,6 +19,7 @@ import { registerAgentUsageTools } from './agent-usage';
 import { registerLiveValidationTools } from './live-validation';
 import { registerAnalyticsTools } from './analytics';
 import { registerMcpSessionTools } from './mcp-sessions';
+import { registerImportTools } from './import';
 import { registerResources } from '../resources/index';
 import type { RuntimeSignalAvailability } from '../modules/signal-availability';
 
@@ -27,6 +28,8 @@ export interface ToolSelection {
   toolsets?: readonly string[];
   /** Tool names to leave out whatever their group. */
   omitTools?: readonly string[];
+  /** Registers import_traces, which reads a file on this machine: stdio only. */
+  fileImport?: boolean;
 }
 
 /**
@@ -108,6 +111,9 @@ export function registerTools(
     registerMcpSessionTools(llm, backend);
     registerDiagnosisTools(server, backend);
     registerCorrelationTools(server, backend);
+    if (selection.fileImport && backend.importTraces) {
+      registerImportTools(server, backend.importTraces.bind(backend));
+    }
   }
 
   // Metric + log tools gate themselves inside registerSignalTools.

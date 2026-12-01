@@ -1,5 +1,9 @@
 import chalk from 'chalk';
-import type { BaselineComparison } from './baseline';
+import {
+  MAP_FILE_NAME,
+  type BaselineComparison,
+  type RegressionPolicy,
+} from './baseline';
 import { getRule, REQUIREMENTS, RULES } from './rules';
 import { classifyRouteObservability, topIssue } from './score';
 import { sensitivityLabel } from './sensitivity';
@@ -238,7 +242,24 @@ export function formatWarnings(warnings: readonly string[]): string {
   );
 }
 
-export function formatBaseline(comparison: BaselineComparison): string {
+/** `--check`: whether the committed map is current, and what moved if not. */
+export function formatStale(stale: readonly string[]): string {
+  if (stale.length === 0) {
+    return ['', chalk.green(`✓ ${MAP_FILE_NAME} matches the code`)].join('\n');
+  }
+  return [
+    '',
+    chalk.red(
+      `✗ ${MAP_FILE_NAME} no longer matches the code. Run \`autotel map\` and commit it:`,
+    ),
+    ...stale.map((line) => chalk.dim(`    ${line}`)),
+  ].join('\n');
+}
+
+export function formatBaseline(
+  comparison: BaselineComparison,
+  { requireTraceOnNew = false }: RegressionPolicy = {},
+): string {
   const lines: string[] = [
     '',
     chalk.bold(`Baseline (${comparison.source.label})`),
@@ -264,6 +285,16 @@ export function formatBaseline(comparison: BaselineComparison): string {
         `  ✓ ${fix.method ?? ''} ${fix.path} — "${rule?.title ?? fix.check}" fixed`,
       ),
     );
+  }
+  if (requireTraceOnNew) {
+    for (const route of comparison.added.filter((added) => added.untraced)) {
+      lines.push(
+        chalk.red(
+          `  ✗ ${route.method ?? ''} ${route.path}: new and not traced`,
+        ),
+      );
+      lines.push(chalk.dim(`    ${route.file}`));
+    }
   }
   const darkAdded = comparison.added.filter((route) => route.dark);
   if (darkAdded.length > 0) {

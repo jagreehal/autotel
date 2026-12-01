@@ -53,6 +53,14 @@ export interface TelemetryBackend {
   traceUrl?(traceId: string): string | undefined;
 
   /**
+   * Loads the spans of an OTLP file, such as one a CI run's Collector wrote, so
+   * the other tools read them. Only a backend that stores spans itself has it.
+   */
+  importTraces?(
+    path: string,
+  ): Promise<{ spanCount: number; traceIds: string[] }>;
+
+  /**
    * Aggregates computed by the backend over every matching span, not a
    * sample. Rows carry no first/last seen. Absent, or `undefined` for a query
    * the backend cannot honour in full, means the caller samples spans and

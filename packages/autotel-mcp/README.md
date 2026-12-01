@@ -559,6 +559,7 @@ config and semantic-convention references; `estimate` is
 - **search_traces**: Find traces by service, operation, status, duration, tags, time window
 - **search_spans**: Span-level search across traces
 - **get_trace**: Full trace detail by ID
+- **import_traces**: Load an OTLP file into the built-in collector (stdio only): what a CI run's Collector wrote with its `file` exporter, as JSON, JSON lines or length-prefixed protobuf. The other tools then read that run's spans.
 - **summarize_trace**: Compact summary: span tree, errors, critical path, duration breakdown
 
 Every backend returns nested attributes as dotted keys (`nested.id: 1`) and arrays as JSON.

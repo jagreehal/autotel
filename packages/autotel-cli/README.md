@@ -204,6 +204,9 @@ npx autotel-cli map --baseline git:origin/main
 
 # Annotate the pull request diff in GitHub Actions
 npx autotel-cli map --format github --baseline git:origin/main --no-write
+
+# CI ratchet: the committed map is current, nothing regressed, new routes are traced
+npx autotel-cli map --check --baseline git:origin/main --require-trace-on-new
 ```
 
 **Detected frameworks:** `next`, `nitro` (Nuxt), `tanstack-start`, `sveltekit`, `hono`, `express`, `fastify`, `elysia`, `cloudflare`. Override with `--framework <name>`.
@@ -240,18 +243,24 @@ costs no score and is never counted as coverage;
 
 **`autotel.map.json`** is written next to `package.json` and is meant to be committed: `--baseline` compares against it per check, so a refactor that instruments one route and breaks another still fails. A run that detects a regression does not overwrite the file it compared against.
 
+The baseline pairs each entry point with its own `id` first. A handler moved to another file then matches by method and path (`*` for a route without a method) when that pair is unique, so the move compares with the route it was.
+
+`--check` compares findings: each route's checks, suggestions, sensitivity and score. It ignores when the map was generated, which file holds a handler and its line numbers, so moving code leaves the map current.
+
 **Options:**
 
 - `--all` - Show every entry point as a check matrix
 - `--framework <name>` - Override framework detection
 - `--min-score <n>` - Exit 1 when the global score is below this threshold
 - `--baseline [source]` - Compare against a committed map (path, or `git:<ref>`); exit 1 on regression
+- `--require-trace-on-new` - With `--baseline`, also exit 1 when a new entry point's `trace` check fails (an exempt route or a waived check doesn't count)
+- `--check` - Exit 1 when the committed `autotel.map.json` no longer matches the code; never writes it
 - `--no-write` - Skip writing `autotel.map.json`
 - `--json` / `--output-file <path>` - Machine-readable output (`--json` is the same as `--format json`)
 - `--format github` - GitHub Actions [workflow annotations](https://docs.github.com/en/actions/reference/workflow-commands-for-github-actions) on stdout; the report goes to stderr and the exit code is unchanged
 - `--limit <n>` - Most annotations `--format github` emits (default 10, how many GitHub keeps per step)
 
-**Annotating pull requests:** with `--baseline`, `--format github` emits the regressions as errors: the checks this pull request broke, nothing already on the map. Without one, it emits the "Fix these first" list, worst entry point first, as warnings. The first line carries the score, as an error when `--min-score` or the baseline failed the run, and says how many findings `--limit` left out. Paths are rebased on `GITHUB_WORKSPACE`, so a package scanned with `--cwd` inside a monorepo still annotates the right file.
+**Annotating pull requests:** with `--baseline`, `--format github` emits the regressions as errors: the checks this pull request broke, nothing already on the map, plus each new untraced route under `--require-trace-on-new`. With `--check`, a stale map makes the first line an error. Without one, it emits the "Fix these first" list, worst entry point first, as warnings. The first line carries the score, as an error when `--min-score` or the baseline failed the run, and says how many findings `--limit` left out. Paths are rebased on `GITHUB_WORKSPACE`, so a package scanned with `--cwd` inside a monorepo still annotates the right file.
 
 ```
 ::warning file=src/index.ts,line=6,title=autotel map%3A trace::no trace() or span() — this handler is invisible when it breaks

@@ -49,6 +49,11 @@ export interface AddedRoute {
   file: string;
   /** No requirement passes on it — the case a baseline gate is meant to surface. */
   dark: boolean;
+  /**
+   * Its trace check fails. What `--require-trace-on-new` gates on; an exempt
+   * route or a suppressed check is not untraced.
+   */
+  untraced: boolean;
 }
 
 export interface BaselineComparison {
@@ -195,25 +200,22 @@ export function loadBaseline(
  *
  * The unit is the requirement, not the score: a refactor that instruments one
  * route and breaks another leaves the number untouched. A deleted route is not
- * a regression, and a new dark one is reported but does not gate — that bar is
- * `--min-score`'s job.
+ * a regression, and a new one is reported but gates only under
+ * `--require-trace-on-new` (an untraced one) or `--min-score`.
  */
 export function compareToBaseline(
   baseline: MapFile,
   current: MapFile,
   source: BaselineSource,
 ): BaselineComparison {
-  const currentById = new Map(current.routes.map((route) => [route.id, route]));
-  const baselineById = new Map(
-    baseline.routes.map((route) => [route.id, route]),
-  );
+  const pairs = pairRoutes(baseline.routes, current.routes);
 
   const regressions: CheckRegression[] = [];
   const fixed: CheckFix[] = [];
   const removed: { path: string; method: string | null }[] = [];
 
-  for (const before of baseline.routes) {
-    const after = currentById.get(before.id);
+  for (const { before, after } of pairs) {
+    if (!before) continue;
     if (!after) {
       removed.push({ path: before.path, method: before.method });
       continue;
@@ -245,28 +247,31 @@ export function compareToBaseline(
     }
   }
 
-  const added: AddedRoute[] = current.routes
-    .filter((route) => !baselineById.has(route.id))
-    .map((route) => ({
-      path: route.path,
-      method: route.method,
-      file: route.file,
+  const added: AddedRoute[] = pairs
+    .flatMap(({ before, after }) => (before || !after ? [] : [after]))
+    .map((route) => {
       // The scan's own classifier, so an exempt route stays exempt here.
-      dark: classifyRouteObservability(route) === 'dark',
-    }));
+      const observability = classifyRouteObservability(route);
+      return {
+        path: route.path,
+        method: route.method,
+        file: route.file,
+        dark: observability === 'dark',
+        untraced:
+          observability !== 'exempt' &&
+          route.checks['trace']?.status === 'fail',
+      };
+    });
 
-  const carried: RouteEntry[] = current.routes.filter((route) =>
-    baselineById.has(route.id),
-  );
-  const carriedBefore: RouteEntry[] = baseline.routes.filter((route) =>
-    currentById.has(route.id),
-  );
+  const carried = pairs.filter((pair) => pair.before && pair.after);
 
   return {
     source,
     baselineScore: baseline.score,
     score: current.score,
-    delta: scoreGlobal(carried) - scoreGlobal(carriedBefore),
+    delta:
+      scoreGlobal(carried.map((pair) => pair.after!)) -
+      scoreGlobal(carried.map((pair) => pair.before!)),
     totalDelta: current.score - baseline.score,
     regressions,
     fixed,
@@ -275,7 +280,140 @@ export function compareToBaseline(
   };
 }
 
+export interface RegressionPolicy {
+  /** A new entry point whose trace check fails also fails the command. */
+  requireTraceOnNew?: boolean;
+}
+
 /** Whether the comparison should fail the command (exit 1). */
-export function hasRegressed(comparison: BaselineComparison): boolean {
-  return comparison.regressions.length > 0 || comparison.delta < 0;
+export function hasRegressed(
+  comparison: BaselineComparison,
+  { requireTraceOnNew = false }: RegressionPolicy = {},
+): boolean {
+  return (
+    comparison.regressions.length > 0 ||
+    comparison.delta < 0 ||
+    (requireTraceOnNew && comparison.added.some((route) => route.untraced))
+  );
+}
+
+interface RoutePair {
+  /** Method (`*` for none) and path when unique in its map, else the route's `id`. */
+  label: string;
+  before?: RouteEntry;
+  after?: RouteEntry;
+}
+
+/**
+ * Matches routes across two maps: by `id` (which includes the file) first,
+ * then leftovers by method and path, so a handler moved to another file is
+ * still the same entry point. Exact ids go first, so a route that stayed put
+ * always compares with itself, even beside another route on the same path.
+ */
+function pairRoutes(
+  before: readonly RouteEntry[],
+  after: readonly RouteEntry[],
+): RoutePair[] {
+  // `*` for a route without a method (a wildcard handler), as in `routeId`.
+  const endpoint = (route: RouteEntry) =>
+    `${route.method ?? '*'} ${route.path}`;
+  // An endpoint key only when it names one route among `routes`.
+  const uniqueEndpoint = (routes: readonly RouteEntry[]) => {
+    const counts = new Map<string, number>();
+    for (const route of routes) {
+      const key = endpoint(route);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return (route: RouteEntry) => {
+      const key = endpoint(route);
+      return counts.get(key) === 1 ? key : null;
+    };
+  };
+  const labelBefore = uniqueEndpoint(before);
+  const labelAfter = uniqueEndpoint(after);
+  const pairOf = (was?: RouteEntry, now?: RouteEntry): RoutePair => {
+    const route = (now ?? was)!;
+    const label = (now ? labelAfter : labelBefore)(route) ?? route.id;
+    return { label, before: was, after: now };
+  };
+
+  const pairs: RoutePair[] = [];
+  const unmatched = new Map(after.map((route) => [route.id, route]));
+  const leftBefore: RouteEntry[] = [];
+  for (const was of before) {
+    const now = unmatched.get(was.id);
+    if (now) {
+      unmatched.delete(was.id);
+      pairs.push(pairOf(was, now));
+    } else leftBefore.push(was);
+  }
+
+  const leftAfter = [...unmatched.values()];
+  const movedKey = uniqueEndpoint(leftBefore);
+  const landedKey = uniqueEndpoint(leftAfter);
+  const landed = new Map<string, RouteEntry>();
+  for (const now of leftAfter) {
+    const key = landedKey(now);
+    if (key) landed.set(key, now);
+  }
+  const matched = new Set<RouteEntry>();
+  for (const was of leftBefore) {
+    const key = movedKey(was);
+    const now = key ? landed.get(key) : undefined;
+    if (now) matched.add(now);
+    pairs.push(pairOf(was, now));
+  }
+  for (const now of leftAfter)
+    if (!matched.has(now)) pairs.push(pairOf(undefined, now));
+  return pairs;
+}
+
+/** What the map says about an entry point, without where its code sits. */
+function findings(route: RouteEntry): string {
+  const statuses = (results: RouteEntry['checks']) =>
+    Object.fromEntries(
+      checkEntries(results)
+        .toSorted(([a], [b]) => a.localeCompare(b))
+        .map(([id, result]) => [
+          id,
+          `${result.status}${result.suppressed ? ' (suppressed)' : ''}`,
+        ]),
+    );
+  return JSON.stringify({
+    kind: route.kind,
+    score: route.score,
+    sensitivity: route.sensitivity.level,
+    checks: statuses(route.checks),
+    suggestions: statuses(route.suggestions),
+  });
+}
+
+/**
+ * How a committed map differs from a fresh scan, one line per entry point; an
+ * empty list means it is current.
+ *
+ * Only findings count: when the map was generated, which file a handler is in
+ * and the lines it sits on are left out, so moving code doesn't make the map
+ * stale.
+ */
+export function staleEntries(committed: MapFile, fresh: MapFile): string[] {
+  return pairRoutes(committed.routes, fresh.routes).flatMap(
+    ({ label, before, after }) => {
+      if (!before) return [`${label} is not in the committed map`];
+      if (!after)
+        return [`${label} is in the committed map but no longer in the code`];
+      return findings(before) === findings(after) ? [] : [`${label} changed`];
+    },
+  );
+}
+
+/** The committed `autotel.map.json`, for `--check`. */
+export function readCommittedMap(projectRoot: string): MapFile {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(path.resolve(projectRoot, MAP_FILE_NAME), 'utf8');
+  } catch {
+    throw baselineError(MAP_FILE_NAME, 'could not be read');
+  }
+  return parseMapFile(raw, MAP_FILE_NAME);
 }

@@ -41,8 +41,14 @@ interface OtlpKeyValue {
   value: OtlpAnyValue;
 }
 
+/** An OTLP AnyValue as plain JS. */
+type OtlpJs = string | number | boolean | OtlpJs[] | OtlpJsObject;
+interface OtlpJsObject {
+  [key: string]: OtlpJs;
+}
+
 /** An OTLP AnyValue as plain JS: a kvlist is an object, an array a list. */
-function anyValueToJs(v: OtlpAnyValue): unknown {
+function anyValueToJs(v: OtlpAnyValue): OtlpJs {
   if (v.stringValue !== undefined) return v.stringValue;
   if (v.intValue !== undefined) return Number(v.intValue);
   if (v.doubleValue !== undefined) return v.doubleValue;
@@ -52,7 +58,7 @@ function anyValueToJs(v: OtlpAnyValue): unknown {
   return '';
 }
 
-function kvsToObject(kvs: OtlpKeyValue[] | undefined): Record<string, unknown> {
+function kvsToObject(kvs: OtlpKeyValue[] | undefined): OtlpJsObject {
   return Object.fromEntries(
     (kvs ?? []).map((kv) => [kv.key, anyValueToJs(kv.value)]),
   );
@@ -148,10 +154,8 @@ function spanTags(
   s: OtlpSpan,
   resource: OtlpKeyValue[] | undefined,
   resolver: SourceMapResolver | undefined,
-): Record<string, TagValue> {
-  const version = resource?.find((kv) => kv.key === 'service.version');
-  const tags: Record<string, TagValue> = {
-    ...(version ? { 'service.version': decodeAnyValue(version.value) } : {}),
+) {
+  const tags = {
     ...exceptionTags(
       s.events?.map((e) => ({
         name: e.name,
@@ -162,10 +166,14 @@ function spanTags(
     ...spanKindTag(s.kind),
     ...attrsToRecord(s.attributes),
   };
+  const version = resource?.find((kv) => kv.key === 'service.version');
+  // The span's own attribute wins; the resource's is the fallback.
+  if (version && !('service.version' in tags))
+    tags['service.version'] = decodeAnyValue(version.value);
   // Map bundle frames back to source before anything groups or shows them.
   const stack = tags['exception.stacktrace'];
-  if (resolver && typeof stack === 'string') {
-    tags['exception.stacktrace'] = resolver.resolveStack(stack);
+  if (resolver && stack !== undefined) {
+    tags['exception.stacktrace'] = resolver.resolveStack(String(stack));
   }
   return tags;
 }
@@ -458,6 +466,50 @@ async function readOtlpRequest<T>(
     return { body, protobuf };
   } catch (error) {
     throw new MalformedBody(String(error));
+  }
+}
+
+/**
+ * The spans in an OTLP file, such as a CI run's Collector wrote with its `file`
+ * exporter: one JSON request, JSON lines (the exporter's default), or
+ * `format: proto`, where each request follows its length as 4 big-endian bytes.
+ */
+export function parseTraceFile(
+  bytes: Uint8Array,
+  resolver?: SourceMapResolver,
+): SpanRecord[] {
+  const text = Buffer.from(bytes).toString('utf8').trim();
+  if (text.startsWith('{')) {
+    // SAFETY: as in readOtlpRequest, every field the parser reads is optional.
+    const requests = (
+      text.includes('\n') && !isJson(text)
+        ? text.split('\n').filter((line) => line.trim() !== '')
+        : [text]
+    ).map((line) => JSON.parse(line) as OtlpTracesPayload);
+    return requests.flatMap((request) => parseTraces(request, resolver));
+  }
+  const spans: SpanRecord[] = [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 0;
+  while (offset + 4 <= bytes.byteLength) {
+    const end = offset + 4 + view.getUint32(offset);
+    if (end > bytes.byteLength) throw new Error('OTLP file ends mid-request');
+    const request = decodeOtlpTraceRequest(bytes.subarray(offset + 4, end));
+    // SAFETY: as in readOtlpRequest, every field the parser reads is optional.
+    spans.push(...parseTraces(request as OtlpTracesPayload, resolver));
+    offset = end;
+  }
+  if (offset !== bytes.byteLength)
+    throw new Error('OTLP file ends mid-request');
+  return spans;
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
   }
 }
 

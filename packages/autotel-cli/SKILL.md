@@ -47,6 +47,9 @@ npx autotel-cli map --json --no-write app/api/checkout/route.ts
 # Gate: exit 1 below a score, or when a passing check regresses
 npx autotel-cli map --min-score 70 --json
 npx autotel-cli map --baseline git:origin/main --json
+
+# CI ratchet: map current (file and line moves ignored), no regression, new routes traced
+npx autotel-cli map --check --baseline git:origin/main --require-trace-on-new
 ```
 
 Each failing check in `map.routes[].checks` carries `message`, `evidence`

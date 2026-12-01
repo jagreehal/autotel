@@ -195,6 +195,7 @@ npx autotel-cli map --json --no-write            # whole project
 npx autotel-cli map --json --no-write <route|file>  # one entry point
 npx autotel-cli map --min-score 70               # CI gate (exit 1 below threshold)
 npx autotel-cli map --baseline git:origin/main   # CI gate (exit 1 on regression)
+npx autotel-cli map --check --baseline git:origin/main --require-trace-on-new  # full CI ratchet
 ```
 
 Each entry in `map.routes[].checks` carries `status`, `message`, `evidence`
