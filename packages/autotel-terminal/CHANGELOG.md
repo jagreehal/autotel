@@ -1,5 +1,12 @@
 # autotel-terminal
 
+## 48.0.13
+
+### Patch Changes
+
+- Updated dependencies [3639ef1]
+  - autotel@9.8.2
+
 ## 48.0.12
 
 ### Patch Changes

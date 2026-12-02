@@ -1,6 +1,6 @@
 {
   "name": "autotel-map-express-zod-api",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "autotel map adapter for express-zod-api: finds every endpoint in a Routing object",
   "type": "module",
   "sideEffects": false,

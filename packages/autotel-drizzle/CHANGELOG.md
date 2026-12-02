@@ -1,5 +1,13 @@
 # autotel-drizzle
 
+## 1.0.13
+
+### Patch Changes
+
+- Updated dependencies [3639ef1]
+  - autotel@9.8.2
+  - autotel-db@0.1.2
+
 ## 1.0.12
 
 ### Patch Changes
