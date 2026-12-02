@@ -42,6 +42,7 @@
 import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http';
 import {
   context as otelContext,
+  ROOT_CONTEXT,
   defaultTextMapGetter,
   defaultTextMapSetter,
   propagation,
@@ -72,6 +73,12 @@ export interface InstrumentHttpOptions {
   client?: boolean;
   /** Tracer to use. Defaults to `trace.getTracer('autotel.http-diagnostics')`. */
   tracer?: Tracer;
+  /**
+   * Continue the trace an inbound request's `traceparent` names. Default
+   * `true`. Set `false` when no gateway that starts the trace itself sits in
+   * front, so no caller picks the trace its request lands in.
+   */
+  trustIncomingTraceContext?: boolean;
 }
 
 interface ServerStartMessage {
@@ -150,11 +157,16 @@ export function instrumentHttp(
             [ATTR_SERVER_ADDRESS]: address,
             [ATTR_SERVER_PORT]: port,
           };
-          const parent = propagation.extract(
-            otelContext.active(),
-            request.headers,
-            defaultTextMapGetter,
-          );
+          // Untrusted: ROOT_CONTEXT, not the active one, which another
+          // instrumentation may already have filled from the caller's headers.
+          const parent =
+            options.trustIncomingTraceContext === false
+              ? ROOT_CONTEXT
+              : propagation.extract(
+                  otelContext.active(),
+                  request.headers,
+                  defaultTextMapGetter,
+                );
           const span = tracer.startSpan(
             method,
             { kind: SpanKind.SERVER, attributes },

@@ -222,6 +222,7 @@ export interface AutotelConfig {
   autoInstrumentations?:
     | string[]
     | boolean
+    // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- each instrumentation package types its own options
     | Record<string, { enabled?: boolean } & Record<string, unknown>>;
 
   /**
@@ -1011,6 +1012,35 @@ export interface AutotelConfig {
   ignoreRoutes?: Array<string | RegExp>;
 
   /**
+   * Continue the trace an incoming request's `traceparent` names. Default
+   * `true`, which is right behind a gateway that starts the trace itself
+   * (Kong's opentelemetry plugin) and between your own services.
+   *
+   * Set `false` for a service public clients reach directly: otherwise any
+   * caller picks the trace id its request lands in (and with it the sampling
+   * decision), can hide a request inside another trace, and sets `baggage`
+   * that a `BaggageSpanProcessor` copies onto spans. With `false`, the
+   * `traceparent`, `tracestate` and `baggage` headers are deleted before
+   * `@opentelemetry/instrumentation-http` reads them, whether autotel loads
+   * it or you pass it in `instrumentations`, so every request starts a trace
+   * of its own. Handlers no longer see those headers either.
+   *
+   * Covers `@opentelemetry/instrumentation-http` only. For
+   * `instrumentHttp` from `autotel/diagnostics`, pass its own
+   * `trustIncomingTraceContext`.
+   *
+   * @example
+   * ```typescript
+   * init({
+   *   service: 'api',
+   *   instrumentations: [new HttpInstrumentation()],
+   *   trustIncomingTraceContext: process.env.BEHIND_GATEWAY === 'true',
+   * })
+   * ```
+   */
+  trustIncomingTraceContext?: boolean;
+
+  /**
    * Telemetry Policies (experimental) — OTEP 4738.
    *
    * Portable, fail-open rules deciding what telemetry is kept and how it is
@@ -1156,6 +1186,7 @@ export interface AutotelConfig {
    */
   openllmetry?: {
     enabled: boolean;
+    // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- passed through to traceloop.initialize, an optional peer
     options?: Record<string, unknown>;
   };
 
