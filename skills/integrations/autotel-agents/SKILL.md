@@ -116,6 +116,19 @@ const stoppedShort =
 
 A request body over 60 KB arrives cut short, so `request` (system prompt characters, tool definitions, messages) is present only for requests under that. Claude Code versions without `request_body_id` still get `requestBytes`: the reducer gives each call the latest request body sent since the call before it on the same model.
 
+### Search history and read flagged replies
+
+```ts
+import { searchSessions } from 'autotel-agents';
+
+const hits = searchSessions(sessions, { query: 'retry.ts', limit: 10 });
+// each hit: newest matches with a snippet, failed tool calls, flagged replies
+```
+
+With reply text exported (`--log-prompts`), `flagResponse` checks each `assistant_response` for overselling, justifying shortcuts, deflecting blame, avoiding work and faking understanding. An overselling claim with no shell command run for its prompt is `unbacked`. Treat a flag as a pointer to wording. `textCaptured: false` means no text was exported, so an empty search proves nothing.
+
+Side calls Claude Code makes for itself (title, suggestions, summaries, compaction) carry a non-conversation `query_source`. They count in session totals and `rollup.sideCalls` / `byQuerySource` and stay out of `byPrompt`.
+
 ### Add an agent adapter
 
 ```ts

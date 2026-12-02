@@ -1,3 +1,4 @@
+import { compareFlagEvaluations } from '../feature-flags';
 // src/server/server.ts
 import { WebSocketServer, WebSocket } from 'ws';
 import { createValidator, type Validator } from './validation';
@@ -16,6 +17,9 @@ import {
   ingestAgentEvents,
   ingestAgentMetrics,
   usageReport,
+  searchSessions,
+  type SessionSearchFilter,
+  type SessionSearchReport,
   type UsageFilter,
   type UsageReport,
   type AgentSessionStore,
@@ -24,6 +28,24 @@ import {
 } from 'autotel-agents';
 import type { TraceData, LogData, DevtoolsData, ErrorGroup } from './types';
 import type { QueryError } from '../query/ast';
+import { numberAt, stringAt } from './values';
+import type {
+  OtlpLogsRequest,
+  OtlpMetricsRequest,
+  OtlpTraceRequest,
+} from './otlp-types';
+
+/** Error groups for a query, or the query's parse errors. */
+export interface ErrorsQueryResult {
+  errors: ErrorGroup[];
+  errors_parse?: QueryError[];
+}
+
+/** The WebMCP tool surface for a window, or the query's parse errors. */
+export interface WebMcpQueryResult {
+  webmcp: WebMcpInventory;
+  errors_parse?: QueryError[];
+}
 import {
   appendManyWithLimit,
   appendWithLimit,
@@ -245,7 +267,7 @@ export class DevtoolsServer {
       // and then would not answer.
       const listening = () => {
         const addr = this.httpServer.address();
-        if (addr && typeof addr === 'object') this._port = addr.port;
+        this._port = numberAt(addr, 'port') ?? this._port;
         this.log(`WebSocket server listening on port ${this._port}`);
       };
       if (options.host == null) this.httpServer.listen(this._port, listening);
@@ -254,9 +276,7 @@ export class DevtoolsServer {
   }
 
   get port(): number {
-    const addr = this.httpServer.address();
-    if (addr && typeof addr === 'object') return addr.port;
-    return this._port;
+    return numberAt(this.httpServer.address(), 'port') ?? this._port;
   }
 
   get clientCount(): number {
@@ -298,8 +318,8 @@ export class DevtoolsServer {
         existing.partial = true;
       } else {
         delete existing.partial;
-        const rootService = rootSpan.attributes?.['service.name'];
-        if (typeof rootService === 'string' && rootService.length > 0) {
+        const rootService = stringAt(rootSpan.attributes, 'service.name');
+        if (rootService) {
           existing.service = rootService;
         }
       }
@@ -404,7 +424,14 @@ export class DevtoolsServer {
     });
   }
 
-  ingestOtlp(signal: 'traces' | 'logs' | 'metrics', payload: unknown): number {
+  /**
+   * One decoded OTLP request: an OTLP/JSON body, or a protobuf decode's
+   * `toObject` (HTTP and gRPC alike). The parsers below read it field by field.
+   */
+  ingestOtlp(
+    signal: 'traces' | 'logs' | 'metrics',
+    payload: OtlpJson | OtlpTraceRequest | OtlpLogsRequest | OtlpMetricsRequest,
+  ): number {
     // SAFETY: both transports hand over a JSON body or a protobuf decode's
     // `toObject`, each a JSON value; the encoder rejects a non-object.
     this.validation.capture(signal, payload as OtlpJson);
@@ -490,7 +517,7 @@ export class DevtoolsServer {
   }
 
   /** One row per matching span, as the population for a cohort comparison. */
-  cohortRows(args: QueryTracesArgs): Array<Record<string, unknown>> {
+  cohortRows(args: QueryTracesArgs): ReturnType<DevtoolsStore['cohortRows']> {
     return this.store.cohortRows(args);
   }
 
@@ -505,10 +532,7 @@ export class DevtoolsServer {
    * The live `errorAggregator` stays as it is — it backs the WS full-state
    * broadcast, which has no window and needs none.
    */
-  queryErrors(args: QueryTracesArgs): {
-    errors: ErrorGroup[];
-    errors_parse?: QueryError[];
-  } {
+  queryErrors(args: QueryTracesArgs): ErrorsQueryResult {
     const aggregator = new ErrorAggregator();
     const seenCursors = new Set<string>();
     let cursor = args.cursor;
@@ -559,10 +583,7 @@ export class DevtoolsServer {
   queryWebMcp(args: {
     window?: { start: number; end: number };
     limit?: number;
-  }): {
-    webmcp: WebMcpInventory;
-    errors_parse?: QueryError[];
-  } {
+  }): WebMcpQueryResult {
     const traces: TraceData[] = [];
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
@@ -615,6 +636,54 @@ export class DevtoolsServer {
   /** Coding-agent token and cost usage, filtered; see `usageReport`. */
   getAgentUsage(filter: UsageFilter): UsageReport {
     return usageReport(this.agentSessions.values(), filter);
+  }
+
+  /** Evaluation log cohorts, joined to exact spans, including flags beyond the first. */
+  compareFeatureFlags(window?: { start: number; end: number }) {
+    const logs: LogData[] = [];
+    let cursor: string | undefined;
+    let truncated = false;
+    do {
+      const page = this.store.queryLogs({
+        query:
+          'event.name = "feature_flag.evaluation" OR body = "feature_flag.evaluation"',
+        window,
+        cursor,
+        limit: 1000,
+      });
+      logs.push(...page.logs);
+      cursor = page.nextCursor ?? undefined;
+      if (logs.length >= 20000) {
+        truncated = Boolean(cursor);
+        break;
+      }
+    } while (cursor);
+    const traces = new Map<string, TraceData>();
+    for (const log of logs) {
+      if (!log.traceId || traces.has(log.traceId)) continue;
+      const trace = this.store.getTrace(log.traceId);
+      if (trace) traces.set(log.traceId, trace);
+    }
+    return {
+      rows: compareFlagEvaluations(
+        logs.map((log) => ({ ...log, service: log.resourceName })),
+        [...traces.values()].flatMap((trace) =>
+          trace.spans.map((span) => ({
+            traceId: span.traceId,
+            spanId: span.spanId,
+            durationMs: span.duration,
+            failed: span.status.code === 'ERROR',
+          })),
+        ),
+      ),
+      evaluations: logs.length,
+      truncated,
+    };
+  }
+
+  /** Coding-agent sessions by text, failed tool and flagged reply; see `searchSessions`. */
+  searchAgentSessions(filter: SessionSearchFilter): SessionSearchReport {
+    return searchSessions(this.agentSessions.values(), filter);
   }
 
   describeTrace(traceId: string) {

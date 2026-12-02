@@ -9,9 +9,7 @@
  */
 
 import type { SpanProcessor } from '@opentelemetry/sdk-trace';
-import { emitEvent } from 'autotel-web';
 import { enrichSpans } from 'autotel-web/join';
-import { recordFeatureFlag } from 'autotel/feature-flags';
 import {
   isUsable,
   readDistinctId,
@@ -35,10 +33,9 @@ export interface PostHogCompatibilityOptions {
   posthog?: PostHogLike | (() => PostHogLike | undefined);
 
   /**
-   * Flag keys to record on every span, using the canonical OpenTelemetry
-   * `feature_flag.*` attributes and one `feature_flag.evaluation` event each —
-   * so error rate and latency can be split by variant in whichever backend
-   * receives the spans, with no PostHog in the query path.
+   * Allowed flag keys to snapshot on every span as `posthog.feature_flags` JSON.
+   * This is passive context, not an evaluation or an experiment exposure.
+   * Record actual decisions with `recordFeatureFlag` or `recordPostHogFlag`.
    *
    * Named explicitly rather than read wholesale: every flag is another
    * attribute on every span, and "all of them" is how an analytics convenience
@@ -112,35 +109,13 @@ export function posthogCompatibility(
       if (!posthog) return undefined;
       const distinctId = readDistinctId(posthog);
 
-      // One sink for the span: the projection keys on it, so the span keeps
-      // its first flag whole rather than a mix of every flag's fields.
-      const sink = {
-        // The span this sink writes to, so `recordFeatureFlag()` elsewhere in
-        // the request sees the same span and keeps it unmixed.
-        [Symbol.for('autotel.traceContext.span')]: span,
-        setAttributes: (
-          attributes: Record<string, string | number | boolean>,
-        ) => span.setAttributes(attributes),
-        // A span processor holds a span, not a trace context, so it brings
-        // its own correlated-log seam rather than reaching for
-        // `Span.addEvent`. One event per flag carries every evaluation.
-        track: emitEvent,
-      };
+      const flags: Record<string, string | boolean> = {};
       for (const key of options.featureFlags ?? []) {
         const value = readFeatureFlag(posthog, key);
-        // A flag PostHog cannot answer for is not an evaluation. Recording it
-        // as `false` would make "off" and "unknown" the same reading.
-        if (value === undefined) continue;
-        recordFeatureFlag(sink, {
-          key,
-          value,
-          // A multivariate flag answers with its variant's name, which is
-          // the identifier the convention records; a boolean is the value.
-          variant: typeof value === 'string' ? value : undefined,
-          provider: 'posthog',
-          contextId: distinctId,
-        });
+        if (value !== undefined) flags[key] = value;
       }
+      if (Object.keys(flags).length > 0)
+        span.setAttribute('posthog.feature_flags', JSON.stringify(flags));
 
       return { 'user.id': distinctId };
     },

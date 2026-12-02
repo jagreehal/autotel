@@ -51,12 +51,12 @@ two answers to `get_session_id()`.
 
 ## What the span carries
 
-| Attribute            | Source                                                    | Which spans                   |
-| -------------------- | --------------------------------------------------------- | ----------------------------- |
-| `session.id`         | `posthog.get_session_id()`                                | every span                    |
-| `user.id`            | `posthog.get_distinct_id()`                               | every span                    |
-| `session.replay.url` | `posthog.get_session_replay_url({ withTimestamp: true })` | spans that recorded an error  |
-| `feature_flag.*`     | `posthog.getFeatureFlag(key, { send_event: false })`      | every span, for keys you name |
+| Attribute               | Source                                                    | Which spans                   |
+| ----------------------- | --------------------------------------------------------- | ----------------------------- |
+| `session.id`            | `posthog.get_session_id()`                                | every span                    |
+| `user.id`               | `posthog.get_distinct_id()`                               | every span                    |
+| `session.replay.url`    | `posthog.get_session_replay_url({ withTimestamp: true })` | spans that recorded an error  |
+| `posthog.feature_flags` | `posthog.getFeatureFlag(key, { send_event: false })`      | every span, for keys you name |
 
 Identity is read when the span starts. PostHog rotates a session after 30
 minutes idle, and `identify()` can land mid-request. The replay URL is decided
@@ -67,24 +67,37 @@ A flag that evaluates to `false` is kept — that is an answer, and comparing th
 two groups is the point. A flag PostHog has no opinion on yet is omitted, because
 recording it as `false` would make "off" and "unknown" the same reading.
 
-### Flags use the canonical convention
+### Passive context and actual decisions
 
-Flags are recorded as `feature_flag.key`, `feature_flag.result.value`,
-`feature_flag.result.variant`, `feature_flag.provider.name` and
-`feature_flag.context.id`, plus one `feature_flag.evaluation` event per flag.
-A multivariate flag answers with its variant's name, recorded as
-`feature_flag.result.variant`. A boolean flag records `true` as
-`feature_flag.result.value`, not `"true"`.
+The join's `featureFlags` option reads only the named keys with `send_event: false`
+and stores them as `posthog.feature_flags` JSON. It sends no evaluation or
+experiment exposure. This replaces the old behavior that recorded evaluations
+on every span, whether or not the operation used a flag.
 
-The enricher reads flags with `send_event: false`, so labelling a span sends no
-`$feature_flag_called` event and never counts as an experiment exposure.
+Record `feature_flag.evaluation` at the actual branch. On the server:
 
-Never `feature_flag.<key>`. Keyed by flag name it cannot be grouped across
-flags, and no backend ships a panel that reads it. Span attributes hold one
-evaluation, the first, which is why the events carry the rest.
+```ts
+import { recordPostHogFlag } from 'autotel-posthog/feature-flags';
 
-Outside PostHog, [`recordFeatureFlag()`](/autotel/advanced/#feature-flag-evaluations)
-does the same job for any provider.
+const flags = await posthog.evaluateFlags(user.id);
+const variant = recordPostHogFlag(flags, 'new-checkout', {
+  contextId: user.id,
+});
+if (variant === 'treatment') await newCheckout();
+posthog.capture({ distinctId: user.id, event: 'checkout', flags });
+```
+
+The helper reads the existing snapshot once; it makes no vendor request.
+Boolean off stays `false`; absent results stay `undefined` and are recorded as
+unknown without a value. It preserves PostHog's exposure behavior and thrown
+errors. Known `version`, `setId`, or error metadata can be supplied in options.
+
+For other SDKs use [`recordFeatureFlag()`](/autotel/advanced/#feature-flag-evaluations).
+Never `feature_flag.<key>`. The span keeps the first complete evaluation; every
+decision has its own correlated log. Devtools displays those logs in span detail
+and compares all flags, including boolean off, under **Compare → Feature flag
+decisions**. MCP exposes `compare_feature_flags` when both traces and logs are
+available. Missing span outcomes are unknown, never a zero error rate.
 
 :::caution
 Pass the enricher in `spanEnrichers`, not `spanProcessor`. `spanProcessor`

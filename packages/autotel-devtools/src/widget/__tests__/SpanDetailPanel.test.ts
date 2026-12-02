@@ -6,6 +6,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { cleanup, render, screen, fireEvent } from '@testing-library/svelte';
 import SpanDetailPanel from '../components/SpanDetailPanel.svelte';
 import {
+  logsSignal,
   selectedTraceIdSignal,
   selectedSpanIdSignal,
   selectedTabSignal,
@@ -270,4 +271,36 @@ describe('SpanDetailPanel: own and auto attributes', () => {
     );
     expect(screen.getByText('code.function')).toBeTruthy();
   });
+});
+
+it('shows every decision for this span without borrowing decisions from siblings', () => {
+  const span = makeSpan();
+  logsSignal.value = ['first', 'second', 'sibling'].map((key, index) => ({
+    id: key,
+    traceId: span.traceId,
+    spanId: index === 2 ? 'another-span' : span.spanId,
+    timestamp: 1050,
+    body: 'feature_flag.evaluation',
+    attributes: { 'feature_flag.key': key, 'feature_flag.result.value': false },
+  }));
+  try {
+    render(SpanDetailPanel, {
+      props: { span, trace: makeTrace(span), onClose: () => {} },
+    });
+    expect(
+      screen.getByRole('region', { name: 'Feature flag decisions' })
+        .textContent,
+    ).toContain('second');
+    expect(
+      screen.getByRole('region', { name: 'Feature flag decisions' })
+        .textContent,
+    ).not.toContain('sibling');
+    expect(
+      screen.getByRole('region', { name: 'Feature flag decisions' })
+        .textContent,
+    ).toContain('false');
+  } finally {
+    logsSignal.value = [];
+    cleanup();
+  }
 });

@@ -53,7 +53,7 @@ describe('CompareView', () => {
     connectionUrlSignal.value = null;
 
     render(CompareView);
-    await fireEvent.click(screen.getByRole('button', { name: /compare/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /^compare$/i }));
 
     expect(screen.getByText(/receiver is not connected/i)).toBeTruthy();
     expect(fetchFn).not.toHaveBeenCalled();
@@ -77,7 +77,7 @@ describe('CompareView', () => {
     });
 
     render(CompareView);
-    await fireEvent.click(screen.getByRole('button', { name: /compare/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /^compare$/i }));
 
     await waitFor(() =>
       expect(screen.getByText(/payment\.provider/)).toBeTruthy(),
@@ -111,7 +111,7 @@ describe('CompareView', () => {
     globalThis.fetch = fetchFn as unknown as typeof fetch;
 
     render(CompareView);
-    await fireEvent.click(screen.getByRole('button', { name: /compare/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /^compare$/i }));
 
     // The toolbar says one thing and the comparison must not answer for
     // another: a window the reader can see is a window both cohorts obey.
@@ -125,7 +125,7 @@ describe('CompareView', () => {
     stubFetch(200, { differences: [], outlierCount: 0, baselineCount: 30 });
 
     render(CompareView);
-    await fireEvent.click(screen.getByRole('button', { name: /compare/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /^compare$/i }));
 
     await waitFor(() =>
       expect(screen.getByText(/Nothing to compare/)).toBeTruthy(),
@@ -140,7 +140,7 @@ describe('CompareView', () => {
     });
 
     render(CompareView);
-    await fireEvent.click(screen.getByRole('button', { name: /compare/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /^compare$/i }));
 
     await waitFor(() => expect(screen.getByText(/Install/)).toBeTruthy());
   });

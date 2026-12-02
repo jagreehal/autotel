@@ -20,6 +20,7 @@
    * server borrows. It is a hypothesis: confirm it against individual traces
    * before believing it, which is what the query links are for.
    */
+  import FeatureFlagCohorts from './FeatureFlagCohorts.svelte';
   import { Play, Flag, X } from '@lucide/svelte';
   import {
     compareCohorts,
@@ -358,6 +359,8 @@
       />
     </label>
   </div>
+
+  <FeatureFlagCohorts />
 
   <div class="flex-1 overflow-auto px-4 py-3">
     {#if !result}

@@ -180,7 +180,10 @@ export function featureFlagAttributes(
   const attributes: Record<string, FeatureFlagAttributeValue> = {
     [FEATURE_FLAG.KEY]: evaluation.key,
   };
-  if (evaluation.variant === undefined || options.includeValue) {
+  if (
+    evaluation.value !== undefined &&
+    (evaluation.variant === undefined || options.includeValue)
+  ) {
     attributes[FEATURE_FLAG.RESULT_VALUE] = asAttributeValue(evaluation.value);
   }
   const errorType =

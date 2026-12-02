@@ -85,10 +85,10 @@ Tools are registered per backend capability. Agents only see tools the backend c
 | Collector schema           | `collector_list_components`, `collector_component_schema`, `collector_component_readme`, `collector_validate_component_config`, `collector_get_versions`, `collector_refresh_catalog`                               |
 | Health                     | `backend_health`, `backend_capabilities`, `list_capabilities`                                                                                                                                                       |
 | MCP server analytics       | `mcp_sessions`: agent sessions on an MCP server you instrument, with each call's intent, the outcome, common tool paths and where sessions fail                                                                     |
-| Coding agents (devtools)   | `agent_usage`: spend by session, prompt, repository or agent, with `cost` / `tokens` completeness                                                                                                                   |
+| Coding agents (devtools)   | `agent_usage`: spend by session, prompt, repository or agent, with `cost` / `tokens` completeness; `agent_sessions`: search history by text, with failed tool calls and flagged replies                             |
 | Live validation (devtools) | `semconv_validate`: received telemetry against semantic conventions through `weaver`; `run: true` re-checks                                                                                                         |
 
-Report `agent_usage` totals with their completeness: `partial` is a lower bound and `unknown` is not zero.
+Report `agent_usage` totals with their completeness: `partial` is a lower bound and `unknown` is not zero. When `agent_sessions` answers `textCaptured: false`, no match means nothing was exported, not that it never happened. A flagged reply points at wording, not proof.
 
 Span `filters` take the names the tools use: `service`, `operation` (or `operationName`, `operation_name`), `trace_id`, `duration_ms`, `status_code`, `has_error`, or any span attribute key. camelCase and dotted spellings resolve to the same field. When a filtered query returns nothing and a filter's field exists on no span, the response's `hint` names it.
 
@@ -192,3 +192,12 @@ connection, from one factory — an instance holds nothing between requests.
 - Do NOT reach for an `sse` transport or a session header: neither exists. `http` is Streamable HTTP, and `2026-07-28` has no sessions at all.
 - Do NOT guess at backend endpoints: `AUTOTEL_BACKEND=auto` probes them for you and composes a `CompositeBackend` automatically.
 - Use `get_llm_expensive_traces` over `get_llm_slow_traces` when answering cost questions: slow traces are ranked by latency, expensive traces by USD spend.
+
+## Feature flag decisions
+
+Use `compare_feature_flags` when both logs and traces are available to compare
+all flag answers, including boolean off and flags beyond the first projected on
+a span. It reads canonical evaluation logs and exact span outcomes. Missing spans
+mean unknown error rate/latency; counts are sampled. Inspect evidence traces before
+claiming a flag caused the regression. `what_changed` reads version changes from
+span projections and cannot see every evaluation.

@@ -19,7 +19,7 @@
     "axios": "1.20.0",
     "express": "4.22.2",
     "helmet": "5.1.1",
-    "posthog-js": "1.438.12",
+    "posthog-js": "1.456.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-router-dom": "7.18.4"

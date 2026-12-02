@@ -538,7 +538,7 @@ AUTOTEL_OMIT_TOOLS=service_map npx autotel-mcp
 ```
 
 `core` is everything for investigating traces, metrics and logs. `llm` is the
-LLM analytics, `mcp_sessions` and `agent_usage`. `collector` and `semconv` are the collector
+LLM analytics, `mcp_sessions`, `agent_usage` and `agent_sessions`. `collector` and `semconv` are the collector
 config and semantic-convention references; `estimate` is
 `estimate_telemetry_cost`.
 
@@ -619,6 +619,7 @@ Every backend returns nested attributes as dotted keys (`nested.id: 1`) and arra
 <summary><b>Coding agents (1)</b></summary>
 
 - **agent_usage**: Token and cost usage of Claude Code / Codex / opencode sessions seen by autotel-devtools, by session, prompt/turn, repository or agent (`latest: "prompt"` for the last request). Every total says whether cost and tokens are `complete`, `partial` or `unknown`. Devtools backend only; others answer `unavailable`.
+- **agent_sessions**: Search coding-agent history seen by autotel-devtools: `q` matches prompts, replies, tool names and inputs (file paths, commands) and errors. Each session returns its newest hits, failed tool calls and flagged replies (wording checks; an `overselling` flag with `unbacked: true` had no shell command run for its prompt). `textCaptured: false` means the agent exported no text, so no match is not "never happened". Devtools backend only.
 
 </details>
 
@@ -727,3 +728,12 @@ Claude Desktop, Claude Code and VS Code run autotel-mcp locally, so the built-in
 ## License
 
 Apache-2.0
+
+### Feature flag decisions
+
+`compare_feature_flags` (traces + logs) groups canonical evaluation logs by flag,
+service, and answer, including boolean off and flags evaluated second on a span.
+It joins exact trace/span IDs for error rate and p95; missing spans leave those
+outcomes unknown. Counts are sampled across the requested window, with at most
+100 trace lookups. Inspect returned evidence traces before attributing a regression
+to a flag. `what_changed` continues to read version changes from span projections.

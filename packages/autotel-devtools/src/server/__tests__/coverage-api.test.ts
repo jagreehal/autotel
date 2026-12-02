@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DevtoolsServer } from '../server';
 import { attachDevtoolsRoutes } from '../http';
+import type { MapRoute } from '../coverage/coverage';
 
 let server: Server | null = null;
 let devtools: DevtoolsServer | null = null;
@@ -31,13 +32,14 @@ afterEach(async () => {
   dir = null;
 });
 
-async function start(map?: unknown): Promise<number> {
+async function start(map?: { routes: MapRoute[] }): Promise<number> {
   dir = mkdtempSync(join(tmpdir(), 'autotel-coverage-'));
   if (map) writeFileSync(join(dir, 'autotel.map.json'), JSON.stringify(map));
   server = createServer();
   devtools = new DevtoolsServer({ server });
   attachDevtoolsRoutes(server, devtools, { sourceRoot: dir });
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+  // SAFETY: listening on a TCP port above, so address() is an AddressInfo.
   return (server.address() as { port: number }).port;
 }
 
@@ -139,15 +141,21 @@ describe('GET /api/coverage', () => {
 describe('GET /api/agents/usage', () => {
   it('answers what the last prompt in a repository spent, and how complete that is', async () => {
     const port = await start();
-    const log = (attrs: Record<string, string | number>) => ({
+    const log = (
+      strings: Record<string, string>,
+      ints: Record<string, number> = {},
+    ) => ({
       timeUnixNano: `${Date.now()}000000`,
-      attributes: Object.entries(attrs).map(([key, value]) => ({
-        key,
-        value:
-          typeof value === 'number'
-            ? { intValue: String(value) }
-            : { stringValue: value },
-      })),
+      attributes: [
+        ...Object.entries(strings).map(([key, value]) => ({
+          key,
+          value: { stringValue: value },
+        })),
+        ...Object.entries(ints).map(([key, value]) => ({
+          key,
+          value: { intValue: String(value) },
+        })),
+      ],
     });
     const res = await fetch(`http://127.0.0.1:${port}/v1/logs`, {
       method: 'POST',
@@ -169,15 +177,16 @@ describe('GET /api/agents/usage', () => {
                     'agent.kind': 'codex',
                     'repository.name': 'autotel',
                   }),
-                  log({
-                    'event.name': 'codex.sse_event',
-                    'event.kind': 'response.completed',
-                    'conversation.id': 'conv-1',
-                    'turn.id': 'turn-1',
-                    model: 'gpt-5-codex',
-                    input_token_count: 100,
-                    output_token_count: 10,
-                  }),
+                  log(
+                    {
+                      'event.name': 'codex.sse_event',
+                      'event.kind': 'response.completed',
+                      'conversation.id': 'conv-1',
+                      'turn.id': 'turn-1',
+                      model: 'gpt-5-codex',
+                    },
+                    { input_token_count: 100, output_token_count: 10 },
+                  ),
                 ],
               },
             ],
@@ -201,5 +210,104 @@ describe('GET /api/agents/usage', () => {
     // Codex reports no cost and no OpenAI model is priced.
     expect(body.cost).toBe('unknown');
     expect(body.tokens).toBe('complete');
+  });
+});
+
+describe('GET /api/agents/sessions', () => {
+  it('finds the session whose tool input names a file, with its failed tool calls', async () => {
+    const port = await start();
+    const log = (attrs: Record<string, string>) => ({
+      timeUnixNano: `${Date.now()}000000`,
+      attributes: Object.entries(attrs).map(([key, value]) => ({
+        key,
+        value: { stringValue: value },
+      })),
+    });
+    await fetch(`http://127.0.0.1:${port}/v1/logs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                { key: 'service.name', value: { stringValue: 'claude-code' } },
+              ],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  log({
+                    'event.name': 'tool_result',
+                    'session.id': 's-1',
+                    tool_name: 'Edit',
+                    success: 'true',
+                    tool_input: '{"file_path":"src/retry.ts"}',
+                  }),
+                  log({
+                    'event.name': 'tool_result',
+                    'session.id': 's-1',
+                    tool_name: 'Bash',
+                    success: 'false',
+                    tool_input: '{"command":"pnpm test"}',
+                  }),
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const body = await (
+      await fetch(`http://127.0.0.1:${port}/api/agents/sessions?q=retry.ts`)
+    ).json();
+    expect(body).toMatchObject({ matched: 1, textCaptured: true });
+    expect(body.sessions[0].id).toBe('s-1');
+    expect(body.sessions[0].failedTools[0].tool).toBe('Bash');
+
+    const none = await (
+      await fetch(`http://127.0.0.1:${port}/api/agents/sessions?q=kafka`)
+    ).json();
+    expect(none).toMatchObject({ matched: 0, sessions: [] });
+  });
+});
+
+describe('GET /api/analysis/flags', () => {
+  it('joins every evaluation, including the second flag, to its exact span outcome', async () => {
+    const port = await start();
+    await ingestNamed(port, 'GET /users');
+    const traceId = 'a'.repeat(32);
+    const spanId = 'b'.repeat(16);
+    for (const [i, key] of ['first', 'second'].entries())
+      devtools!.addLog({
+        id: `flag-${i}`,
+        traceId,
+        spanId,
+        resourceName: 'api',
+        timestamp: Date.now(),
+        body: 'feature_flag.evaluation',
+        attributes: {
+          'event.name': 'feature_flag.evaluation',
+          'feature_flag.key': key,
+          'feature_flag.result.value': false,
+        },
+      });
+    const response = await fetch(`http://127.0.0.1:${port}/api/analysis/flags`);
+    expect(response.status).toBe(200);
+    const report = await response.json();
+    expect(report.truncated).toBe(false);
+    expect(report.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: 'second',
+          value: false,
+          evaluations: 1,
+          spans: 1,
+          errorRate: 0,
+          p95Ms: 1,
+        }),
+      ]),
+    );
   });
 });

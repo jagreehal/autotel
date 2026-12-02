@@ -220,6 +220,10 @@ export function createProgram(): Command {
       '--framework <name>',
       'Override framework detection (next, nitro, tanstack-start, sveltekit, hono, express, fastify, elysia, cloudflare)',
     )
+    .option(
+      '--adapter <module>',
+      "Find entry points with this project's own adapter module instead of a built-in one",
+    )
     .option('--all', 'Show every entry point as a check matrix')
     .option(
       '--min-score <n>',
@@ -263,6 +267,7 @@ export function createProgram(): Command {
         workspaceRoot: opts.workspaceRoot ?? false,
         entry,
         framework: opts.framework,
+        adapter: opts.adapter,
         all: opts.all ?? false,
         minScore: opts.minScore,
         baseline: opts.baseline,

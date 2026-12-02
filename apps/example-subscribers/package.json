@@ -14,7 +14,7 @@
     "autotel": "workspace:*",
     "autotel-subscribers": "workspace:*",
     "dotenv": "^18.0.8",
-    "posthog-node": "^5.56.2",
+    "posthog-node": "^6.3.0",
     "pino": "^10.4.0",
     "pino-pretty": "^13.2.0"
   },

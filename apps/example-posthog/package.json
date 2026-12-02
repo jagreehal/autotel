@@ -16,7 +16,7 @@
     "autotel-web": "workspace:*",
     "dotenv": "^18.0.8",
     "esbuild": "^0.28.2",
-    "posthog-js": "1.438.12"
+    "posthog-js": "1.456.6"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

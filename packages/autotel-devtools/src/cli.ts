@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DevtoolsServer } from './server/server';
 import { attachDevtoolsRoutes } from './server/http';
 import { resolveSourceRoot } from './server/source-file';
+import type { SourceMapResolverOptions } from './server/sourcemap';
 import { hostHeaderIsLoopback } from './server/origin-guard';
 import { listenLoopbackDualStack } from './server/listen';
 import { probePortHolder } from './server/identity';
@@ -46,7 +47,7 @@ Subcommands:
                        Open the "Agents" tab to watch sessions, tokens, cost,
                        tool / MCP / sub-agent / skill usage live.
                          --print-env    Print the telemetry env block and exit (don't launch)
-                         --log-prompts  Capture prompt text (default: length only / private)
+                         --log-prompts  Capture prompt, reply and tool-input text (default: lengths only / private)
                          --log-api-bodies  Capture raw API bodies: stop reasons, thinking
                                         tokens, cache lifetimes (they hold the conversation)
   agents               Route coding agents here persistently, by editing their config:
@@ -55,7 +56,7 @@ Subcommands:
                        values still as written; previous destinations are not restored.
                          --target <list>  claude-code,codex (default: both)
                          --endpoint <url> Receiver base URL (default: http://127.0.0.1:4318)
-                         --log-prompts    Capture prompt text
+                         --log-prompts    Capture prompt, reply and tool-input text
                          --log-api-bodies Capture raw API bodies (Claude Code)
                          --repository <m> path | name | off (default: path). Claude Code
                                           gets a SessionStart hook naming the session's
@@ -253,7 +254,13 @@ async function startReceiver(options: CliOptions): Promise<RunningReceiver> {
     process.cwd(),
     loopbackOnly,
   );
+  // Stacks from local bundles (wrangler, vite) map back through the maps
+  // beside them; production maps can be dropped in AUTOTEL_DEVTOOLS_SOURCEMAPS.
+  const sourceMaps: SourceMapResolverOptions = {
+    roots: sourceRoot ? [sourceRoot] : [],
+  };
   const mapsDir = process.env.AUTOTEL_DEVTOOLS_SOURCEMAPS;
+  if (mapsDir) sourceMaps.mapsDir = mapsDir;
   const wsServer = new DevtoolsServer({
     server: httpServer,
     host: options.host,
@@ -261,12 +268,7 @@ async function startReceiver(options: CliOptions): Promise<RunningReceiver> {
     dbPath: options.dbPath,
     maxTraces: options.maxTraces,
     maxDbBytes: options.maxDbBytes,
-    // Stacks from local bundles (wrangler, vite) map back through the maps
-    // beside them; production maps can be dropped in AUTOTEL_DEVTOOLS_SOURCEMAPS.
-    sourceMaps: {
-      roots: sourceRoot ? [sourceRoot] : [],
-      ...(mapsDir ? { mapsDir } : {}),
-    },
+    sourceMaps,
     publicUrl: `http://${options.host === '0.0.0.0' ? '127.0.0.1' : options.host}:${options.port}`,
   });
   attachDevtoolsRoutes(httpServer, wsServer, {

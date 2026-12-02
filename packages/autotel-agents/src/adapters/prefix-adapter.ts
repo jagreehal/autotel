@@ -9,6 +9,8 @@
 import { readRequestBody, readResponseBody } from '../api-bodies';
 import { bool, num, str } from '../attrs';
 import { estimateCostUsd } from '../cost';
+import { flagResponse } from '../flags';
+import { callKind } from '../query-source';
 import { mergeAttrs, readIdentity } from '../identity';
 import { parseToolName } from '../mcp';
 import {
@@ -48,7 +50,11 @@ const EVENT_SUFFIXES = new Map<string, AgentEventType>([
   ['hook_execution_complete', 'hook_execution'],
   ['api_request_body', 'api_request_body'],
   ['api_response_body', 'api_response_body'],
+  ['assistant_response', 'assistant_response'],
 ]);
+
+/** Tool input kept for search: the path or command, not a whole file. */
+const TOOL_INPUT_LIMIT = 1000;
 
 /**
  * Event-name suffixes this adapter family models (drives the drift guard: an
@@ -165,6 +171,7 @@ export function createPrefixAdapter(config: PrefixAdapterConfig): AgentAdapter {
           // SDK-issued queries — independent contexts whose prompt sizes are
           // not comparable.
           event.contextLineageId = str(attrs, 'query_source');
+          event.callKind = callKind(event.contextLineageId);
           // Only set when an adapter says so. Absent means these counts came
           // off the wire, which is what every agent reports today.
           event.tokenSource =
@@ -223,6 +230,11 @@ export function createPrefixAdapter(config: PrefixAdapterConfig): AgentAdapter {
           event.success = bool(attrs, 'success');
           event.durationMs = num(attrs, 'duration_ms');
           event.resultBytes = num(attrs, 'tool_result_size_bytes');
+          event.toolInput = str(attrs, 'tool_input')?.slice(
+            0,
+            TOOL_INPUT_LIMIT,
+          );
+          event.errorMessage = str(attrs, 'error');
           const decision = str(attrs, 'decision');
           if (decision === 'accept' || decision === 'reject')
             event.decision = decision;
@@ -234,6 +246,19 @@ export function createPrefixAdapter(config: PrefixAdapterConfig): AgentAdapter {
           const decision = str(attrs, 'decision');
           if (decision === 'accept' || decision === 'reject')
             event.decision = decision;
+          break;
+        }
+        case 'assistant_response': {
+          event.responseLength = num(attrs, 'response_length');
+          event.requestId = str(attrs, 'request_id');
+          event.contextLineageId = str(attrs, 'query_source');
+          event.callKind = callKind(event.contextLineageId);
+          const text = str(attrs, 'response');
+          // Claude Code sends the placeholder when response capture is off.
+          if (text && text !== '<REDACTED>') {
+            event.responseText = text;
+            event.flags = flagResponse(text);
+          }
           break;
         }
         case 'user_prompt': {

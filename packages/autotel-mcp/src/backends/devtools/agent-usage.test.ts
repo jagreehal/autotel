@@ -31,6 +31,31 @@ describe('DevtoolsBackend.agentUsage', () => {
   });
 });
 
+describe('DevtoolsBackend.agentSessions', () => {
+  it('passes the search through as query parameters', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      return Response.json({ sessions: [], matched: 0 });
+    });
+    await new DevtoolsBackend('http://dt').agentSessions({
+      q: 'retry.ts',
+      limit: 5,
+    });
+    expect(urls[0]).toBe('http://dt/api/agents/sessions?q=retry.ts&limit=5');
+  });
+
+  it('reads a devtools without the route as unsupported', async () => {
+    vi.stubGlobal(
+      'fetch',
+      async () => new Response('not found', { status: 404 }),
+    );
+    await expect(
+      new DevtoolsBackend('http://dt').agentSessions({}),
+    ).resolves.toBeUndefined();
+  });
+});
+
 describe('DevtoolsBackend.semconvValidation', () => {
   it('reads the latest result, or POSTs to run a fresh one', async () => {
     const calls: string[] = [];

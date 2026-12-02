@@ -25,6 +25,9 @@ AgentRawEvent    ─┘  → normalize → reduce                      └─ ti
 - **`mcp.ts`**: `parseToolName` splits `mcp__<server>__<tool>`.
 - **`tool-taxonomy.ts`**: `classifyTool` (file/shell/search/web/todo/subagent/skill/mcp); `Task`→sub-agent, `Skill`→skill.
 - **`cost.ts`**: fallback token→USD estimate (reported `cost_usd` always wins).
+- **`flags.ts`**: `flagResponse` wording checks over `assistant_response` text; the reducer marks `overselling` `unbacked` when no shell ran for the prompt.
+- **`query-source.ts`**: `callKind` splits the turn's requests from Claude Code's side calls.
+- **`search.ts`**: `searchSessions` (served by devtools `/api/agents/sessions`, MCP `agent_sessions`).
 
 ## Invariants
 
@@ -35,6 +38,8 @@ AgentRawEvent    ─┘  → normalize → reduce                      └─ ti
 - **Cumulative vs delta temporality.** `delta` counter points are summed; `cumulative` points are differenced per series via `session.metricState` (re-exporting a cumulative total must not inflate). Absent temporality ⇒ treated as `delta` (Claude Code's default). Claude Code defaults to delta; opencode/standard SDKs default to cumulative.
 - **Positive-signal detection only.** An adapter claims a record by name prefix, instrumentation scope, OR resource `service.name`: never by a bare `event.name` like `api_request`, which any app could emit.
 - **Unknown is not zero.** A request with no cost/tokens is counted in `unpricedRequests`/`untokenedRequests` (and `UsageBreakdown.unpriced`), so readers can say a total is partial or unknown via `accountingStatus`.
+- **Side calls are in the session, not the prompt.** A request whose `query_source` is neither the conversation (`repl_main_thread*`, `sdk`) nor a sub-agent (`agent:*`) counts in every session total and `sideCalls`, never in `byPrompt`.
+- **A continuation is not a context change.** `thread: continue` request bodies carry no system prompt or tools; `requestChanges` never compares one. The billing-header system block is metadata and stays out of `systemChars`.
 - **No enums** (union types / `as const`); functions over classes.
 - Adding an agent must not require touching the reducers or the devtools UI.
 

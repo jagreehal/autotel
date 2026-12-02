@@ -48,7 +48,13 @@ minimumReleaseAge: 4320
 # apps/example-awaitly, which exercises their autotel adapter.
 # `router` 2.3 is the first release that publishes the `express.router.request`
 # tracing channel examples/express5-tracing-channel subscribes to.
+# Exact PostHog releases requested for the flag snapshot integration and its SDK contracts.
 minimumReleaseAgeExclude:
+  - 'posthog-js@1.456.6'
+  - 'posthog-node@6.3.0'
+  - '@posthog/browser-common@0.15.1'
+  - '@posthog/core@1.69.9'
+  - '@posthog/types@1.428.0'
   - '@opentelemetry/*'
   - effect
   - '@effect/*'

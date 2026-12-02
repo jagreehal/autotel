@@ -24,7 +24,7 @@
     "axios": "1.20.0",
     "dotenv": "^18.0.8",
     "express": "4.22.2",
-    "posthog-js": "1.438.12",
+    "posthog-js": "1.456.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-router": "7.18.4",

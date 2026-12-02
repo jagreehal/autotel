@@ -211,6 +211,53 @@ npx autotel-cli map --check --baseline git:origin/main --require-trace-on-new
 
 **Detected frameworks:** `next`, `nitro` (Nuxt), `tanstack-start`, `sveltekit`, `hono`, `express`, `fastify`, `elysia`, `cloudflare`. Override with `--framework <name>`.
 
+**Adapters.** When routes are registered in a way no built-in adapter reads (a routing library on top of Express, routes built from config), name an adapter in package.json. It can be a published package or a file in the project:
+
+```json
+{
+  "autotel": {
+    "map": {
+      "adapter": "autotel-map-express-zod-api",
+      "options": {
+        "routing": { "file": "src/routing.ts", "export": "routing" }
+      }
+    }
+  }
+}
+```
+
+`--adapter <path or package>` overrides `adapter` for one run. `options` goes to the adapter as is.
+
+Published adapters: [`autotel-map-express-zod-api`](../autotel-map-express-zod-api).
+
+**Writing an adapter.** Default-export an object that satisfies `MapAdapter` from `autotel-cli/adapter`, and name the package `autotel-map-<library>` so it can be found:
+
+```ts
+import type { MapAdapter } from 'autotel-cli/adapter';
+
+const adapter: MapAdapter<{ routesFile?: string }> = {
+  version: 1, // the contract version; the CLI refuses one it doesn't speak
+  name: 'my-router', // written to the map as its framework
+  extractRoutes({ projectRoot, parse, tsMorph, options }) {
+    // parse(absolutePath) returns a ts-morph SourceFile from the CLI's cache.
+    // Use tsMorph.Node.is* and tsMorph.SyntaxKind, not your own ts-morph copy.
+    return [
+      {
+        kind: 'api',
+        method: 'GET',
+        path: '/users',
+        file: 'src/routes.ts',
+        handler: { line: 12, column: 3 },
+      },
+    ];
+  },
+};
+
+export default adapter;
+```
+
+Set `ambient: true` on a route whose span comes from instrumentation the scan can't see, such as `HttpInstrumentation`. Adapters are loaded with `require()`: ESM without top-level await or CommonJS, and a local `.ts` file on a Node that strips types (22.18+).
+
 **Checks:**
 
 | Check                 | Weight | Question                                                              |

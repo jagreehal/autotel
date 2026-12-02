@@ -6,7 +6,7 @@ import {
   type SourceFile,
 } from 'ts-morph';
 import { moduleBindings, type Parser } from '../facts';
-import type { Framework, RawRouteEntry, SourceLocation } from '../types';
+import type { RawRouteEntry, SourceLocation } from '../types';
 
 export interface AdapterContext {
   projectRoot: string;
@@ -14,7 +14,8 @@ export interface AdapterContext {
 }
 
 export interface FrameworkAdapter {
-  framework: Framework;
+  /** A built-in framework, or the `name` a project adapter gives itself. */
+  framework: string;
   /** Names the framework injects without an import, e.g. Nitro's `useLogger`. */
   autoImports: readonly string[];
   extractRoutes: (context: AdapterContext) => RawRouteEntry[];

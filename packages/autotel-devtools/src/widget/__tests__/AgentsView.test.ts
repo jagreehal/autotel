@@ -67,12 +67,45 @@ describe('AgentsView', () => {
     render(AgentsView);
     updateWidgetData({ agents: sampleAgentSessions() });
 
-    const toggle = await screen.findByTitle(
-      /Reveal \/ hide captured prompt text/,
-    );
-    expect(toggle.textContent).toMatch(/Reveal prompts/);
+    const toggle = await screen.findByTitle(/Reveal \/ hide captured prompt/);
+    expect(toggle.textContent).toMatch(/Reveal text/);
     await fireEvent.click(toggle);
-    expect(toggle.textContent).toMatch(/Hide prompts/);
+    expect(toggle.textContent).toMatch(/Hide text/);
+  });
+
+  it('lists flagged replies, marking a success claim nothing backed', async () => {
+    render(AgentsView);
+    updateWidgetData({ agents: sampleAgentSessions() });
+
+    expect(await screen.findByText('Flagged replies')).toBeTruthy();
+    expect(screen.getByText(/1 flagged\s+of 1/)).toBeTruthy();
+    expect(screen.getAllByText('“Everything works”').length).toBeGreaterThan(0);
+    expect(screen.getByText('nothing ran')).toBeTruthy();
+  });
+
+  it('counts side calls apart, naming their source', async () => {
+    render(AgentsView);
+    updateWidgetData({ agents: sampleAgentSessions() });
+
+    const chip = await screen.findByText(/1 side call ·/);
+    expect(chip.getAttribute('title')).toMatch(/generate_session_title ×1/);
+  });
+
+  it('expands a request to what it added to the context, text hidden until revealed', async () => {
+    render(AgentsView);
+    updateWidgetData({ agents: sampleAgentSessions() });
+
+    const buttons = await screen.findAllByRole('button', {
+      name: 'Show what this event carried',
+    });
+    for (const button of buttons) await fireEvent.click(button);
+    expect(screen.getByText('Added to the context:')).toBeTruthy();
+    expect(screen.getByText('reminder')).toBeTruthy();
+    expect(screen.queryByText(/src\/retry.ts was modified/)).toBeNull();
+    expect(screen.getByText(/past the 60 KB/)).toBeTruthy();
+
+    await fireEvent.click(screen.getByTitle(/Reveal \/ hide captured prompt/));
+    expect(screen.getByText(/src\/retry.ts was modified/)).toBeTruthy();
   });
 
   it('filters the timeline by event type chips and free text', async () => {
@@ -91,5 +124,40 @@ describe('AgentsView', () => {
       target: { value: 'zzz-no-such-event' },
     });
     expect(screen.getByText('No events match.')).toBeTruthy();
+  });
+
+  it('compares request context by event time when an older request arrives last', async () => {
+    const session = sampleAgentSessions().find(
+      (s) => s.id === 'sess-feature-build',
+    )!;
+    const request = session.timeline.find((e) => e.type === 'api_request')!;
+    const added = [{ kind: 'prompt' as const, chars: 2, text: 'hi' }];
+    session.timeline = [
+      {
+        ...request,
+        id: 'newer',
+        timestamp: 2000,
+        contextLineageId: 'repl_main_thread',
+        request: { systemChars: 140, toolDefinitions: 3, messages: 1, added },
+      },
+      {
+        ...request,
+        id: 'older',
+        timestamp: 1000,
+        contextLineageId: 'repl_main_thread',
+        request: { systemChars: 100, toolDefinitions: 3, messages: 1, added },
+      },
+    ];
+    render(AgentsView);
+    updateWidgetData({ agents: [session] });
+    const buttons = await screen.findAllByRole('button', {
+      name: 'Show what this event carried',
+    });
+    for (const button of buttons) await fireEvent.click(button);
+    expect(
+      screen.getByText(
+        /Changed since the previous request: system prompt \+40 chars/,
+      ),
+    ).toBeTruthy();
   });
 });

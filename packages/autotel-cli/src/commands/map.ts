@@ -1,7 +1,9 @@
+import * as path from 'node:path';
 import type { MapOptions } from '../types/index';
 import {
   detectFramework,
   isFramework,
+  loadAdapter,
   SUPPORTED_FRAMEWORKS,
 } from '../lib/map/adapters';
 import {
@@ -30,12 +32,14 @@ import {
 import { scan } from '../lib/map/scan';
 import type { Framework, ScanResult } from '../lib/map/types';
 import { AutotelError, AutotelErrorCodes } from '../lib/errors';
+import { readJsonSafe } from '../lib/fs';
 import { configureJsonOutput, printJson } from '../lib/json-output';
 import { discoverProject } from '../lib/project';
 
 export interface MapResult {
   projectRoot: string;
-  framework: Framework;
+  /** A built-in framework, or the `--adapter` module's name. */
+  framework: string;
   frameworkWarnings: string[];
   scan: ScanResult;
   /** Where `autotel.map.json` was written, or `null` with `--no-write`. */
@@ -155,6 +159,43 @@ function resolveFramework(
   return { framework: detected.framework, warnings: detected.warnings };
 }
 
+/* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type -- Decodes autotel.map from package.json; options pass to the adapter as JSON. */
+/** `autotel.map` in the scanned package.json: which adapter, and its options. */
+interface MapConfig {
+  adapter?: string;
+  options: Record<string, unknown>;
+}
+
+function mapConfig(projectRoot: string): MapConfig {
+  const pkg = readJsonSafe<{ autotel?: { map?: unknown } }>(
+    path.join(projectRoot, 'package.json'),
+  );
+  const map = pkg?.autotel?.map;
+  if (map === undefined) return { options: {} };
+  if (
+    !isPlainObject(map) ||
+    (map.adapter !== undefined && typeof map.adapter !== 'string') ||
+    (map.options !== undefined && !isPlainObject(map.options))
+  ) {
+    throw new AutotelError({
+      type: 'validation',
+      code: AutotelErrorCodes.E_INVALID_INPUT,
+      message:
+        'autotel.map in package.json is not { adapter?: string, options?: object }',
+      fix: 'Set "autotel": { "map": { "adapter": "<path or package>", "options": {} } }',
+    });
+  }
+  return {
+    adapter: map.adapter,
+    options: map.options ?? {},
+  };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+/* oxlint-enable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type */
+
 /**
  * Scan the project for entry points and score their observability.
  *
@@ -176,11 +217,14 @@ export function runMapScan(options: MapOptions): MapResult {
     : project.packageRoot;
 
   const facts = collectProjectFacts(projectRoot);
-  const { framework, warnings } = resolveFramework(
-    options.framework,
-    projectRoot,
-    facts.deps,
-  );
+  const config = mapConfig(projectRoot);
+  const adapterSpecifier = options.adapter ?? config.adapter;
+  const target = adapterSpecifier
+    ? {
+        adapter: loadAdapter(projectRoot, adapterSpecifier, config.options),
+        warnings: [],
+      }
+    : resolveFramework(options.framework, projectRoot, facts.deps);
 
   /* Read before the scan writes: writeMapFile overwrites autotel.map.json in
      place, so loading the baseline afterwards would compare this run against
@@ -194,7 +238,7 @@ export function runMapScan(options: MapOptions): MapResult {
 
   const committedMap = options.check ? readCommittedMap(projectRoot) : null;
 
-  const result = scan({ projectRoot, framework, project: facts });
+  const result = scan({ ...target, projectRoot, project: facts });
 
   const baseline = baselineMap
     ? compareToBaseline(baselineMap.map, result.map, baselineMap.source)
@@ -214,8 +258,8 @@ export function runMapScan(options: MapOptions): MapResult {
 
   return {
     projectRoot,
-    framework,
-    frameworkWarnings: warnings,
+    framework: result.map.framework,
+    frameworkWarnings: target.warnings,
     scan: result,
     mapPath,
     baseline,

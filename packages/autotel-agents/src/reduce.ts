@@ -17,6 +17,8 @@ import {
 } from './compaction';
 import { str } from './attrs';
 import { mergeAttrs, readIdentity } from './identity';
+import { FLAG_CATEGORIES } from './flags';
+import type { FlagCategory } from './flags';
 import { TOOL_CATEGORIES } from './tool-taxonomy';
 import {
   detectAdapterForEvent,
@@ -71,6 +73,13 @@ function wireKeyed<T>(): Record<string, T> {
   return Object.create(null) as Record<string, T>;
 }
 
+function emptyFlags(): Record<FlagCategory, number> {
+  // SAFETY: as emptyToolCategories: FLAG_CATEGORIES is every FlagCategory.
+  return Object.fromEntries(
+    FLAG_CATEGORIES.map((category) => [category, 0]),
+  ) as Record<FlagCategory, number>;
+}
+
 export function emptyUsage(): UsageBreakdown {
   return {
     requests: 0,
@@ -98,6 +107,12 @@ function emptyRollup(): AgentSessionRollup {
     untokenedRequests: 0,
     apiErrors: 0,
     apiRefusals: 0,
+    sideCalls: emptyUsage(),
+    byQuerySource: wireKeyed(),
+    responses: 0,
+    flaggedResponses: 0,
+    firstShellAt: wireKeyed(),
+    flags: emptyFlags(),
     stopReasons: wireKeyed(),
     thinkingTokens: 0,
     cacheWrite1hTokens: 0,
@@ -209,7 +224,10 @@ function bumpUsage(
   event: AgentEvent,
 ): void {
   if (!key) return;
-  const usage = (bucket[key] ??= emptyUsage());
+  addUsage((bucket[key] ??= emptyUsage()), event);
+}
+
+function addUsage(usage: UsageBreakdown, event: AgentEvent): void {
   usage.requests += 1;
   usage.costUsd += event.costUsd ?? 0;
   usage.inputTokens += event.inputTokens ?? 0;
@@ -384,6 +402,45 @@ function matchUnkeyedRequestBodies(
   }
 }
 
+/**
+ * Count a reply's wording findings, and mark a success claim unbacked when no
+ * shell command ran for the same prompt before it. Without a prompt id there
+ * is nothing to check against, so the claim is left unmarked, not unbacked.
+ */
+function foldFlags(session: AgentSession, event: AgentEvent): void {
+  const flags = event.flags ?? [];
+  if (flags.length === 0) return;
+  const { rollup } = session;
+  rollup.flaggedResponses += 1;
+  for (const flag of flags) rollup.flags[flag.category] += 1;
+  if (!event.promptId) return;
+  const shellAt = rollup.firstShellAt[event.promptId];
+  const ranShell = shellAt !== undefined && shellAt <= event.timestamp;
+  for (const flag of flags)
+    if (flag.category === 'overselling') flag.unbacked = !ranShell;
+}
+
+/**
+ * Exporters batch and retry, so a shell result can arrive after the reply it
+ * backs: clear `unbacked` on that prompt's later replies when it does.
+ */
+function backEarlierClaims(session: AgentSession, shell: AgentEvent): void {
+  if (!shell.promptId) return;
+  const { firstShellAt } = session.rollup;
+  firstShellAt[shell.promptId] = Math.min(
+    firstShellAt[shell.promptId] ?? Infinity,
+    shell.timestamp,
+  );
+  for (const reply of session.timeline)
+    if (
+      reply.type === 'assistant_response' &&
+      reply.promptId === shell.promptId &&
+      reply.timestamp >= shell.timestamp
+    )
+      for (const flag of reply.flags ?? [])
+        if (flag.unbacked) flag.unbacked = false;
+}
+
 /** Fold a normalized event into a session rollup + timeline. Returns the session. */
 export function foldEvent(
   session: AgentSession,
@@ -438,7 +495,11 @@ export function foldEvent(
       bumpUsage(rollup.byEffort, event.effort, event);
       bumpUsage(rollup.bySkill, event.skillName, event);
       bumpUsage(rollup.byAgent, event.agentName, event);
-      bumpUsage(rollup.byPrompt, event.promptId, event);
+      bumpUsage(rollup.byQuerySource, event.contextLineageId, event);
+      // A side call answers no prompt: it is in every session total and
+      // itemised on its own, never in what a prompt cost.
+      if (event.callKind === 'side') addUsage(rollup.sideCalls, event);
+      else bumpUsage(rollup.byPrompt, event.promptId, event);
       foldContextReset(rollup, event);
       foldToolContext(rollup, event);
       break;
@@ -457,12 +518,18 @@ export function foldEvent(
       rollup.prompts += 1;
       break;
     }
+    case 'assistant_response': {
+      rollup.responses += 1;
+      foldFlags(session, event);
+      break;
+    }
     case 'tool_result': {
       // tool_result is the actual execution: it owns the call count, duration,
       // failures and tool taxonomy. Accept/reject is NOT counted here — that's
       // owned solely by tool_decision (see below), so a single decision can't be
       // double-counted across the event + the code_edit_tool.decision metric.
       rollup.toolCalls += 1;
+      if (event.tool?.category === 'shell') backEarlierClaims(session, event);
       if (event.tool) {
         const usage = bumpTool(rollup, event);
         usage.count += 1;

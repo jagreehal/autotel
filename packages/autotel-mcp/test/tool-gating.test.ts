@@ -89,6 +89,7 @@ describe('capability-aware tool registration', () => {
     expect(names.has('list_metrics')).toBe(true);
     expect(names.has('get_metric_series')).toBe(true);
     expect(names.has('search_logs')).toBe(false);
+    expect(names.has('compare_feature_flags')).toBe(false);
   });
 
   it('hides log tool when backend has no logs', () => {
@@ -100,6 +101,7 @@ describe('capability-aware tool registration', () => {
       }),
     );
     expect(names.has('search_logs')).toBe(false);
+    expect(names.has('compare_feature_flags')).toBe(false);
     expect(names.has('list_metrics')).toBe(true);
     expect(names.has('search_traces')).toBe(true);
     expect(names.has('discover_trace_fields')).toBe(true);
@@ -210,4 +212,15 @@ describe('toolsets', () => {
     expect(names.has('service_map')).toBe(false);
     expect(names.has('collector_list_components')).toBe(true);
   });
+});
+
+it('offers flag comparisons only when both traces and logs are available', () => {
+  const names = collectRegisteredTools(
+    stubBackend({
+      traces: 'available',
+      logs: 'available',
+      metrics: 'unsupported',
+    }),
+  );
+  expect(names.has('compare_feature_flags')).toBe(true);
 });

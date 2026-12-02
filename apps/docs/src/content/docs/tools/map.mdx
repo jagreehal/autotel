@@ -308,6 +308,32 @@ or on a parent app, provided its path pattern matches and it runs before the
 route. `.use()` calls are middleware, so they stay out of the route map. The
 `redaction` check follows `init()` into the helpers it calls.
 
+### Adapters
+
+When a routing library registers routes in a shape no built-in framework reads,
+name an adapter in `package.json`. It can be a published package or a file in
+your project:
+
+```json
+{
+  "autotel": {
+    "map": {
+      "adapter": "autotel-map-express-zod-api",
+      "options": {
+        "routing": { "file": "src/routing.ts", "export": "routing" }
+      }
+    }
+  }
+}
+```
+
+`--adapter <path or package>` overrides it for one run. Write your own against
+`MapAdapter` from `autotel-cli/adapter`: default-export
+`{ version: 1, name, extractRoutes }`, where `extractRoutes` receives
+`{ projectRoot, parse, tsMorph, options }` and returns routes. Published:
+[`autotel-map-express-zod-api`](https://www.npmjs.com/package/autotel-map-express-zod-api)
+reads express-zod-api's `Routing` object.
+
 ## Options
 
 | Flag                   | What it does                                                    |

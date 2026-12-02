@@ -89,6 +89,13 @@ export function buildToolCatalog(): ToolCatalogEntry[] {
       intent: 'see what a service is logging',
     },
     {
+      name: 'compare_feature_flags',
+      description:
+        'Compare every flag decision by answer using evaluation logs and exact span error rate and p95.',
+      intent:
+        'investigate a rollout, including boolean off and flags evaluated second',
+    },
+    {
       name: 'what_changed',
       description:
         'Version and feature flag changes in the window with error rate and p95 before and after.',

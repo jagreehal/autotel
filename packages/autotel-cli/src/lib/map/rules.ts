@@ -244,6 +244,18 @@ const contextRule: RequirementRule = {
       (member) => loggerMemberCalls(context, member).length > 0,
     );
     if (hasLogger && setsContext) return null;
+    // `requestCtx` is the request span itself: no logger to acquire first.
+    const setsRequestCtx = ['setAttribute', 'setAttributes'].some((member) =>
+      context.facts
+        .memberCalls(member)
+        .some(
+          (call) =>
+            call.root !== null &&
+            isAutotelModule(context.facts.imports.get(call.root) ?? '') &&
+            context.facts.importedNames.get(call.root) === 'requestCtx',
+        ),
+    );
+    if (setsRequestCtx) return null;
     if (hasLogger) {
       return {
         message: 'request logger acquired but never given attributes',

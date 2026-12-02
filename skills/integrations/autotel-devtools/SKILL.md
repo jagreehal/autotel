@@ -80,6 +80,8 @@ export const loadUser = withTracing({ name: 'user.load' })(
 | `POST /api/query/{traces,logs,errors,metrics}`     | Server-side query over the durable store                                 |
 | `POST /api/query/webmcp`                           | WebMCP tool surface, folded server-side over every page of results       |
 | `GET /api/agents/usage`                            | Coding-agent spend by session, prompt, repository or agent               |
+| `GET /api/agents/sessions?q=`                      | Coding-agent history search, with failed tool calls and flagged replies  |
+| `GET /api/analysis/flags`                          | Feature flag decisions by flag and answer, with span outcomes            |
 | `GET /api/coverage`                                | Entry points with no telemetry, plus `freshness` of the map              |
 | `GET /api/validation` · `POST /api/validation/run` | Received telemetry checked against semconv (needs `weaver`)              |
 | `GET /widget.js`                                   | Embeddable widget bundle (IIFE)                                          |
@@ -99,7 +101,7 @@ export const loadUser = withTracing({ name: 'user.load' })(
 - **Logs**: severity/resource filtering
 - **Errors**: aggregated and grouped by fingerprint
 - **Security**: security events and detected signal chains
-- **Compare**: cohort comparison between two selections, including an experiment's arms
+- **Compare**: cohort comparison between two selections, including an experiment's arms, plus feature flag decisions by answer with the error rate and p95 of the spans that made them
 - **Coverage**: entry points that have emitted nothing
 - **WebMCP**: browser tool surface from `autotel-webmcp` spans, which tools the agent can currently see, what the browser dropped, what results cost in bytes. Full-page viewer only, it does not fit the embedded widget's gzip budget
 

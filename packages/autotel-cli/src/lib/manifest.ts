@@ -236,6 +236,12 @@ export const COMMANDS: CommandSpec[] = [
           'Override framework detection (next, nitro, tanstack-start, sveltekit, hono, express, fastify, elysia, cloudflare)',
       },
       {
+        name: '--adapter',
+        takesValue: true,
+        description:
+          "Find entry points with this project's own adapter module instead of a built-in one",
+      },
+      {
         name: '--all',
         description: 'Show every entry point as a check matrix',
       },

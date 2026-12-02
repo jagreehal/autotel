@@ -61,7 +61,12 @@ export function buildAgentEnv(
   // Private by default: prompt text and the raw API bodies, which hold the
   // whole conversation, only flow when explicitly opted in.
   const optIn: AgentEnv = {};
-  if (logPrompts) optIn.OTEL_LOG_USER_PROMPTS = '1';
+  // Prompt text, reply text (Claude Code reads replies off the same switch)
+  // and tool inputs: the paths and commands that make history searchable.
+  if (logPrompts) {
+    optIn.OTEL_LOG_USER_PROMPTS = '1';
+    optIn.OTEL_LOG_TOOL_DETAILS = '1';
+  }
   if (logApiBodies) optIn.OTEL_LOG_RAW_API_BODIES = '1';
   return Object.assign(env, optIn);
 }

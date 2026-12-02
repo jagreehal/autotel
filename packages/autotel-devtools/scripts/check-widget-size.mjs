@@ -21,7 +21,9 @@ const budgets = [
   // +0.5 KB gzip for the card's section rules shared with the trace list,
   // "where the time went" in start order, and Resource & auto opening on a
   // span the app set nothing on: 512,603 / 150,075 measured.
-  { file: 'widget.global.js', raw: 513_000, gzip: 150_500 },
+  // +2 KB raw for exact-span feature flag decision logs beside errors and
+  // latency. The embedded gzip budget is unchanged: 514,343 / 149,860 measured.
+  { file: 'widget.global.js', raw: 515_000, gzip: 150_500 },
   // +15 KB raw for the Issues automations UI (destinations, triggers, runs),
   // which only the full viewer carries: 698,127 → 708,754 bytes measured.
   // +20 KB raw / +5 KB gzip for the Queries tab (statements grouped by hash,
@@ -43,7 +45,12 @@ const budgets = [
   // +2 KB raw / +0.5 KB gzip for comparing feature flag variants in Compare
   // (#443) and the statement identity from #445: 766,852 / 228,222 before
   // both, 767,860 / 228,587 measured.
-  { file: 'fullpage.global.js', raw: 769_000, gzip: 229_000 },
+  // +6 KB raw / +2 KB gzip for the Agents tab's flagged replies, side-call
+  // spend, and per-request "added to the context" with the change since the
+  // previous request (full-page only): 774,197 / 230,388 measured.
+  // +6 KB raw / +1 KB gzip for all-flag log cohorts (including off and second
+  // flags), exact span outcomes, and their evidence links: 780,255 / 231,157.
+  { file: 'fullpage.global.js', raw: 781_000, gzip: 232_000 },
 ];
 
 let failed = false;

@@ -83,6 +83,12 @@ export interface TelemetryBackend {
   agentUsage?(query: AgentUsageQuery): Promise<object | undefined>;
 
   /**
+   * Coding-agent sessions searched by text, with failed tool calls and flagged
+   * replies (devtools). `undefined` means this backend does not keep them.
+   */
+  agentSessions?(query: AgentSessionsQuery): Promise<object | undefined>;
+
+  /**
    * Received telemetry checked against upstream semantic conventions (devtools,
    * through `weaver`). `run` starts a fresh check; otherwise the latest result.
    * `undefined` means this backend does not validate.
@@ -102,6 +108,14 @@ export interface AgentUsageQuery {
   repository?: string;
   agent?: string;
   latest?: 'session' | 'prompt';
+}
+
+export interface AgentSessionsQuery {
+  q?: string;
+  session?: string;
+  repository?: string;
+  agent?: string;
+  limit?: number;
 }
 
 export interface IssueListQuery {

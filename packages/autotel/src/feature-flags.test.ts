@@ -402,3 +402,16 @@ describe('the default path emits a Logs API record', () => {
     );
   });
 });
+
+it('omits an unavailable evaluation value rather than serializing undefined', () => {
+  expect(
+    featureFlagAttributes({
+      key: 'missing',
+      value: undefined,
+      reason: 'unknown',
+    }),
+  ).toEqual({
+    'feature_flag.key': 'missing',
+    'feature_flag.result.reason': 'unknown',
+  });
+});
