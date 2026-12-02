@@ -1,6 +1,8 @@
 import { channel } from 'node:diagnostics_channel';
 import {
+  context as otelContext,
   propagation,
+  ROOT_CONTEXT,
   SpanKind,
   SpanStatusCode,
   trace,
@@ -13,6 +15,7 @@ import {
   type ReadableSpan,
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { instrumentHttp } from './http.js';
 
@@ -45,8 +48,20 @@ const w3c: TextMapPropagator = {
 propagation.setGlobalPropagator(w3c);
 
 const exporter = new InMemorySpanExporter();
+/** The context each span started under, as a BaggageSpanProcessor sees it. */
+const parentContexts: Context[] = [];
 const provider = new TracerProvider({
-  spanProcessors: [new SimpleSpanProcessor({ exporter })],
+  spanProcessors: [
+    new SimpleSpanProcessor({ exporter }),
+    {
+      onStart: (_span, parentContext) => {
+        parentContexts.push(parentContext);
+      },
+      onEnd: () => {},
+      forceFlush: () => Promise.resolve(),
+      shutdown: () => Promise.resolve(),
+    },
+  ],
 });
 const tracer = provider.getTracer('http-test');
 
@@ -54,6 +69,7 @@ let dispose: () => void = () => {};
 
 beforeEach(() => {
   exporter.reset();
+  parentContexts.length = 0;
   dispose();
   dispose = () => {};
 });
@@ -94,6 +110,82 @@ describe('instrumentHttp — server', () => {
     expect(s.attributes['server.address']).toBe('api.example.com');
     expect(s.attributes['server.port']).toBe(8080);
     expect(s.attributes['http.response.status_code']).toBe(200);
+  });
+
+  it('starts a new trace when trustIncomingTraceContext is false', () => {
+    dispose = instrumentHttp({
+      tracer,
+      client: false,
+      trustIncomingTraceContext: false,
+    });
+
+    const request = {
+      method: 'GET',
+      url: '/',
+      httpVersion: '1.1',
+      headers: {
+        traceparent: '00-11111111111111111111111111111111-2222222222222222-01',
+      },
+    };
+    channel('http.server.request.start').publish({ request });
+    channel('http.server.response.finish').publish({
+      request,
+      response: { statusCode: 200 },
+    });
+
+    const s = span(SpanKind.SERVER);
+    expect(s.spanContext().traceId).not.toBe(
+      '11111111111111111111111111111111',
+    );
+    expect(s.parentSpanContext).toBeUndefined();
+  });
+
+  it('ignores a caller context another instrumentation already made active', () => {
+    // Arrange: a real context manager, so context.with() makes a context active.
+    const manager = new AsyncLocalStorageContextManager().enable();
+    otelContext.setGlobalContextManager(manager);
+    dispose = instrumentHttp({
+      tracer,
+      client: false,
+      trustIncomingTraceContext: false,
+    });
+    const remote = trace.setSpanContext(
+      propagation.setBaggage(
+        ROOT_CONTEXT,
+        propagation.createBaggage({ 'user.id': { value: 'forged' } }),
+      ),
+      {
+        traceId: '11111111111111111111111111111111',
+        spanId: '2222222222222222',
+        traceFlags: 1,
+        isRemote: true,
+      },
+    );
+    const request = {
+      method: 'GET',
+      url: '/',
+      httpVersion: '1.1',
+      headers: {},
+    };
+
+    try {
+      otelContext.with(remote, () => {
+        channel('http.server.request.start').publish({ request });
+      });
+      channel('http.server.response.finish').publish({
+        request,
+        response: { statusCode: 200 },
+      });
+    } finally {
+      otelContext.disable();
+    }
+
+    const s = span(SpanKind.SERVER);
+    expect(s.spanContext().traceId).not.toBe(
+      '11111111111111111111111111111111',
+    );
+    expect(s.parentSpanContext).toBeUndefined();
+    expect(propagation.getBaggage(parentContexts.at(-1)!)).toBeUndefined();
   });
 
   it('marks 5xx server responses as errors', () => {

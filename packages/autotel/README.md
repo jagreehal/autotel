@@ -2987,6 +2987,21 @@ init({
 });
 ```
 
+## Incoming trace context from untrusted callers
+
+By default a server span continues the trace an incoming `traceparent` names. Between your own services, or behind a gateway that starts the trace itself (Kong's opentelemetry plugin), that is what you want. For a service public clients reach directly it lets any caller pick the trace id its request lands in (and with it the sampling decision), hide a request inside someone else's trace, and set `baggage` a `BaggageSpanProcessor` copies onto spans.
+
+`trustIncomingTraceContext: false` starts every request's trace afresh. It deletes `traceparent`, `tracestate` and `baggage` before `@opentelemetry/instrumentation-http` reads them, whether autotel loads it or you pass it in `instrumentations`, so handlers no longer see them either. `instrumentHttp` from `autotel/diagnostics` takes the same option.
+
+```typescript
+init({
+  service: 'api',
+  instrumentations: [new HttpInstrumentation()],
+  // Only a gateway that sets traceparent itself makes it trustworthy.
+  trustIncomingTraceContext: process.env.BEHIND_GATEWAY === 'true',
+});
+```
+
 ### Next.js
 
 Put `instrumentation.ts` next to your `app` directory: in `src/` when the app lives in `src/app`. Next reads it from there only.

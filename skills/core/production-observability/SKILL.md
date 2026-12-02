@@ -247,6 +247,13 @@ Set it explicitly.
 `endpoint: 'https://collector/v1/traces'` sends metrics to
 `/v1/traces/v1/metrics`. Use the base URL.
 
+### HIGH: Continuing a public caller's trace
+
+A service public clients reach directly continues whatever `traceparent` the
+caller sends, so the caller picks the trace id and the sampling decision, and
+its `baggage` lands on spans. Set `init({ trustIncomingTraceContext: false })`
+unless a gateway starts the trace itself.
+
 ### MEDIUM: A span on every function
 
 Spans belong at boundaries and decisions, not on every function. Put detail on

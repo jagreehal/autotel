@@ -14,6 +14,7 @@ import {
   type AutotelSdkLike,
   type AutotelSdkOptions,
 } from './sdk';
+import { distrustIncomingTrace } from './incoming-trace';
 import {
   BatchSpanProcessor,
   type SpanProcessor,
@@ -260,6 +261,7 @@ interface StringRedactorAware {
 }
 
 function acceptsStringRedactor(
+  // oxlint-disable-next-line anti-slop/no-object-parameters -- probes a configured subscriber for an optional setter
   subscriber: object,
 ): StringRedactorAware | undefined {
   // SAFETY: the only member this promises is the setter just found on the
@@ -502,6 +504,7 @@ export function init(cfg: AutotelConfig): void {
         // built from this port now, so the server must not move to another.
         maxPortTries: 1,
       });
+      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: whatever the devtools server rejected with
       devtoolsInstance.ready?.catch((error: unknown) =>
         setupWarn(
           `[autotel] autotel-devtools could not start (${error instanceof Error ? error.message : String(error)}). ` +
@@ -666,6 +669,7 @@ export function init(cfg: AutotelConfig): void {
   // Add baggage span processor if enabled. `''` is a documented prefix ("copy
   // baggage on, unprefixed"), not an off switch — only `false`/omitted disable.
   const baggage = mergedConfig.baggage;
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- discriminates the declared `baggage` union
   if (typeof baggage === 'object') {
     // An allowlist: bare keys unless a prefix is named.
     spanProcessors.push(
@@ -676,6 +680,7 @@ export function init(cfg: AutotelConfig): void {
     );
   } else if (baggage || baggage === '') {
     const prefix =
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- discriminates the declared `baggage` union
       typeof baggage === 'string' ? (baggage ? `${baggage}.` : '') : 'baggage.';
     spanProcessors.push(new BaggageSpanProcessor({ prefix }));
   }
@@ -745,6 +750,7 @@ export function init(cfg: AutotelConfig): void {
     : undefined;
   const redactorConfig = mergedConfig.attributeRedactor;
   if (
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- discriminates the declared `attributeRedactor` union
     typeof redactorConfig === 'object' &&
     redactorConfig.redactor &&
     !redactorConfig.keyPatterns?.length &&
@@ -790,6 +796,7 @@ export function init(cfg: AutotelConfig): void {
   // Telemetry Policies (OTEP 4738) — load the policy set, then compose the
   // policy span filter with any user-supplied one. Both must pass to keep.
   if (mergedConfig.policies) {
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- discriminates the declared `policies` union
     if (typeof mergedConfig.policies === 'string') {
       watchPolicyFile(mergedConfig.policies);
     } else {
@@ -870,17 +877,21 @@ export function init(cfg: AutotelConfig): void {
       if (!destinationSupportsSignal(destination, 'metrics')) continue;
 
       const temporalityPreference = metricTemporalityFor(destination.endpoint);
-      const metricExporter = createMetricExporter(destination.protocol, {
+      const exporterOptions: Parameters<typeof createMetricExporter>[1] = {
         url: formatEndpointUrl(
           destination.endpoint,
           'metrics',
           destination.protocol,
         ),
         headers: destination.headers,
-        ...(temporalityPreference === undefined
-          ? {}
-          : { temporalityPreference }),
-      });
+      };
+      if (temporalityPreference !== undefined) {
+        exporterOptions.temporalityPreference = temporalityPreference;
+      }
+      const metricExporter = createMetricExporter(
+        destination.protocol,
+        exporterOptions,
+      );
 
       // PeriodicExportingMetricReader defaults to 60s and does not read these
       // env vars itself, so honour them here. Without it a short-lived
@@ -986,6 +997,7 @@ export function init(cfg: AutotelConfig): void {
       if (Array.isArray(mergedConfig.autoInstrumentations)) {
         const missing = missingInstrumentations(
           mergedConfig.autoInstrumentations,
+          // SAFETY: every entry is an InstrumentationBase, which sets instrumentationName.
           (autoInstrumentations ?? []) as Array<{
             instrumentationName: string;
           }>,
@@ -1009,6 +1021,10 @@ export function init(cfg: AutotelConfig): void {
         `[autotel] Failed to configure auto-instrumentations: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  if (mergedConfig.trustIncomingTraceContext === false) {
+    distrustIncomingTrace(finalInstrumentations);
   }
 
   // One sampler decides: the configured one, else OTEL_TRACES_SAMPLER, else
@@ -1236,6 +1252,7 @@ function instrumentationsOnOtherApiCopy(
   const ours = diag.createComponentLogger({ namespace: 'autotel' }).constructor;
   return instrumentations
     .filter((instrumentation) => {
+      // SAFETY: _diag is optional here, and absent means not judged.
       const theirs = (instrumentation as { _diag?: object })._diag;
       return theirs !== undefined && theirs.constructor !== ours;
     })

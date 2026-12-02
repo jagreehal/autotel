@@ -182,6 +182,7 @@ async function loadInitWithMocks() {
     }),
   };
 
+  /* oxlint-disable anti-slop/no-module-mocking -- init() exposes no seam for the statically imported exporter classes this harness records */
   vi.doMock('./sdk', () => ({
     AutotelSdk: MockSdk,
     releaseOtelGlobals: vi.fn(),
@@ -422,6 +423,45 @@ describe('init() integrations vs instrumentations', () => {
     // below are about which ones ended up in that list.
     const instrumentations = options.instrumentations as unknown[];
     expect(instrumentations).toContain(manualMongoDBInstrumentation);
+  });
+
+  it('drops incoming trace context on a hand-built http instrumentation with trustIncomingTraceContext: false', async () => {
+    const { init, mockLogger } = await loadInitWithMocks();
+    const http = new HttpInstrumentation();
+    http.instrumentationName = '@opentelemetry/instrumentation-http';
+    const untouched = new HttpInstrumentation();
+    untouched.instrumentationName = '@opentelemetry/instrumentation-http';
+
+    init({
+      service: 'test-app',
+      instrumentations: [http],
+      trustIncomingTraceContext: false,
+      logger: mockLogger,
+    });
+
+    const incoming = {
+      headers: {
+        traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01',
+      },
+    };
+    // SAFETY: init() set the hook; the instrumentation types it this way.
+    const { startIncomingSpanHook } = http.getConfig() as {
+      startIncomingSpanHook: (request: typeof incoming) => object;
+    };
+    startIncomingSpanHook(incoming);
+
+    expect(incoming.headers).toEqual({});
+    expect(untouched.getConfig()).not.toHaveProperty('startIncomingSpanHook');
+  });
+
+  it('keeps incoming trace context by default', async () => {
+    const { init, mockLogger } = await loadInitWithMocks();
+    const http = new HttpInstrumentation();
+    http.instrumentationName = '@opentelemetry/instrumentation-http';
+
+    init({ service: 'test-app', instrumentations: [http], logger: mockLogger });
+
+    expect(http.getConfig()).not.toHaveProperty('startIncomingSpanHook');
   });
 
   it('works correctly when no conflicts exist', async () => {

@@ -16,7 +16,7 @@ Autotel reads standard OpenTelemetry environment variables. You can change confi
 
 **Trace Context:**
 
-- `TRACEPARENT`, `TRACESTATE`, `BAGGAGE` - Trace context a parent process passes to a child. A process started with `TRACEPARENT` continues that trace: the root spans `trace()` and `span()` start become children of the parent's span. Set it when you spawn a job with `{ TRACEPARENT: injectTraceContext().traceparent }` from `autotel/http`. Turn it off with `init({ traceContextFromEnv: false })`.
+- `TRACEPARENT`, `TRACESTATE`, `BAGGAGE` - Trace context a parent process passes to a child. A process started with `TRACEPARENT` continues that trace: the root spans `trace()` and `span()` start become children of the parent's span. Set it when you spawn a job with `{ TRACEPARENT: injectTraceContext().traceparent }` from `autotel/http`. Turn it off with `init({ traceContextFromEnv: false })`. For incoming HTTP requests, `init({ trustIncomingTraceContext: false })` ignores the caller's `traceparent`, `tracestate` and `baggage`, so each request starts its own trace. Set it on a service public clients reach directly.
 
 **Exporter Configuration:**
 
