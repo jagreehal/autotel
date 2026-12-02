@@ -514,13 +514,13 @@ AUTOTEL_TOOLSETS=core,llm npx autotel-mcp     # default: all
 AUTOTEL_OMIT_TOOLS=service_map npx autotel-mcp
 ```
 
-| Toolset     | Tools                                                  |
-| ----------- | ------------------------------------------------------ |
-| `core`      | Everything for investigating traces, metrics and logs  |
-| `llm`       | LLM analytics, `mcp_sessions` and `agent_usage`        |
-| `collector` | Collector config validation, explanation and templates |
-| `semconv`   | Semantic-convention reference                          |
-| `estimate`  | `estimate_telemetry_cost`                              |
+| Toolset     | Tools                                                             |
+| ----------- | ----------------------------------------------------------------- |
+| `core`      | Everything for investigating traces, metrics and logs             |
+| `llm`       | LLM analytics, `mcp_sessions`, `agent_usage` and `agent_sessions` |
+| `collector` | Collector config validation, explanation and templates            |
+| `semconv`   | Semantic-convention reference                                     |
+| `estimate`  | `estimate_telemetry_cost`                                         |
 
 `AUTOTEL_OMIT_TOOLS` takes a comma-separated list of tool names to leave out of
 whichever toolsets you load.
@@ -694,3 +694,11 @@ To select a backend through the MCP client config, add it to `env`:
 - [AI-Assisted Observability](/autotel/ai-observability/): patterns for letting
   agents investigate production traces.
 - [MCP example app](https://github.com/jagreehal/autotel/tree/main/apps/example-mcp-observability): autotel instruments a Node app, Claude queries the traces via MCP.
+
+### Compare flag decisions
+
+`compare_feature_flags` requires both traces and logs. It groups canonical
+`feature_flag.evaluation` records by key, service and answer, then joins exact
+span IDs for error rate and p95. Boolean off and flags evaluated after the first
+are included. Missing spans give unknown outcomes. Results are sampled and
+include evidence trace IDs; a difference is a hypothesis to inspect.

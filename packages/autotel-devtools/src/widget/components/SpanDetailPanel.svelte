@@ -217,6 +217,16 @@
   const navigateToSpan = (spanId: string) =>
     setSelectedTrace(trace.traceId, spanId);
 
+  const flagEvaluations = $derived(
+    logsSignal.value.filter(
+      (log) =>
+        log.traceId === trace.traceId &&
+        log.spanId === span.spanId &&
+        (log.body === 'feature_flag.evaluation' ||
+          log.attributes?.['event.name'] === 'feature_flag.evaluation'),
+    ),
+  );
+
   // Correlated logs
   const logs = $derived(logsSignal.value);
   const correlatedLogs = $derived(
@@ -843,6 +853,38 @@
         () => toggleSection('links'),
         linksBody,
       )}
+    {/if}
+
+    {#if flagEvaluations.length > 0}
+      <section
+        class="border-b border-line-subtle px-4 py-3"
+        aria-label="Feature flag decisions"
+      >
+        <h4 class="text-xs font-medium text-fg-muted">
+          Feature flag decisions ({flagEvaluations.length})
+        </h4>
+        <ul class="mt-2 space-y-1">
+          {#each flagEvaluations as evaluation (evaluation.id)}
+            {@const attrs = evaluation.attributes ?? {}}
+            <li class="flex flex-wrap gap-x-2 text-xs">
+              <span class="font-mono text-fg"
+                >{String(attrs['feature_flag.key'] ?? 'unknown flag')}</span
+              >
+              <span class="text-fg-muted"
+                >{String(
+                  attrs['feature_flag.result.variant'] ??
+                    attrs['feature_flag.result.value'] ??
+                    'unavailable',
+                )}</span
+              >
+              {#if attrs['feature_flag.result.reason']}<span
+                  class="text-fg-muted"
+                  >{String(attrs['feature_flag.result.reason'])}</span
+                >{/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
     {/if}
 
     <!-- Correlated logs section -->

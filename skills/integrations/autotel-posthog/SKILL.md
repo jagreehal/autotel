@@ -84,22 +84,16 @@ posthogCompatibility({ featureFlags: ['new-checkout'] });
 
 Every flag is another attribute on every span. Naming them keeps an analytics convenience from becoming a cardinality bill. A flag PostHog has no opinion on yet is omitted — recording it as `false` would make "off" and "unknown" the same reading. One that genuinely evaluated to `false` is kept, because that is an answer and comparing the two groups is the point.
 
-Flags are recorded under the **canonical** OpenTelemetry convention —
-`feature_flag.key`, `feature_flag.result.value`, `feature_flag.result.variant`,
-`feature_flag.provider.name`, `feature_flag.context.id` — plus one
-`feature_flag.evaluation` event per flag. A multivariate answer goes on as
-`feature_flag.result.variant`; a boolean flag records `true`, not `"true"`, as
-the value. Flags are read with `send_event: false`, so the enricher never counts
-as an experiment exposure. Never suggest `feature_flag.<key>`:
-keyed by flag name it cannot be grouped across flags, and no backend ships a
-panel that reads it. Span attributes hold one flag (a second overwrites the
-first), which is why the events carry the rest.
-
-Reasons are normalised to the registry's lower snake case (`targeting_match`),
-and the per-flag events are correlated log records rather than span events.
-
-Outside PostHog, `recordFeatureFlag()` and `autotelOpenFeatureHook()` from
-`autotel/feature-flags` do the same job for any provider.
+The join stores passive context as `posthog.feature_flags` JSON. It emits no
+OTel evaluation or PostHog exposure and leaves canonical fields for actual decisions.
+Use `recordPostHogFlag(snapshot, key, { contextId })` from
+`autotel-posthog/feature-flags` at server branches. It reads one existing snapshot,
+returns its exact boolean/variant/undefined answer, and records a canonical event.
+Missing is unknown, never off; PostHog still owns exposure events. Use
+`recordFeatureFlag` from `autotel/feature-flags` for other SDKs or browser sinks.
+A span holds its first evaluation; every decision has its own correlated log.
+Devtools Compare and MCP `compare_feature_flags` read those logs, so second flags
+and boolean off are included. Missing exact spans give unknown outcomes.
 
 ### PostHog → trace, on its own
 

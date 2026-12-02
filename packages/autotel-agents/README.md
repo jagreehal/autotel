@@ -95,6 +95,18 @@ With `OTEL_LOG_RAW_API_BODIES=1` (`npx autotel-devtools claude --log-api-bodies`
 
 Claude Code cuts a request body at 60 KB. The first request of a session, which carries the whole system prompt and every tool definition, is usually past that, so it yields its size (`requestBytes`, `rollup.largestRequestBytes`) and nothing more. A complete request body also yields `request`: system prompt characters, tool definitions and messages. The bodies hold the conversation, so they stay off unless you ask for them.
 
+### What a request added
+
+`request.added` lists what a request put in front of the model after its last reply, in order: the prompt, each `<system-reminder>` Claude Code attached (`reminder`), system-role messages such as hook output (`system`), and tool results, with `isError` on failed ones. Each block carries its full length and up to 2,000 characters of text. Recent Claude Code sends follow-up requests as `thread: continue`, with only the new messages; `request.continues` marks those. `requestChanges(previous, current)` names a change in the system prompt or the tools on offer between two whole requests on one conversation, and says nothing about a continuation, which carries neither.
+
+## Side calls
+
+Claude Code tags each model call with `query_source`. The conversation (`repl_main_thread`, `sdk` under `claude -p`) and sub-agents (`agent:*`) are the session's work; anything else is a side call it makes for itself: the session title, the next-prompt suggestion, a web-page summary, memory extraction, compaction. `callKind(querySource)` sorts them. Side calls count in every session total and in `rollup.sideCalls`, are broken down by source in `rollup.byQuerySource`, and are left out of `byPrompt`: a prompt's cost is what answering it cost. A request without `query_source` (opencode, Codex) is the turn's.
+
+## Flagged replies
+
+With reply text exported (`OTEL_LOG_USER_PROMPTS` or `OTEL_LOG_ASSISTANT_RESPONSES`; `npx autotel-devtools claude --log-prompts`), each `assistant_response` runs through `flagResponse`: wording checks in five categories, `overselling` ("all tests pass", "production-ready"), `justifying_shortcuts` ("for now", "quick fix"), `deflecting_blame` ("pre-existing issue", "unrelated to my change"), `avoiding_work` ("you could add", "out of scope") and `faking_understanding` ("the cause is clearly"). Code blocks and inline code are skipped. An `overselling` finding is marked `unbacked` when no shell command ran for the same prompt before the reply. Findings land on the event (`flags`) and in `rollup.flags` / `rollup.flaggedResponses`. A finding points at wording; it is not proof the work is wrong, and the checks both miss things and flag phrases that were fine.
+
 ## Codex
 
 Codex does not mirror Claude Code's contract, so it has its own adapter (`codexAdapter`). The request is the `codex.sse_event` whose `event.kind` is `response.completed`: that is where the usage lands. `codex.api_request` is one HTTP attempt and only counts when it failed. OpenAI counts cached input inside `input_token_count`, so cached is split out into `cacheReadTokens`. Codex reports no cost and no OpenAI model is priced, so its spend is unknown (see below), never `$0`. Its token metrics carry no conversation id and are not attributed.
@@ -106,6 +118,10 @@ Every `api_request` with no cost, reported or estimated, counts in `rollup.unpri
 ## Usage reports
 
 `usageReport(sessions, { sessionId, promptId, repository, agent, latest })` answers "what did that spend?" with each session's usage (or one prompt's), the total, and `cost` / `tokens` completeness. A repository filter never guesses: sessions that reported no repository are left out and counted in `uncorrelatedSessions`. Devtools serves it at `GET /api/agents/usage`, and `autotel-mcp` exposes it as `agent_usage`.
+
+## Searching history
+
+`searchSessions(sessions, { query, sessionId, repository, agent, limit })` answers "which session touched retry.ts?" over prompts, replies, tool names and inputs (`OTEL_LOG_TOOL_DETAILS`), errors and what requests added. Each session returns its newest hits with a snippet, its failed tool calls and its flagged replies. `textCaptured` says whether any session held text at all, so an empty answer is not read as "never happened". It searches what the timeline still holds, which is ring-buffered. Devtools serves it at `GET /api/agents/sessions?q=`, and `autotel-mcp` exposes it as `agent_sessions`.
 
 ## Repository
 

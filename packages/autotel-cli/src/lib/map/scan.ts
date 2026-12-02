@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import { getAdapter } from './adapters';
+import { getAdapter, type FrameworkAdapter } from './adapters';
 import { buildFileFacts, createParser, type FileFacts } from './facts';
 import { countSuppressed } from './exemptions';
 import { collectProjectFacts, type ProjectFacts } from './project-facts';
@@ -23,12 +23,15 @@ import type {
   ScanSummary,
 } from './types';
 
-export interface ScanOptions {
+export type ScanOptions = {
   projectRoot: string;
-  framework: Framework;
   /** Injected in tests; defaults to reading `package.json` under the root. */
   project?: ProjectFacts;
-}
+} & (
+  | { framework: Framework }
+  /** A project's own adapter, loaded from `--adapter`. */
+  | { adapter: FrameworkAdapter }
+);
 
 /** Stable identity for an entry point, so a baseline can match it across runs. */
 export function routeId(route: RawRouteEntry): string {
@@ -37,10 +40,12 @@ export function routeId(route: RawRouteEntry): string {
 
 /** Find entry points for `framework`, run the rules against each, and score them. */
 export function scan(options: ScanOptions): ScanResult {
-  const { projectRoot, framework } = options;
+  const { projectRoot } = options;
   const parse = createParser();
   const project = options.project ?? collectProjectFacts(projectRoot);
-  const adapter = getAdapter(framework);
+  const adapter =
+    'adapter' in options ? options.adapter : getAdapter(options.framework);
+  const framework = adapter.framework;
 
   const warnings: string[] = [];
   const routes: RouteEntry[] = [];

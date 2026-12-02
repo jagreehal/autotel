@@ -1,5 +1,8 @@
+import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { fileExists } from '../../fs';
+import * as tsMorph from 'ts-morph';
+import type { MapAdapter } from '../../../adapter';
 import type { Framework } from '../types';
 import { cloudflareAdapter } from './cloudflare';
 import { nextAdapter } from './next';
@@ -31,6 +34,61 @@ export function getAdapter(framework: Framework): FrameworkAdapter {
       return routerAdapter(framework);
   }
 }
+
+/* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type, anti-slop/no-chained-type-assertions -- Decodes a module loaded with require(): its shape is checked here before the scan calls it. */
+/**
+ * Load an adapter the project names: a path (`./autotel-map.adapter.ts`) or
+ * a package (`autotel-map-express-zod-api`), resolved from the project root.
+ *
+ * Its default export satisfies `MapAdapter` from `autotel-cli/adapter`. It is
+ * loaded with `require()`, which keeps the scan synchronous: Node loads ESM
+ * that way (no top-level await), and `.ts` where it strips types.
+ */
+export function loadAdapter(
+  projectRoot: string,
+  specifier: string,
+  options: Record<string, unknown> = {},
+): FrameworkAdapter {
+  const isPath = specifier.startsWith('.') || path.isAbsolute(specifier);
+  const load = createRequire(path.join(projectRoot, 'package.json'));
+  const loaded: unknown = load(
+    isPath ? path.resolve(projectRoot, specifier) : specifier,
+  );
+  const candidate =
+    isRecord(loaded) && 'default' in loaded ? loaded.default : loaded;
+  if (
+    !isRecord(candidate) ||
+    typeof candidate.name !== 'string' ||
+    candidate.name === '' ||
+    typeof candidate.extractRoutes !== 'function'
+  ) {
+    throw new TypeError(
+      `${specifier} must default-export { version: 1, name: string, extractRoutes(context) }`,
+    );
+  }
+  if (candidate.version !== 1) {
+    throw new TypeError(
+      `${specifier} is written for map adapter contract version ${String(candidate.version)}; this autotel-cli speaks version 1`,
+    );
+  }
+  // SAFETY: version, name and extractRoutes are checked above; the optional members are read defensively.
+  const adapter = candidate as unknown as MapAdapter;
+  const name = adapter.name;
+  return {
+    framework: name,
+    autoImports: adapter.autoImports ?? [],
+    extractRoutes: ({ projectRoot: root, parse }) =>
+      adapter
+        .extractRoutes({ projectRoot: root, parse, tsMorph, options })
+        .map((route) => ({ ...route, framework: name })),
+    scopesFor: adapter.scopesFor,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+/* oxlint-enable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type, anti-slop/no-chained-type-assertions */
 
 export const SUPPORTED_FRAMEWORKS: readonly Framework[] = [
   'next',

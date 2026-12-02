@@ -58,6 +58,11 @@
       "types": "./dist/server/sourcemap.d.ts",
       "import": "./dist/server/sourcemap.js",
       "require": "./dist/server/sourcemap.cjs"
+    },
+    "./feature-flags": {
+      "types": "./dist/feature-flags/index.d.ts",
+      "import": "./dist/feature-flags/index.js",
+      "require": "./dist/feature-flags/index.cjs"
     }
   },
   "main": "./dist/index.js",

@@ -24,8 +24,17 @@ import { allowSensitiveRequest } from './origin-guard';
 import { handleIssueRoutes } from './issues-http';
 import { readSourceWindow } from './source-file';
 import type { DevtoolsServer } from './server';
-import { joinCoverage, type MapRoute } from './coverage/coverage';
+import { joinCoverage } from './coverage/coverage';
 import { cohortDefinitionFields } from './cohort-fields';
+import type { OtlpJson } from './otlp-proto';
+import {
+  mapRoutesAt,
+  numberAt,
+  readProperty,
+  stringAt,
+  stringsAt,
+  windowAt,
+} from './values';
 
 type OtlpSignal = 'traces' | 'logs' | 'metrics';
 
@@ -36,9 +45,9 @@ type OtlpSignal = 'traces' | 'logs' | 'metrics';
 function sendOtlpError(
   res: ServerResponse,
   req: IncomingMessage,
-  e: unknown,
+  cause: unknown,
 ): void {
-  const message = e instanceof Error ? e.message : String(e);
+  const message = cause instanceof Error ? cause.message : String(cause);
   if (isProtobufContentType(req.headers['content-type'])) {
     res.writeHead(400, { 'Content-Type': 'application/x-protobuf' });
     res.end(encodeOtlpError(`Invalid OTLP payload: ${message}`));
@@ -71,26 +80,23 @@ function sendOtlpAck(
 // with it: one malformed body must cost that request, not the session. Bad
 // input is the client's (400); anything else is ours (500, and logged). A reply
 // already under way cannot be turned into an error, so its socket is dropped.
-function sendRouteError(res: ServerResponse, error: unknown): void {
-  const message = error instanceof Error ? error.message : String(error);
-  if (!(error instanceof BadRequest)) {
-    console.error('[autotel-devtools] request failed:', error);
+function sendRouteError(res: ServerResponse, cause: unknown): void {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  if (!(cause instanceof BadRequest)) {
+    console.error('[autotel-devtools] request failed:', cause);
   }
   if (res.headersSent) {
     res.destroy();
     return;
   }
-  sendJson(res, error instanceof BadRequest ? 400 : 500, { error: message });
+  sendJson(res, cause instanceof BadRequest ? 400 : 500, { error: message });
 }
 
-const PROTOBUF_DECODERS: Record<
-  OtlpSignal,
-  (body: Buffer) => Record<string, unknown>
-> = {
+const PROTOBUF_DECODERS = {
   traces: decodeOtlpTraceRequest,
   logs: decodeOtlpLogsRequest,
   metrics: decodeOtlpMetricsRequest,
-};
+} satisfies Record<OtlpSignal, (body: Buffer) => object>;
 
 // Read an OTLP request body as a plain object, transparently decoding both
 // OTLP/JSON (`application/json`) and OTLP/protobuf (`application/x-protobuf`).
@@ -98,15 +104,19 @@ const PROTOBUF_DECODERS: Record<
 async function readOtlpPayload(
   req: IncomingMessage,
   signal: OtlpSignal,
-): Promise<unknown> {
+): Promise<OtlpJson> {
   const body = await decompressOtlpBody(
     await readRawBody(req),
     req.headers['content-encoding'],
   );
   if (isProtobufContentType(req.headers['content-type'])) {
-    return PROTOBUF_DECODERS[signal](body);
+    // SAFETY: a protobuf decode is protobufjs' `toObject`, which holds only
+    // JSON values: strings, numbers, booleans, arrays and plain objects.
+    return PROTOBUF_DECODERS[signal](body) as OtlpJson;
   }
-  return JSON.parse(body.toString());
+  // JSON.parse yields a JSON value, which is what OtlpJson describes.
+  const parsed: OtlpJson = JSON.parse(body.toString());
+  return parsed;
 }
 
 export interface HttpServerOptions {
@@ -151,7 +161,7 @@ function getVersion(): string {
     const pkg = JSON.parse(
       readFileSync(resolve(findPackageRoot(), 'package.json'), 'utf8'),
     );
-    if (typeof pkg.version === 'string') version = pkg.version;
+    version = stringAt(pkg, 'version') ?? version;
   } catch {
     /* keep 'unknown' */
   }
@@ -451,11 +461,10 @@ export function attachDevtoolsRoutes(
         sendJson(res, 403, { error: 'Forbidden' });
         return;
       }
-      const body = (await readJsonBody(req)) as { traceIds?: string[] };
-      const traceIds = Array.isArray(body.traceIds)
-        ? body.traceIds.filter((id): id is string => typeof id === 'string')
-        : [];
-      sendJson(res, 200, { deleted: devtools.deleteTraces(traceIds) });
+      const body = await readJsonBody(req);
+      sendJson(res, 200, {
+        deleted: devtools.deleteTraces(stringsAt(body, 'traceIds')),
+      });
       return;
     }
 
@@ -520,17 +529,12 @@ export function attachDevtoolsRoutes(
         return;
       }
       try {
-        const body = (await readJsonBody(req)) as {
-          query?: string;
-          window?: { start: number; end: number };
-          limit?: number;
-          cursor?: string;
-        };
+        const body = await readJsonBody(req);
         const result = devtools.queryTraces({
-          query: body.query ?? '',
-          window: body.window,
-          limit: body.limit,
-          cursor: body.cursor,
+          query: stringAt(body, 'query') ?? '',
+          window: windowAt(body, 'window'),
+          limit: numberAt(body, 'limit'),
+          cursor: stringAt(body, 'cursor'),
         });
         if (result.errors) {
           sendJson(res, 400, { errors: result.errors });
@@ -585,6 +589,55 @@ export function attachDevtoolsRoutes(
       return;
     }
 
+    /*
+     * Coding-agent history for an agent to search: "which session touched
+     * the retry logic?", "where did a tool fail?". Text matches need the
+     * agent to export prompt, reply or tool-input text; `textCaptured` says
+     * whether any session did, so an empty answer is not read as "never".
+     */
+    if (req.method === 'GET' && url.split('?')[0] === '/api/agents/sessions') {
+      if (!allowSensitiveRequest(req.headers, loopbackOnly)) {
+        sendJson(res, 403, { error: 'Forbidden' });
+        return;
+      }
+      const params = new URL(url, 'http://localhost').searchParams;
+      const limit = Number(params.get('limit'));
+      sendJson(
+        res,
+        200,
+        devtools.searchAgentSessions({
+          query: params.get('q') ?? undefined,
+          sessionId: params.get('session') ?? undefined,
+          repository: params.get('repository') ?? undefined,
+          agent: AGENT_KINDS.find((kind) => kind === params.get('agent')),
+          limit:
+            Number.isInteger(limit) && limit > 0
+              ? Math.min(limit, 50)
+              : undefined,
+        }),
+      );
+      return;
+    }
+
+    if (req.method === 'GET' && url.split('?')[0] === '/api/analysis/flags') {
+      if (!allowSensitiveRequest(req.headers, loopbackOnly)) {
+        sendJson(res, 403, { error: 'Forbidden' });
+        return;
+      }
+      const params = new URL(url, 'http://localhost').searchParams;
+      const start = Number(params.get('start'));
+      const end = Number(params.get('end'));
+      const window =
+        params.has('start') &&
+        params.has('end') &&
+        Number.isFinite(start) &&
+        Number.isFinite(end)
+          ? { start, end }
+          : undefined;
+      sendJson(res, 200, devtools.compareFeatureFlags(window));
+      return;
+    }
+
     if (req.method === 'GET' && url === '/api/coverage') {
       if (!allowSensitiveRequest(req.headers, loopbackOnly)) {
         sendJson(res, 403, { error: 'Forbidden' });
@@ -611,11 +664,10 @@ export function attachDevtoolsRoutes(
         return;
       }
       try {
-        const parsed = JSON.parse(readFileSync(mapPath, 'utf8')) as {
-          routes?: MapRoute[];
-        };
+        const parsed = JSON.parse(readFileSync(mapPath, 'utf8'));
+        const routes = mapRoutesAt(parsed, 'routes');
         sendJson(res, 200, {
-          ...joinCoverage(parsed.routes ?? [], devtools.observedSpans()),
+          ...joinCoverage(routes, devtools.observedSpans()),
           freshness: mapFreshness(sourceRoot, mapPath),
         });
       } catch (e) {
@@ -676,33 +728,23 @@ export function attachDevtoolsRoutes(
         return;
       }
       try {
-        const body = (await readJsonBody(req)) as {
-          outlier?: {
-            query?: string;
-            window?: { start: number; end: number };
-          };
-          baseline?: {
-            query?: string;
-            window?: { start: number; end: number };
-          };
-          ignoreFields?: string[];
-          limit?: number;
-        };
+        const body = await readJsonBody(req);
+        const outlierSide = readProperty(body, 'outlier');
+        const baselineSide = readProperty(body, 'baseline');
+        const outlierQuery = stringAt(outlierSide, 'query') ?? '';
+        const baselineQuery = stringAt(baselineSide, 'query') ?? '';
         const outlier = devtools.cohortRows({
-          query: body.outlier?.query ?? '',
-          window: body.outlier?.window,
+          query: outlierQuery,
+          window: windowAt(outlierSide, 'window'),
         });
         const baseline = devtools.cohortRows({
-          query: body.baseline?.query ?? '',
-          window: body.baseline?.window,
+          query: baselineQuery,
+          window: windowAt(baselineSide, 'window'),
         });
         const ignoredFields = [
           ...new Set([
-            ...(body.ignoreFields ?? []),
-            ...cohortDefinitionFields(
-              body.outlier?.query ?? '',
-              body.baseline?.query ?? '',
-            ),
+            ...stringsAt(body, 'ignoreFields'),
+            ...cohortDefinitionFields(outlierQuery, baselineQuery),
           ]),
         ];
         sendJson(res, 200, {
@@ -710,7 +752,7 @@ export function attachDevtoolsRoutes(
             outlier,
             baseline,
             ignoreFields: ignoredFields,
-            limit: body.limit,
+            limit: numberAt(body, 'limit'),
           }),
           outlierCount: outlier.length,
           baselineCount: baseline.length,
@@ -733,17 +775,12 @@ export function attachDevtoolsRoutes(
         return;
       }
       try {
-        const body = (await readJsonBody(req)) as {
-          query?: string;
-          window?: { start: number; end: number };
-          limit?: number;
-          cursor?: string;
-        };
+        const body = await readJsonBody(req);
         const result = devtools.queryLogs({
-          query: body.query ?? '',
-          window: body.window,
-          limit: body.limit,
-          cursor: body.cursor,
+          query: stringAt(body, 'query') ?? '',
+          window: windowAt(body, 'window'),
+          limit: numberAt(body, 'limit'),
+          cursor: stringAt(body, 'cursor'),
         });
         if (result.errors) {
           sendJson(res, 400, { errors: result.errors });
@@ -769,15 +806,11 @@ export function attachDevtoolsRoutes(
         return;
       }
       try {
-        const body = (await readJsonBody(req)) as {
-          query?: string;
-          window?: { start: number; end: number };
-          limit?: number;
-        };
+        const body = await readJsonBody(req);
         const result = devtools.queryErrors({
-          query: body.query ?? '',
-          window: body.window,
-          limit: body.limit,
+          query: stringAt(body, 'query') ?? '',
+          window: windowAt(body, 'window'),
+          limit: numberAt(body, 'limit'),
         });
         if (result.errors_parse) {
           sendJson(res, 400, { errors: result.errors_parse });
@@ -800,13 +833,10 @@ export function attachDevtoolsRoutes(
         return;
       }
       try {
-        const body = (await readJsonBody(req)) as {
-          window?: { start: number; end: number };
-          limit?: number;
-        };
+        const body = await readJsonBody(req);
         const result = devtools.queryWebMcp({
-          window: body.window,
-          limit: body.limit,
+          window: windowAt(body, 'window'),
+          limit: numberAt(body, 'limit'),
         });
         if (result.errors_parse) {
           sendJson(res, 400, { errors: result.errors_parse });
@@ -902,20 +932,17 @@ export function attachDevtoolsRoutes(
         return;
       }
       try {
-        const body = (await readJsonBody(req)) as {
-          name?: string;
-          window?: { start: number; end: number };
-          maxPoints?: number;
-        };
-        if (!body.name) {
+        const body = await readJsonBody(req);
+        const name = stringAt(body, 'name');
+        if (!name) {
           sendJson(res, 400, { error: 'A metric name is required' });
           return;
         }
         sendJson(res, 200, {
           series: devtools.queryMetricSeries({
-            name: body.name,
-            window: body.window,
-            maxPoints: body.maxPoints,
+            name,
+            window: windowAt(body, 'window'),
+            maxPoints: numberAt(body, 'maxPoints'),
           }),
         });
       } catch (e) {
@@ -931,8 +958,8 @@ export function attachDevtoolsRoutes(
   };
 
   httpServer.on('request', (req: IncomingMessage, res: ServerResponse) => {
-    handleRequest(req, res).catch((error: unknown) =>
-      sendRouteError(res, error),
+    handleRequest(req, res).catch((cause: unknown) =>
+      sendRouteError(res, cause),
     );
   });
 }

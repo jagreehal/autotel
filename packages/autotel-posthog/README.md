@@ -78,12 +78,12 @@ initFull({
 });
 ```
 
-| Attribute            | Source                                                    | On which spans                |
-| -------------------- | --------------------------------------------------------- | ----------------------------- |
-| `session.id`         | `posthog.get_session_id()`                                | every span                    |
-| `user.id`            | `posthog.get_distinct_id()`                               | every span                    |
-| `session.replay.url` | `posthog.get_session_replay_url({ withTimestamp: true })` | spans that recorded an error  |
-| `feature_flag.*`     | `posthog.getFeatureFlag(key, { send_event: false })`      | every span, for keys you name |
+| Attribute               | Source                                                    | On which spans                |
+| ----------------------- | --------------------------------------------------------- | ----------------------------- |
+| `session.id`            | `posthog.get_session_id()`                                | every span                    |
+| `user.id`               | `posthog.get_distinct_id()`                               | every span                    |
+| `session.replay.url`    | `posthog.get_session_replay_url({ withTimestamp: true })` | spans that recorded an error  |
+| `posthog.feature_flags` | `posthog.getFeatureFlag(key, { send_event: false })`      | every span, for keys you name |
 
 Identity is read when the span **starts**, not when it ends. PostHog rotates a session after 30 minutes idle and `identify()` can land mid-request; a long span asking at the end would be filed under whoever the visitor had become by then. The replay link is the one thing decided at the end, because only the end knows whether the span failed — and it is withheld if the session rotated in between, since the link would point at a recording the span has nothing to do with.
 
@@ -159,6 +159,42 @@ onError: (error) => posthog.captureException(error, traceProperties(error));
 `autotelBeforeSend()` on its own falls back to `currentSpanContext()` from `autotel-web/join`, so it recovers the span after an `await` whenever any join enricher is on the page. Pass `fallbackSpanContext` to replace that.
 
 `joinPostHog` is built from `autotel-web/join`, the same building blocks you can use to join any other frontend SDK: see [Join any frontend SDK](https://jagreehal.github.io/autotel/integrations/join/).
+
+## Record decisions separately from passive context
+
+`featureFlags: ['new-checkout']` on the browser join stores an allowlisted
+`posthog.feature_flags` JSON snapshot. It sends neither an OTel evaluation nor
+a PostHog exposure, and leaves canonical span attributes for the code that branches.
+This replaces the previous behavior that emitted evaluations on every span.
+For browser decisions, call `recordFeatureFlag` from `autotel/feature-flags` with
+an explicit sink whose `track` emits a correlated log through `autotel-web`.
+
+On the server, use an existing evaluated snapshot at the branch:
+
+```ts
+import { recordPostHogFlag } from 'autotel-posthog/feature-flags';
+
+const flags = await posthog.evaluateFlags(user.id);
+const checkout = recordPostHogFlag(flags, 'new-checkout', {
+  contextId: user.id,
+});
+if (checkout === 'treatment') await newCheckout();
+posthog.capture({ distinctId: user.id, event: 'checkout', flags });
+```
+
+The helper makes no vendor request. It returns the SDK's exact boolean, variant
+string, or `undefined`, records one canonical evaluation, and leaves PostHog's
+exposure handling intact. Missing is recorded as unknown with no value, never as
+false; exceptions remain exceptions. Supply `errorType` / `errorMessage` only
+when the application knows why a result is unavailable. `sink` accepts an
+explicit trace context; without one it uses the active span. `version` and
+`setId` accept known provider metadata, never a guessed version.
+
+Devtools shows every evaluation beside its span and in **Compare → Feature flag
+decisions**, including flags evaluated after the first one. MCP's
+`compare_feature_flags` provides the same grouping with exact span outcomes.
+Absent spans mean unknown latency and error rate. Counts reflect the retained
+window (MCP samples), and correlation does not establish causation.
 
 ## When nothing shows up
 

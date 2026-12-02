@@ -134,6 +134,8 @@ Hono apps map under their full paths: `.openapi(createRoute(...))` from `@hono/z
 
 `autotelMiddleware()` credits every route of the app it is registered on, including inside app factories, through aliases, and on parent apps, when its path pattern matches and it runs before the route. `.use()` calls stay out of the route map. The redaction check follows `init()` into the helpers it calls.
 
+Routes registered through a library no built-in adapter reads need an adapter: `"autotel": { "map": { "adapter": "<package or path>", "options": {} } }` in package.json, or `--adapter` for one run. `autotel-map-express-zod-api` reads express-zod-api's `Routing` object. Write one as a default export satisfying `MapAdapter` from `autotel-cli/adapter`.
+
 Writes `autotel.map.json` next to `package.json`; commit it so `--baseline` has something to compare against. For the checks, scoring, and waiver comments, use skill `find-observability-gaps`.
 
 ---

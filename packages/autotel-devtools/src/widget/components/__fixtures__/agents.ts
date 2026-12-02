@@ -213,6 +213,59 @@ export function sampleAgentSessions(): AgentSession[] {
       num_success: 3,
       num_blocking: 1,
     }),
+    // A whole request body: what it added after the model's last reply.
+    event(a, 'api_request_body', tick(), {
+      body_length: 900,
+      request_body_id: 'body-sonnet-2',
+      body: JSON.stringify({
+        system: [{ type: 'text', text: 'You are Claude Code.' }],
+        tools: [{ name: 'Read' }, { name: 'Edit' }],
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_1',
+                content: 'FAIL src/retry.test.ts',
+                is_error: true,
+              },
+              {
+                type: 'text',
+                text: '<system-reminder>\nsrc/retry.ts was modified\n</system-reminder>',
+              },
+            ],
+          },
+        ],
+      }),
+    }),
+    event(a, 'api_response_body', tick(), {
+      request_id: 'req-sonnet-2',
+      request_body_id: 'body-sonnet-2',
+      body: JSON.stringify({ stop_reason: 'end_turn', content: [] }),
+    }),
+    event(a, 'api_request', tick(), {
+      model: 'claude-sonnet-4-6',
+      cost_usd: 0.004,
+      input_tokens: 300,
+      output_tokens: 80,
+      request_id: 'req-sonnet-2',
+      query_source: 'repl_main_thread',
+    }),
+    // A side call: Claude Code naming the session, not answering a prompt.
+    event(a, 'api_request', tick(), {
+      model: 'claude-haiku-4',
+      cost_usd: 0.0004,
+      input_tokens: 400,
+      output_tokens: 12,
+      query_source: 'generate_session_title',
+    }),
+    // A reply that claims success with no command run for its prompt.
+    event(a, 'assistant_response', tick(), {
+      'prompt.id': 'prompt-fixed',
+      response_length: 41,
+      response: 'Fixed the retry. Everything works now.',
+    }),
   ]);
   ingestAgentMetrics(store, [linesMetric(a, 86, 14)]);
 

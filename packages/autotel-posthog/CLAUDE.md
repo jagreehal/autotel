@@ -31,7 +31,7 @@ Peer, not a bundled dependency: two copies of `posthog-js` on one page means two
 ## Key Concepts
 
 - **`joinPostHog(posthog, options)`** — the canonical entry. Wires the `before_send` half via `set_config` and returns the enricher, so one call covers both directions. Appends to any existing chain and is idempotent. Copies `session.id` onto same-origin fetches as W3C baggage (`propagateSession`, default on) so a server span can open the same replay. Docs: `apps/docs/src/content/docs/integrations/posthog.mdx`.
-- **`posthogCompatibility(options)`** — span enricher. Identity (`session.id`, `user.id`, and named flags as canonical `feature_flag.*` attributes plus one `feature_flag.evaluation` event each, via `recordFeatureFlag` from `autotel/feature-flags`) is stamped in **`onStart`**, because it is a fact about when the operation ran — sessions rotate and `identify()` lands mid-request. `onEnd` decides only `session.replay.url`, since only the end knows the span failed, and withholds it if the session rotated in between.
+- **`posthogCompatibility(options)`**: span enricher. Identity (`session.id`, `user.id`, and named flags as passive `posthog.feature_flags` JSON, without evaluation or exposure events) is stamped in **`onStart`**, because it is a fact about when the operation ran — sessions rotate and `identify()` lands mid-request. `onEnd` decides only `session.replay.url`, since only the end knows the span failed, and withholds it if the session rotated in between.
 - **Enricher, not processor.** It belongs in `initFull({ spanEnrichers })`. `spanProcessor` _replaces_ the pipeline, so passing it there silently switches off the export.
 - **`autotelBeforeSend()`** — PostHog `before_send` hook adding `$trace_id` / `$span_id`. Property names match what `autotel-subscribers`' PostHog subscriber writes server-side, so one set of names covers both sides. Reads the active context, then `fallbackSpanContext` if that is empty.
 - **The `await` problem.** The browser has no AsyncLocalStorage, so `context.active()` is root again after the first `await`, where analytics events fire. The hook falls back to `currentSpanContext()` from `autotel-web/join`: the newest span still in flight in one page-wide list every `enrichSpans()` processor feeds (bounded, deduplicated by span id, so re-renders and composed joins share it). Active context always wins; an ended span is never used. It refuses when more than one trace is live: a guess there is a wrong **trace**, not a wrong span. `debug` reports it.
@@ -52,3 +52,9 @@ Peer, not a bundled dependency: two copies of `posthog-js` on one page means two
 ## Precedence
 
 `session.id` is **assigned** — PostHog's id outranks the one autotel-web mints, because it is the one the replay and person profile are keyed on. Everything else is **filled** — never overwritten, because a span that set an attribute knows something this package does not.
+
+## Feature flag decisions
+
+- Passive enrichment must never consume the canonical first-evaluation projection or emit `feature_flag.evaluation`.
+- `autotel-posthog/feature-flags` exports `recordPostHogFlag(snapshot, key, options)` for server branches. It reads one existing snapshot, preserves false/undefined/variants and thrown SDK errors, and performs no vendor fetch. Never infer a provider error from an absent result.
+- Compare every flag through correlated evaluation logs; a span's attributes hold only the first. Missing exact spans mean unknown outcomes.

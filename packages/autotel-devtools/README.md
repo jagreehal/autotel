@@ -278,6 +278,22 @@ An agent can ask what a session spent: `GET /api/agents/usage?repository=<name>&
 `autotel-mcp`. Every total says whether cost and tokens are `complete`, `partial`
 (a lower bound) or `unknown` (not zero: nothing was measured).
 
+An agent can also search history: `GET /api/agents/sessions?q=retry.ts` (also
+`session`, `repository`, `agent`, `limit`), or the `agent_sessions` tool in
+`autotel-mcp`. It matches prompts, replies, tool names and inputs, and errors, and
+returns each session's hits, failed tool calls and flagged replies. Text matches
+need `--log-prompts`; `textCaptured: false` in the answer says nothing was exported.
+
+With `--log-prompts`, the Agents tab flags replies whose wording claims success,
+excuses a shortcut, blames something else, hands work back or claims to
+understand. A success claim with no shell command run for its prompt is marked
+"nothing ran". A flag points at wording; it is not proof. Requests Claude Code
+makes for itself (session title, prompt suggestions, summaries) are counted as
+**side calls**: in the session's total, not in any prompt's. With
+`--log-api-bodies`, a request row expands to what it added to the context:
+the prompt, attached `<system-reminder>`s, hook output and tool results, and any
+change in the system prompt or tools since the previous request.
+
 What you get per session: a **timeline** (prompts → tool calls → API requests →
 decisions), a **rollup** (cost, tokens, requests, lines changed), and breakdowns
 by **tool category**, **MCP server** (`mcp__server__tool`), **sub-agent** (`Task`)
@@ -676,3 +692,13 @@ The embedded widget keeps working. It connects from a loopback origin
 ## License
 
 Apache-2.0
+
+### Feature flag decisions
+
+Span detail shows all `feature_flag.evaluation` logs for the selected span.
+**Compare → Feature flag decisions** groups evaluation logs by flag, service,
+and answer (including boolean off) and reports error rate and p95 from exact
+correlated spans. It covers flags beyond the first span-attribute projection.
+Missing spans mean unknown outcomes, and correlation is not causation. The
+receiver reads up to 20,000 evaluations in the selected window and flags a cap;
+narrow the window for fuller counts. Passive PostHog snapshots are not evaluations.

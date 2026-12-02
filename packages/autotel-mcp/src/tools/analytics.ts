@@ -1,3 +1,4 @@
+import { registerFeatureFlagTools } from './feature-flags';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { TelemetryBackend } from '../backends/telemetry';
@@ -46,6 +47,7 @@ export function registerAnalyticsTools(
 ): void {
   if (signals.traces) registerSpanAnalytics(server, backend);
   if (signals.logs) registerLogAnalytics(server, backend);
+  if (signals.logs && signals.traces) registerFeatureFlagTools(server, backend);
 }
 
 function registerSpanAnalytics(

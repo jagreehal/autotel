@@ -269,9 +269,11 @@ describe('feature flags', () => {
 
     // Canonical keys, not `feature_flag.<key>`: a per-key attribute cannot be
     // grouped across flags and no backend ships a panel that reads it.
-    expect(span.attributes['feature_flag.key']).toBe('new-checkout');
+    expect(
+      JSON.parse(String(span.attributes['posthog.feature_flags'])),
+    ).toEqual({ 'new-checkout': 'variant-b' });
     // A multivariate answer is the variant's name, recorded as the variant.
-    expect(span.attributes['feature_flag.result.variant']).toBe('variant-b');
+    expect(span.attributes['feature_flag.result.variant']).toBeUndefined();
     expect(span.attributes['feature_flag.result.value']).toBeUndefined();
   });
 
@@ -299,10 +301,12 @@ describe('feature flags', () => {
       spanWith(),
     );
 
-    expect(span.attributes['feature_flag.key']).toBe('legacy-cart');
+    expect(
+      JSON.parse(String(span.attributes['posthog.feature_flags'])),
+    ).toEqual({ 'legacy-cart': false });
     // Kept as a boolean: the attribute permits one, and "false" the string is
     // not comparable with the boolean a different provider would report.
-    expect(span.attributes['feature_flag.result.value']).toBe(false);
+    expect(span.attributes['feature_flag.result.value']).toBeUndefined();
   });
 
   it('omits a flag PostHog has no opinion on', () => {

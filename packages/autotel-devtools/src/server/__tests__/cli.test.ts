@@ -28,7 +28,14 @@ describe('CLI', () => {
     expect(output).toContain('export OTEL_LOGS_EXPORTER=otlp');
     // Prompt text and API bodies stay out unless they are asked for.
     expect(output).not.toContain('OTEL_LOG_USER_PROMPTS');
+    expect(output).not.toContain('OTEL_LOG_TOOL_DETAILS');
     expect(output).not.toContain('OTEL_LOG_RAW_API_BODIES');
+  });
+
+  it('captures prompt, reply and tool-input text with --log-prompts', async () => {
+    const output = await runCli(['claude', '--print-env', '--log-prompts']);
+    expect(output).toContain('export OTEL_LOG_USER_PROMPTS=1');
+    expect(output).toContain('export OTEL_LOG_TOOL_DETAILS=1');
   });
 
   it('exports raw API bodies with --log-api-bodies', async () => {

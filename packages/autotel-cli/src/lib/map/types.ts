@@ -93,7 +93,8 @@ export interface Sensitivity {
 
 /** Entry point extracted from the filesystem, before checks run. */
 export interface RawRouteEntry {
-  framework: Framework;
+  /** A built-in {@link Framework}, or the name of a project adapter. */
+  framework: string;
   kind: RouteKind;
   method: string | null;
   path: string;
@@ -126,7 +127,7 @@ export interface RouteEntry extends RawRouteEntry {
 export interface MapFile {
   version: 1;
   generatedAt: string;
-  framework: Framework;
+  framework: string;
   projectName: string;
   score: number;
   routes: RouteEntry[];

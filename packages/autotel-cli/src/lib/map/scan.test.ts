@@ -176,6 +176,31 @@ describe('scan', () => {
     expect(unrelated.map.routes[0]?.checks['context']?.status).toBe('fail');
   });
 
+  it("counts requestCtx attributes as context, only when requestCtx is autotel's", () => {
+    const fromAutotel = scanFixture(`
+      import { Hono } from 'hono';
+      import { instrument, requestCtx as ctx } from 'autotel';
+      const app = new Hono();
+      app.get('/x', instrument({ key: 'x', fn: async (c) => {
+        ctx.setAttributes({ 'order.id': 'o1' });
+        return c.json({ ok: true });
+      }));
+    `);
+    expect(fromAutotel.map.routes[0]?.checks['context']?.status).toBe('pass');
+
+    const local = scanFixture(`
+      import { Hono } from 'hono';
+      import { instrument } from 'autotel';
+      const requestCtx = new Map();
+      const app = new Hono();
+      app.get('/x', instrument({ key: 'x', fn: async (c) => {
+        requestCtx.setAttributes?.({ 'order.id': 'o1' });
+        return c.json({ ok: true });
+      }));
+    `);
+    expect(local.map.routes[0]?.checks['context']?.status).toBe('fail');
+  });
+
   it('counts a side-effect import as an imported module', () => {
     // `import 'passport'` binds nothing and still decides that /api/callback handles auth.
     const sideEffect = scanFixture(`

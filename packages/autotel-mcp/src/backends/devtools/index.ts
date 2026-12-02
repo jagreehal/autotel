@@ -1,7 +1,11 @@
 /* oxlint-disable anti-slop/no-unsafe-dictionary-type, anti-slop/no-known-value-widening -- These types describe the autotel devtools payload as it arrives on the wire, where an attribute bag genuinely is an open dictionary of unread values. The tag maps built from them are open by the same token: an attribute set is not a fixed field list. */
 
 import type { Issue } from 'autotel-devtools/issues';
-import type { AgentUsageQuery, IssueListQuery } from '../telemetry';
+import type {
+  AgentSessionsQuery,
+  AgentUsageQuery,
+  IssueListQuery,
+} from '../telemetry';
 import { HttpError, jsonGet, jsonPost } from '../../lib/http';
 import { compileLogQuery, compileTraceQuery, literal } from './query-pushdown';
 import {
@@ -42,7 +46,7 @@ import {
   normalizeTags,
 } from '../span-mapping';
 import type { TelemetryBackend } from '../telemetry';
-import { nonEmptyString } from '../../lib/values';
+import { asNumber, asString, nonEmptyString } from '../../lib/values';
 
 /**
  * Shape returned by autotel-devtools' `GET /v1/traces` read-back endpoint.
@@ -200,8 +204,8 @@ export class DevtoolsBackend implements TelemetryBackend {
       end: String(query.end),
       quietMs: String(query.quietMs),
       limit: '500',
-      ...(query.service ? { service: query.service } : {}),
     });
+    if (query.service) params.set('service', query.service);
     try {
       const data = await jsonGet<{ issues?: Issue[] }>(
         `${this.baseUrl}/api/issues?${params}`,
@@ -232,6 +236,21 @@ export class DevtoolsBackend implements TelemetryBackend {
       );
     } catch (error) {
       // A devtools without the route answers 404: report it as unsupported.
+      if (isNotFound(error)) return undefined;
+      throw error;
+    }
+  }
+
+  /** Devtools' `searchSessions` over its agent sessions, passed through as-is. */
+  async agentSessions(query: AgentSessionsQuery): Promise<object | undefined> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined && value !== '') params.set(key, String(value));
+    try {
+      return await jsonGet<object>(
+        `${this.baseUrl}/api/agents/sessions?${params}`,
+      );
+    } catch (error) {
       if (isNotFound(error)) return undefined;
       throw error;
     }
@@ -650,7 +669,7 @@ export class DevtoolsBackend implements TelemetryBackend {
     const items = logs.map((log): LogRecord => ({
       timestampUnixMs: log.timestamp,
       severityText: log.severityText ?? '',
-      body: typeof log.body === 'string' ? log.body : JSON.stringify(log.body),
+      body: asString(log.body) ?? JSON.stringify(log.body),
       serviceName: log.resourceName,
       traceId: log.traceId,
       spanId: log.spanId,
@@ -677,7 +696,8 @@ export class DevtoolsBackend implements TelemetryBackend {
       const stats = await jsonGet<DevtoolsStatsResponse>(
         `${this.baseUrl}/api/stats`,
       );
-      if (typeof stats.traceCount === 'number') return stats.traceCount;
+      const count = asNumber(stats.traceCount);
+      if (count !== undefined) return count;
     } catch (error) {
       if (!isNotFound(error)) throw error;
     }
@@ -721,8 +741,8 @@ export class DevtoolsBackend implements TelemetryBackend {
 /** Traces a listing scans from the store before it stops. */
 const MAX_SCANNED_TRACES = 5000;
 
-function isNotFound(error: unknown): boolean {
-  return error instanceof HttpError && error.status === 404;
+function isNotFound(cause: unknown): boolean {
+  return cause instanceof HttpError && cause.status === 404;
 }
 
 function serviceOf(span: DevtoolsSpan, trace: DevtoolsTrace): string {

@@ -139,6 +139,8 @@ export interface MapOptions extends GlobalOptions {
   entry?: string;
   /** Override framework detection. */
   framework?: string;
+  /** A module default-exporting the project's own route adapter. */
+  adapter?: string;
   /** Show every entry point as a check matrix. */
   all: boolean;
   /** Exit 1 when the global score is below this threshold. */

@@ -26,6 +26,9 @@
     Webhook,
     Scissors,
     Gauge,
+    Flag,
+    ChevronRight,
+    ChevronDown,
   } from '@lucide/svelte';
   import {
     sortedAgentSessionsSignal,
@@ -41,9 +44,12 @@
     formatTimestamp,
     redact,
   } from '../utils';
+  import { FLAG_ADVICE, requestChanges } from 'autotel-agents';
   import type {
     AgentEvent,
     AgentSession,
+    FlagCategory,
+    RequestContents,
     UsageBreakdown,
   } from 'autotel-agents';
   import CopyButton from './CopyButton.svelte';
@@ -107,6 +113,8 @@
         return e.tool?.name ?? 'tool';
       case 'user_prompt':
         return 'prompt';
+      case 'assistant_response':
+        return 'reply';
       case 'mcp_connection':
         return e.mcpServerName ?? 'mcp server';
       case 'plugin_loaded':
@@ -137,6 +145,18 @@
         parts.push(`${formatNumber(e.thinkingTokens)} thinking`);
       if (e.toolUses?.length) parts.push(`→ ${e.toolUses.join(', ')}`);
       if (e.requestBytes) parts.push(`${formatNumber(e.requestBytes)} B sent`);
+      if (e.callKind === 'side') parts.push(`side:${e.contextLineageId}`);
+    } else if (e.type === 'assistant_response') {
+      if (e.flags?.length)
+        parts.push(e.flags.map((f) => `“${f.phrase}”`).join(' '));
+      if (e.responseText)
+        parts.push(
+          reveal
+            ? redact(e.responseText)
+            : `${e.responseLength ?? e.responseText.length} chars (hidden)`,
+        );
+      else if (e.responseLength !== undefined)
+        parts.push(`${e.responseLength} chars`);
     } else if (e.type === 'tool_result') {
       if (e.tool?.isMcp && e.tool.mcpServer)
         parts.push(`mcp:${e.tool.mcpServer}`);
@@ -263,6 +283,50 @@
   const droppedTokens = $derived(
     compactions.reduce((sum, c) => sum + c.droppedTokens, 0),
   );
+  // Replies that tripped a wording check, newest first.
+  const flagged = $derived(
+    (selected?.timeline ?? [])
+      .filter((e) => e.flags?.length)
+      .reverse()
+      .slice(0, 50),
+  );
+  const flagLabel = (category: FlagCategory) => category.replaceAll('_', ' ');
+
+  // Each request's fixed context against the previous request on the same
+  // conversation (lineage), so a system-prompt or tool change between two
+  // turns reads as a change, not two unrelated sizes.
+  const previousRequest = $derived.by(() => {
+    const previous = new Map<string, RequestContents>();
+    const last = new Map<string, RequestContents>();
+    // Event time, not arrival: a request that arrives late must not read as
+    // the successor of the ones after it.
+    const byTime = [...(selected?.timeline ?? [])].sort(
+      (a, b) => a.timestamp - b.timestamp,
+    );
+    for (const e of byTime) {
+      if (e.type !== 'api_request' || !e.request) continue;
+      const lineage = e.contextLineageId ?? '';
+      const before = last.get(lineage);
+      if (before) previous.set(e.id, before);
+      last.set(lineage, e.request);
+    }
+    return previous;
+  });
+
+  let expanded = $state(new Set<string>());
+  function toggleExpanded(id: string) {
+    const next = new Set(expanded);
+    if (!next.delete(id)) next.add(id);
+    expanded = next;
+  }
+  const expandable = (e: AgentEvent) =>
+    Boolean(
+      e.request?.added?.length ||
+      (e.type === 'api_request' && e.requestBytes && !e.request) ||
+      e.responseText ||
+      e.toolInput,
+    );
+
   const hasEnv = $derived(
     mcpConns.length > 0 ||
       plugins.length > 0 ||
@@ -462,6 +526,32 @@
               <span class="px-2 py-0.5 bg-subtle rounded text-fg"
                 >{selected.rollup.apiRequests} req</span
               >
+              {#if selected.rollup.sideCalls.requests > 0}
+                <!-- Side calls are in the session's total, not in any
+                     prompt's: the title, suggestions and summaries Claude
+                     Code runs on its own. -->
+                <span
+                  class="px-2 py-0.5 bg-subtle rounded text-fg-muted"
+                  title={`Side calls by source: ${Object.entries(
+                    selected.rollup.byQuerySource,
+                  )
+                    .map(([source, u]) => `${source} ×${u.requests}`)
+                    .join(', ')}`}
+                  >{selected.rollup.sideCalls.requests} side call{selected
+                    .rollup.sideCalls.requests === 1
+                    ? ''
+                    : 's'} · {spendOf(selected.rollup.sideCalls)}</span
+                >
+              {/if}
+              {#if selected.rollup.flaggedResponses > 0}
+                <span
+                  class="px-2 py-0.5 rounded bg-amber-100 text-amber-700 flex items-center gap-1"
+                  title="Replies whose wording tripped a check: a pointer, not proof"
+                >
+                  <Flag size={11} />{selected.rollup.flaggedResponses} flagged of
+                  {selected.rollup.responses}
+                </span>
+              {/if}
               {#if compactions.length > 0}
                 <!-- Not an error tone: compaction is the agent working
                      correctly. It bounds what the record can prove, so it
@@ -508,6 +598,43 @@
               </div>
             {/if}
           </div>
+
+          <!-- Flagged replies -->
+          {#if flagged.length > 0}
+            <div class="p-3 border-b border-line">
+              <div
+                class="text-[11px] font-semibold text-fg-muted uppercase mb-2"
+              >
+                Flagged replies
+              </div>
+              <div class="flex flex-col gap-1">
+                {#each flagged as e (e.id)}
+                  {#each e.flags ?? [] as f (f.pattern)}
+                    <div
+                      class="flex items-center gap-2 text-xs"
+                      title={FLAG_ADVICE[f.category]}
+                    >
+                      <span class="text-fg-muted tabular-nums flex-shrink-0"
+                        >{formatTimestamp(e.timestamp)}</span
+                      >
+                      <span
+                        class="px-1.5 py-0.5 rounded text-[10px] flex-shrink-0 bg-amber-100 text-amber-700"
+                        >{flagLabel(f.category)}</span
+                      >
+                      <span class="text-fg truncate">“{f.phrase}”</span>
+                      {#if f.unbacked}
+                        <span
+                          class="ml-auto flex-shrink-0 text-[10px] text-red-600"
+                          title="No shell command ran for this prompt before the reply"
+                          >nothing ran</span
+                        >
+                      {/if}
+                    </div>
+                  {/each}
+                {/each}
+              </div>
+            </div>
+          {/if}
 
           <!-- Per-tool breakdown -->
           {#if sessionTools.length > 0}
@@ -639,11 +766,11 @@
               <button
                 class="flex items-center gap-1 text-[11px] text-fg-muted hover:text-fg"
                 onclick={() => (reveal = !reveal)}
-                title="Reveal / hide captured prompt text"
+                title="Reveal / hide captured prompt, reply and context text"
               >
-                {#if reveal}<EyeOff size={12} />Hide prompts{:else}<Eye
+                {#if reveal}<EyeOff size={12} />Hide text{:else}<Eye
                     size={12}
-                  />Reveal prompts{/if}
+                  />Reveal text{/if}
               </button>
             </div>
             {#if timelineTypeCounts.length > 0}
@@ -702,9 +829,26 @@
                     ></span>
                   </div>
                 {/if}
+                {@const canExpand = expandable(e)}
+                {@const open = canExpand && expanded.has(e.id)}
                 <div
                   class="flex items-center gap-2 text-xs py-1 border-b border-line/50"
                 >
+                  {#if canExpand}
+                    <button
+                      type="button"
+                      class="flex-shrink-0 text-fg-muted hover:text-fg"
+                      aria-expanded={open}
+                      aria-label="Show what this event carried"
+                      onclick={() => toggleExpanded(e.id)}
+                    >
+                      {#if open}<ChevronDown size={12} />{:else}<ChevronRight
+                          size={12}
+                        />{/if}
+                    </button>
+                  {:else}
+                    <span class="w-3 flex-shrink-0"></span>
+                  {/if}
                   <span class="text-fg-muted tabular-nums flex-shrink-0"
                     >{formatTimestamp(e.timestamp)}</span
                   >
@@ -721,6 +865,71 @@
                     >{eventDetail(e)}</span
                   >
                 </div>
+                {#if open}
+                  {@const changes = requestChanges(
+                    previousRequest.get(e.id),
+                    e.request,
+                  )}
+                  <div
+                    class="ml-5 mb-1 p-2 bg-subtle rounded text-[11px] flex flex-col gap-1"
+                  >
+                    {#if e.type === 'api_request' && e.requestBytes && !e.request}
+                      <span class="text-fg-muted"
+                        >{formatNumber(e.requestBytes)} B sent: past the 60 KB Claude
+                        Code exports, so its contents are not available.</span
+                      >
+                    {/if}
+                    {#if changes.length > 0}
+                      <span class="text-amber-700"
+                        >Changed since the previous request: {changes.join(
+                          ', ',
+                        )}</span
+                      >
+                    {/if}
+                    {#if e.request?.added?.length}
+                      <span class="text-fg-muted">Added to the context:</span>
+                      {#each e.request.added as block, i (i)}
+                        <div class="flex items-start gap-2">
+                          <span
+                            class="px-1.5 py-0.5 rounded text-[10px] flex-shrink-0 {block.isError
+                              ? 'bg-red-100 text-red-700'
+                              : 'bg-surface text-fg-muted'}">{block.kind}</span
+                          >
+                          <span class="text-fg-muted flex-shrink-0 tabular-nums"
+                            >{formatNumber(block.chars)} chars</span
+                          >
+                          {#if reveal && block.text}
+                            <span
+                              class="text-fg font-mono whitespace-pre-wrap break-all line-clamp-6"
+                              >{redact(block.text)}</span
+                            >
+                          {/if}
+                        </div>
+                      {/each}
+                    {/if}
+                    {#if e.toolInput}
+                      <span class="font-mono text-fg break-all"
+                        >{reveal ? redact(e.toolInput) : 'input hidden'}</span
+                      >
+                    {/if}
+                    {#if e.responseText}
+                      {#if reveal}
+                        <span class="text-fg whitespace-pre-wrap"
+                          >{redact(e.responseText)}</span
+                        >
+                      {:else}
+                        <span class="text-fg-muted">Reply hidden.</span>
+                      {/if}
+                      {#each e.flags ?? [] as f (f.pattern)}
+                        <span class="text-amber-700"
+                          >{flagLabel(f.category)}: “{f.phrase}” · {FLAG_ADVICE[
+                            f.category
+                          ]}</span
+                        >
+                      {/each}
+                    {/if}
+                  </div>
+                {/if}
               {/each}
             </div>
           </div>

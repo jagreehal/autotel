@@ -10,6 +10,8 @@
  */
 
 import type { ContextReset } from './compaction';
+import type { FlagCategory, ResponseFlag } from './flags';
+import type { CallKind } from './query-source';
 import type { ToolCategory } from './tool-taxonomy';
 
 export type { ToolCategory } from './tool-taxonomy';
@@ -82,6 +84,7 @@ export type AgentEventType =
   | 'hook_execution'
   | 'api_request_body'
   | 'api_response_body'
+  | 'assistant_response'
   | 'other';
 
 export type ToolDecision = 'accept' | 'reject';
@@ -145,6 +148,12 @@ export interface AgentEvent {
    * context, so prompt sizes are only comparable within one lineage.
    */
   contextLineageId?: string;
+  /**
+   * Whether the request was the session's work or one of the agent's side
+   * calls (title, suggestion, summary…), from `query_source`. See
+   * {@link ./query-source}.
+   */
+  callKind?: CallKind;
   durationMs?: number;
   /** Reasoning effort the request ran at (`low` / `medium` / `high`). */
   effort?: string;
@@ -201,7 +210,20 @@ export interface AgentEvent {
   /** Only present when prompt capture is explicitly enabled. */
   promptText?: string;
 
-  // api_error
+  /**
+   * The tool's input, when the agent logs tool details: the file path, the
+   * command. Cut at 1000 characters; enough to search by.
+   */
+  toolInput?: string;
+
+  // assistant_response
+  /** What the agent said back. Only present when response capture is on. */
+  responseText?: string;
+  responseLength?: number;
+  /** Wording checks the reply tripped. See {@link ./flags}. */
+  flags?: ResponseFlag[];
+
+  // api_error, and tool_result when the agent reports why the tool failed
   errorMessage?: string;
   statusCode?: number;
 
@@ -253,6 +275,27 @@ export interface RequestContents {
   /** Tool definitions sent with the request. */
   toolDefinitions: number;
   messages: number;
+  /** What this request added after the model's last reply, in order. */
+  added?: ContextBlock[];
+  /**
+   * A `thread: continue` request: it carries only the new messages, and the
+   * server holds the system prompt and tools from the request it continues.
+   */
+  continues?: true;
+}
+
+/**
+ * One block of new context a request carried. `reminder` is a
+ * `<system-reminder>` the agent attached to the user turn; `system` is a
+ * system-role message (hook output, budget notes); `text` is cut at
+ * {@link ./api-bodies!CONTEXT_TEXT_LIMIT}, `chars` is the whole length.
+ */
+export interface ContextBlock {
+  kind: 'prompt' | 'reminder' | 'system' | 'tool_result' | 'other';
+  chars: number;
+  text?: string;
+  toolUseId?: string;
+  isError?: boolean;
 }
 
 /** MCP server the agent connected to (from `mcp_server_connection` events). */
@@ -357,6 +400,25 @@ export interface AgentSessionRollup {
   apiErrors: number;
   /** Requests the model declined. Billed like any other call, but no output. */
   apiRefusals: number;
+  /**
+   * Requests that were side calls, not the session's own work. Included in
+   * every session total; excluded from `byPrompt`.
+   */
+  sideCalls: UsageBreakdown;
+  /** `query_source` → what requests from it cost and consumed. */
+  byQuerySource: Record<string, UsageBreakdown>;
+  /** Replies the agent sent back (needs response capture to read them). */
+  responses: number;
+  /** Replies that tripped at least one wording check. */
+  flaggedResponses: number;
+  /**
+   * Prompt id → earliest shell result's timestamp. Kept in the rollup rather
+   * than read off the ring-buffered timeline, so evicted evidence still backs
+   * a later success claim.
+   */
+  firstShellAt: Record<string, number>;
+  /** Category → findings across the session's replies. */
+  flags: Record<FlagCategory, number>;
   /** `stop_reason` → responses that stopped for it (needs response bodies). */
   stopReasons: Record<string, number>;
   thinkingTokens: number;

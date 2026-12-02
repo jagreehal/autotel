@@ -32,6 +32,8 @@ export type {
   AgentSessionRollup,
   AgentSession,
   AgentSessionStore,
+  ContextBlock,
+  RequestContents,
 } from './types';
 
 export type {
@@ -75,7 +77,21 @@ export {
 } from './reduce';
 export type { IngestOptions, AgentAggregate } from './reduce';
 
-export { usageReport } from './usage';
+export { usageReport, filterSessions } from './usage';
+export { searchSessions } from './search';
+export type {
+  SessionSearchFilter,
+  SessionSearchReport,
+  SessionSearchResult,
+  SearchHit,
+  FailedToolCall,
+  FlaggedReply,
+} from './search';
+export { flagResponse, FLAG_CATEGORIES, FLAG_ADVICE } from './flags';
+export type { FlagCategory, ResponseFlag } from './flags';
+export { callKind } from './query-source';
+export type { CallKind } from './query-source';
+export { addedContext, requestChanges, CONTEXT_TEXT_LIMIT } from './api-bodies';
 export type {
   UsageFilter,
   UsageReport,

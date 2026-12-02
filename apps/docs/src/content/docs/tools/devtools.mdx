@@ -376,6 +376,15 @@ dependency. Without `autotel` installed the endpoint answers 501 with an
 install hint rather than failing to start. Compare and Coverage are full-page
 only; the embedded widget stays lean.
 
+### Feature flag decisions
+
+**Compare flag decisions** groups the `feature_flag.evaluation` logs in the
+window by flag, service and answer, including boolean off and every flag a
+request evaluated. Each row shows evaluations, the spans that made them, their
+error rate and p95, and a link that opens one of those traces. Record decisions with `recordFeatureFlag` and export logs. Passive
+`posthog.feature_flags` snapshots do not count as decisions. A decision whose
+span never arrived shows an unknown outcome.
+
 The ranking is a hypothesis. Open two traces from the named cohort and confirm
 the mechanism before you act on it.
 
@@ -396,6 +405,7 @@ The standalone server exposes:
 | `/api/query/metrics`    | POST   | Metric series for the chosen window                     |
 | `/api/query/attributes` | GET    | Fields holding a value, or one field's values paired    |
 | `/api/analysis/compare` | POST   | Compare two cohorts of traces                           |
+| `/api/analysis/flags`   | GET    | Feature flag decisions by flag and answer               |
 | `/api/coverage`         | GET    | Entry points from `autotel map` against what arrived    |
 | `/`                     | GET    | Full-page dashboard UI                                  |
 | `/widget.js`            | GET    | Embeddable widget bundle                                |

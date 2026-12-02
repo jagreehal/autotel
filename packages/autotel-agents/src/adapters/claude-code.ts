@@ -23,7 +23,6 @@ export const claudeCodeAdapter = /* @__PURE__ */ createPrefixAdapter({
 export const CLAUDE_CODE_EVENT_CONTRACT = {
   handled: HANDLED_EVENT_NAMES,
   ignored: [
-    'assistant_response', // plaintext response — privacy-gated, not a rollup fact
     'hook_registered', // startup registration noise
     'hook_execution_start', // paired with hook_execution_complete (which we model)
     'permission_mode_changed', // UI mode, not work the session did

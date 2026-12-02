@@ -74,12 +74,23 @@ function sessionTotal(session: AgentSession): UsageBreakdown {
   };
 }
 
-export function usageReport(
+/**
+ * Sessions a session/agent/repository filter keeps, newest first, and how many
+ * a repository filter left out for never reporting a repository.
+ */
+export interface FilteredSessions {
+  /** Newest first. */
+  matched: AgentSession[];
+  /** Left out by a repository filter for never reporting a repository. */
+  uncorrelated: number;
+}
+
+export function filterSessions(
   sessions: Iterable<AgentSession>,
-  filter: UsageFilter = {},
-): UsageReport {
+  filter: Pick<UsageFilter, 'sessionId' | 'agent' | 'repository'>,
+): FilteredSessions {
   let uncorrelated = 0;
-  let matched = [...sessions].filter((session) => {
+  const matched = [...sessions].filter((session) => {
     if (filter.sessionId && session.id !== filter.sessionId) return false;
     if (filter.agent && session.agent !== filter.agent) return false;
     if (filter.repository) {
@@ -94,7 +105,15 @@ export function usageReport(
     return true;
   });
   matched.sort((a, b) => b.lastSeen - a.lastSeen);
-  if (filter.latest) matched = matched.slice(0, 1);
+  return { matched, uncorrelated };
+}
+
+export function usageReport(
+  sessions: Iterable<AgentSession>,
+  filter: UsageFilter = {},
+): UsageReport {
+  const { matched: all, uncorrelated } = filterSessions(sessions, filter);
+  const matched = filter.latest ? all.slice(0, 1) : all;
 
   const rows: SessionUsage[] = [];
   for (const session of matched) {
