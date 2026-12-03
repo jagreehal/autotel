@@ -185,6 +185,7 @@ function dominantType(types: string[]): LogicalType | undefined {
     types.length === 1 &&
     ['string', 'boolean', 'timestamp', 'object', 'array'].includes(types[0]!)
   )
+    // SAFETY: the check above limits types[0] to logical type names.
     return types[0] as LogicalType;
   return 'string';
 }
@@ -356,6 +357,7 @@ export function checkRecords(
   return report(contract, obj.name, rows.length, findings, quality, sla);
 }
 
+/** A `CheckReport` with its status rolled up: failed on an error, a failed rule or a breached SLA; incomplete on anything unchecked, not run or unknown. */
 export function report(
   contract: DataContract,
   object: string,
@@ -388,12 +390,18 @@ export function report(
   };
 }
 
+/** Value findings over a batch, and the indexes of the rows they reject. */
+interface BatchViolations {
+  findings: Finding[];
+  rejected: Set<number>;
+}
+
 function aggregateViolations(
   contract: DataContract,
   obj: SchemaObject,
   rows: Array<Record<string, unknown>>,
   options: ValidateOptions,
-): { findings: Finding[]; rejected: Set<number> } {
+): BatchViolations {
   const byKey = new Map<string, Finding & { types: Map<string, number> }>();
   const rejected = new Set<number>();
   for (const [i, row] of rows.entries()) {
@@ -620,6 +628,7 @@ function libraryCount(
   if (metric === 'duplicateValues' && !property)
     return countDuplicates(
       rows,
+      // SAFETY: `unmeasurable` (contract.ts) sends a schema-level duplicateValues without a non-empty string[] `properties` to not-run.
       rule.arguments!.properties as string[],
       modeFor,
     );
@@ -633,14 +642,17 @@ function libraryCount(
       return values.filter((v) => isNull(v)).length;
     }
     case 'missingValues': {
-      const missing =
-        (rule.arguments?.missingValues as unknown[] | undefined) ?? [];
+      const listed = rule.arguments?.missingValues;
+      const missing: unknown[] = Array.isArray(listed) ? listed : [];
       return values.filter(
         (v) => isNull(v) || missing.some((m) => sameValue(m, v, mode)),
       ).length;
     }
     case 'invalidValues': {
-      const valid = rule.arguments?.validValues as unknown[] | undefined;
+      const listed = rule.arguments?.validValues;
+      const valid: unknown[] | undefined = Array.isArray(listed)
+        ? listed
+        : undefined;
       const pattern =
         typeof rule.arguments?.pattern === 'string'
           ? new RegExp(rule.arguments.pattern, 'u')

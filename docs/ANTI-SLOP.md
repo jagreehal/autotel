@@ -294,6 +294,10 @@ stays, with a comment at each site saying that TypeScript's own operator is
 what the code needs. About a dozen sites, including `enrichSpans`' `onFailure`
 result (attributes or a reason) in `packages/autotel-web/src/join.ts`.
 
+### Documents of any shape: `no-runtime-typeof`, `no-unknown-parameters`, `no-unsafe-dictionary-type`, `no-unknown-returns`, `no-shape-in-symbol-names`
+
+`autotel-datacontract-mongo/src/index.ts` reads whatever a collection holds. A MongoDB document has no schema to parse into: finding one is what the audit does. `bsonTypeOf` and `toPlain` decide each value's BSON type with `typeof` and `_bsontype`, documents travel as `Record<string, unknown>`, and `toPlain` returns `unknown` because a value can come back as any JSON-like type. `profileRecords` and the batch checks in `autotel-datacontract/src/profile.ts` take records the same way. `PropertyShape` is `autotel-datacontract`'s public name for an ODCS property's type information, used across the package. The tests keep `Record<string, unknown>` for documents and one `as unknown as boolean` where Mongoose's types leave out the function form of `required()`.
+
 ### Generic contracts the caller supplied — `no-known-value-widening`
 
 `as Partial<InferBaggageType<T>>` in `business-baggage.ts` and the equivalents
