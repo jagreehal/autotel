@@ -1,5 +1,11 @@
 # autotel-datacontract
 
+## 0.1.1
+
+### Patch Changes
+
+- a2fdeec: `auditDatabase` accepts an array promised on a `json`, `jsonb` or `VARIANT` column. Native `STRUCT`, `MAP` and `OBJECT` columns still report `physical-type-drift`.
+
 ## 0.1.0
 
 ### Minor Changes
