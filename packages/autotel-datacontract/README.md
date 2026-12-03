@@ -109,7 +109,7 @@ Dialects: `postgres`, `mysql`, `sqlite`, `mssql` (SQL Server and Azure SQL: `TOP
 
 What a report holds, by severity:
 
-- **error, broken promises**: `missing-column`, `physical-type-drift` (a TEXT column where an integer is promised), `required-missing`, `type-mismatch`, `below-minimum`, `invalid-value`, …, each with the row count and rate in the sample.
+- **error, broken promises**: `missing-column`, `physical-type-drift` (a TEXT column where an integer is promised; an array may sit in a `json`, `jsonb` or `VARIANT` column, which holds arrays and objects alike), `required-missing`, `type-mismatch`, `below-minimum`, `invalid-value`, …, each with the row count and rate in the sample.
 - **warning, variances the contract does not cover**: `unknown-column`, `unknown-field`, `never-present`.
 - **info, gaps in the contract**: `undocumented` (no description, business name or definition), `nullable-drift` (required by the contract, but the database accepts NULL).
 

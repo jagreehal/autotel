@@ -49,7 +49,7 @@ const draft = await draftContractFromDatabase(
 const reports = await auditDatabase(contract, { query, dialect: 'postgres' });
 ```
 
-Dialects: `postgres`, `mysql`, `sqlite`, `mssql`, `ansi`. Quality rules run over the whole table. Each report has `status`: `passed`, `failed` or `incomplete`. Feed scheduled audits to the same metrics with `recordReports(contract, reports)` from `/runtime`.
+Dialects: `postgres`, `mysql`, `sqlite`, `mssql`, `ansi`. Quality rules run over the whole table. Promise an array or an object on a `json`, `jsonb` or `VARIANT` column; the sample checks which one each row holds. Each report has `status`: `passed`, `failed` or `incomplete`. Feed scheduled audits to the same metrics with `recordReports(contract, reports)` from `/runtime`.
 
 ### CI
 

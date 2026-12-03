@@ -1015,7 +1015,7 @@ function catalogDrift(obj: SchemaObject, table: TableInfo): Finding[] {
       continue;
     }
     const logical = logicalTypeOf(c.dataType);
-    if (p.logicalType && !compatible(p.logicalType, logical))
+    if (p.logicalType && !compatible(p.logicalType, logical, c.dataType))
       out.push({
         object: obj.name,
         path: p.name,
@@ -1061,14 +1061,20 @@ function catalogDrift(obj: SchemaObject, table: TableInfo): Finding[] {
   return out;
 }
 
-const compatible = (declared: LogicalType, column: LogicalType) =>
+const compatible = (
+  declared: LogicalType,
+  column: LogicalType,
+  dataType: string,
+) =>
   declared === column ||
   (declared === 'number' && column === 'integer') ||
   // Legacy schemas keep dates, numbers and JSON in text columns; the sample checks the values.
   column === 'string' ||
   (declared === 'timestamp' && column === 'date') ||
   (declared === 'date' && column === 'timestamp') ||
-  (declared === 'boolean' && column === 'integer');
+  (declared === 'boolean' && column === 'integer') ||
+  // json, jsonb and VARIANT hold arrays as well as objects; the sample checks which.
+  (declared === 'array' && /^\s*(jsonb?|variant)\s*$/i.test(dataType));
 
 async function scalar(options: DatabaseOptions, sql: string): Promise<unknown> {
   const rows = await runQuery(options, sql);

@@ -1434,3 +1434,70 @@ describe('Postgres text types', () => {
     ]);
   });
 });
+
+describe('array contracts on JSON columns', () => {
+  const audit = (dataType: string, logicalType: string) =>
+    auditDatabase(
+      parseContract({
+        apiVersion: 'v3.2.0',
+        kind: 'DataContract',
+        id: 'x',
+        version: '1.0.0',
+        status: 'active',
+        schema: [
+          {
+            name: 't',
+            properties: [{ name: 'value', logicalType, description: 'v' }],
+          },
+        ],
+      }).contract,
+      {
+        dialect: 'ansi',
+        schema: 'public',
+        sampleSize: 0,
+        query: async (sql) => {
+          if (sql.includes('information_schema.columns'))
+            return [
+              {
+                table_name: 't',
+                column_name: 'value',
+                data_type: dataType,
+                is_nullable: 'NO',
+                character_maximum_length: null,
+                numeric_precision: null,
+                numeric_scale: null,
+              },
+            ];
+          if (sql.includes('table_constraints')) return [];
+          return [{ v: 0 }];
+        },
+      },
+    ).then(([r]) =>
+      r!.findings.filter((f) => f.code === 'physical-type-drift'),
+    );
+
+  it.each([
+    ['jsonb', 'array'],
+    ['json', 'array'],
+    ['VARIANT', 'array'],
+    ['jsonb', 'object'],
+  ])('accepts %s for an %s', async (dataType, logicalType) => {
+    expect(await audit(dataType, logicalType)).toEqual([]);
+  });
+
+  it.each([
+    'STRUCT',
+    'MAP',
+    'OBJECT',
+    'STRUCT(payload JSON)',
+    'MAP(VARCHAR, JSON)',
+  ])('reports an array on a native %s column', async (dataType) => {
+    expect(await audit(dataType, 'array')).toEqual([
+      expect.objectContaining({ path: 'value', severity: 'error' }),
+    ]);
+  });
+
+  it('reports a scalar on jsonb', async () => {
+    expect(await audit('jsonb', 'integer')).toHaveLength(1);
+  });
+});
