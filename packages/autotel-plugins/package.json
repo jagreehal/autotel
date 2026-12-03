@@ -1,6 +1,6 @@
 {
   "name": "autotel-plugins",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "OpenTelemetry instrumentation for libraries without official support (BigQuery, RabbitMQ)",
   "type": "module",
   "main": "./dist/index.js",

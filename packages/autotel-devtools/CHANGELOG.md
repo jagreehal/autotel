@@ -1,5 +1,12 @@
 # autotel-devtools
 
+## 31.12.1
+
+### Patch Changes
+
+- Updated dependencies [2f69e24]
+  - autotel@9.9.0
+
 ## 31.12.0
 
 ### Minor Changes
