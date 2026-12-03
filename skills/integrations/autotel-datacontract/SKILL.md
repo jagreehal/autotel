@@ -1,7 +1,7 @@
 ---
 name: autotel-datacontract
 description: >
-  Use this skill when working with ODCS v3 data contracts: validating live records with createContractGuard() and its OpenTelemetry track record, auditing or drafting a contract from a legacy database, checking a contract change for its version bump in CI, consumer expectations with satisfies(), or JSON Schema export.
+  Use this skill when working with ODCS v3 data contracts: validating live records with createContractGuard() and its OpenTelemetry track record, auditing or drafting a contract from a SQL database or MongoDB (autotel-datacontract-mongo), checking a contract change for its version bump in CI, consumer expectations with satisfies(), or JSON Schema export.
 ---
 
 # autotel-datacontract
@@ -50,6 +50,22 @@ const reports = await auditDatabase(contract, { query, dialect: 'postgres' });
 ```
 
 Dialects: `postgres`, `mysql`, `sqlite`, `mssql`, `ansi`. Quality rules run over the whole table. Promise an array or an object on a `json`, `jsonb` or `VARIANT` column; the sample checks which one each row holds. Each report has `status`: `passed`, `failed` or `incomplete`. Feed scheduled audits to the same metrics with `recordReports(contract, reports)` from `/runtime`.
+
+### MongoDB
+
+`autotel-datacontract-mongo` covers MongoDB. Pass the driver's `Db`; it only calls `listCollections` and `$sample`.
+
+```ts
+import { auditMongo, contractFromMongoose } from 'autotel-datacontract-mongo';
+
+const contract = contractFromMongoose([Order, Customer], { id: 'shop' });
+const reports = await auditMongo(contract, {
+  db: client.db('shop'),
+  sampleSize: 1000,
+});
+```
+
+The audit adds `physical-type-drift` (an ObjectId stored as text, a date as a string) and `unknown-field` by name. A sample that did not read the whole collection leaves batch rules `not-run` and unproven unique keys `unchecked`, so the report reads `incomplete`. `draftContractFromMongo({ db, id })` drafts from the documents; `contractFromPrisma(Prisma.dmmf.datamodel, { id })` reads a Prisma schema.
 
 ### CI
 

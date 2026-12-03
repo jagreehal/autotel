@@ -35,6 +35,7 @@ export {
   contractGaps,
   inferObject,
   profileRecords,
+  report,
   type CheckOptions,
   type CheckReport,
   type DataProfile,

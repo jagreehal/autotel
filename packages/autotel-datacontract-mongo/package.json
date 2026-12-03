@@ -1,0 +1,65 @@
+{
+  "name": "autotel-datacontract-mongo",
+  "version": "0.1.0",
+  "description": "Hold MongoDB collections to Open Data Contract Standard (ODCS) contracts: audit a sample of every collection for variances and unknowns, draft contracts from the documents that are there, and turn Mongoose schemas into contracts.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "lint": "oxlint -c oxlint.json --disable-nested-config src",
+    "lint:fix": "pnpm lint --fix",
+    "type-check": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean": "rimraf dist"
+  },
+  "keywords": [
+    "autotel",
+    "data-contract",
+    "odcs",
+    "open-data-contract-standard",
+    "data-quality",
+    "schema-drift",
+    "mongodb",
+    "mongoose"
+  ],
+  "author": "Jag Reehal <jag@jagreehal.com> (https://jagreehal.com)",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "autotel-datacontract": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "mongodb": "^7.7.0",
+    "mongodb-memory-server": "^11.3.0",
+    "mongoose": "^9.11.2",
+    "rimraf": "^6.1.3",
+    "tsdown": "^0.23.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jagreehal/autotel",
+    "directory": "packages/autotel-datacontract-mongo"
+  },
+  "bugs": {
+    "url": "https://github.com/jagreehal/autotel/issues"
+  },
+  "homepage": "https://github.com/jagreehal/autotel/tree/main/packages/autotel-datacontract-mongo#readme"
+}
