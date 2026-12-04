@@ -1,0 +1,192 @@
+---
+title: Data Contracts
+description: Hold tables, streams and MongoDB collections to Open Data Contract Standard (ODCS v3) contracts, and record every check as OpenTelemetry metrics.
+---
+
+import ExampleCode from '../../../components/ExampleCode.astro';
+import SeeItRun from '../../../components/SeeItRun.astro';
+
+A data contract states what a dataset promises its consumers: columns, types, allowed values, freshness, who owns it. `autotel-datacontract` checks those promises where data moves and records each outcome, so a contract carries a track record ("freshness kept on 29 of the last 30 days") alongside its YAML.
+
+Contracts use the [Open Data Contract Standard](https://bitol-io.github.io/open-data-contract-standard/) (ODCS v3), so any ODCS tool reads them.
+
+| You have                               | Use                                                                             |
+| -------------------------------------- | ------------------------------------------------------------------------------- |
+| A live stream (Kafka handler, API)     | `createContractGuard()` from `autotel-datacontract/runtime`                     |
+| A SQL database                         | `auditDatabase()`, `draftContractFromDatabase()` from `autotel-datacontract/db` |
+| A MongoDB database                     | `autotel-datacontract-mongo`                                                    |
+| A batch or an export                   | `checkRecords()`, or `autotel-datacontract verify`                              |
+| A pull request that changes a contract | `autotel-datacontract check`                                                    |
+| A consumer that relies on a dataset    | `satisfies()`, or `autotel-datacontract satisfies`                              |
+
+Every snippet on this page comes from `apps/example-datacontract`, which runs the [Data Contracts](https://martinfowler.com/articles/data-contracts.html) article end to end against SQLite. Each step asserts what it shows.
+
+<SeeItRun app="example-datacontract" />
+
+## Install
+
+```bash
+pnpm add autotel-datacontract
+```
+
+The root entry depends on `yaml` only and runs in the browser. `/db` takes your query function, so you bring the driver. `/runtime` needs `@opentelemetry/api`.
+
+## The contract
+
+<ExampleCode
+  app="example-datacontract"
+  file="datacontracts/customers_v1.odcs.yaml"
+  region="schema"
+/>
+
+Load it with `parseContract`. `redactionKeyPatterns` keeps `restricted` and `pii:true` columns out of span attributes:
+
+<ExampleCode app="example-datacontract" file="src/index.ts" region="load" />
+
+## 1. Lint
+
+`lintContract` checks the contract is valid ODCS and that the file name matches `<id>_v<major>.odcs.yaml`.
+
+<ExampleCode app="example-datacontract" file="src/index.ts" region="lint" />
+
+In CI: `autotel-datacontract lint datacontracts/customers_v1.odcs.yaml`.
+
+## 2. Draft from the data you have
+
+Point `draftContractFromDatabase` at a legacy table and get a `draft` contract with types from the catalog. Enrich it, commit it, and from then on the data follows the contract.
+
+<ExampleCode app="example-datacontract" file="src/index.ts" region="draft" />
+
+Dialects: `postgres`, `mysql`, `sqlite`, `mssql`, `ansi`. `observedValues: true` adds examples and enums from the data; review those before you commit, since they are real values.
+
+## 3. Audit every night
+
+`auditDatabase` compares the catalog with the contract, checks values over a sample, and runs quality rules over the whole table.
+
+<ExampleCode app="example-datacontract" file="src/index.ts" region="audit" />
+
+Each report has a `status`: `passed`, `failed` or `incomplete`. `incomplete` means a rule, SLA or part of the table went unchecked, and `autotel-datacontract verify` exits 3 on it. Reports carry type names and counts, never values.
+
+## 4. Verified statements for agents
+
+ODCS 3.2 lets a contract carry `context.verifiedStatements`: questions with the SQL that answers them. The audit runs each answer and reports it under `CONTEXT_OBJECT`, so an agent reading the contract knows the queries still work.
+
+<ExampleCode app="example-datacontract" file="src/index.ts" region="verified" />
+
+## 5. Gate breaking changes in CI
+
+`diffContracts` classifies every change and works out the version bump it needs. A renamed column under a minor bump fails.
+
+<ExampleCode app="example-datacontract" file="src/index.ts" region="diff" />
+
+```bash
+autotel-datacontract check base.odcs.yaml datacontracts/customers_v1.odcs.yaml
+```
+
+Exit codes: `0` ok, `1` failed, `2` usage or unreadable file, `3` incomplete.
+
+## 6. Consumer expectations
+
+A consumer writes down what it reads as its own ODCS file. `satisfies(provider, expectation)` fills in what the expectation leaves out from the provider, then diffs: a weaker promise, or a missing column, comes back `unmet`.
+
+<ExampleCode
+  app="example-datacontract"
+  file="expectations/cross-sell.odcs.yaml"
+/>
+
+<ExampleCode
+  app="example-datacontract"
+  file="src/index.ts"
+  region="satisfies"
+/>
+
+Run `autotel-datacontract satisfies` in the provider's CI against each consumer's expectation.
+
+## 7. Quarantine bad records
+
+`createContractGuard` checks each record on a live path and records metrics. `mode: 'throw'` raises `ContractViolationError`, so you can hold a record back before consumers see it.
+
+<ExampleCode app="example-datacontract" file="src/index.ts" region="guard" />
+
+Check freshness on a schedule with `slaIntervalMs` or `guard.checkSla()`, once per dataset, so a stopped feed records `breached`.
+
+## 8. Tolerant reads
+
+`tolerantSelect` writes the query a consumer runs: named columns, physical names mapped to contract names. A column added later changes nothing.
+
+<ExampleCode app="example-datacontract" file="src/index.ts" region="tolerant" />
+
+## 9. Track record
+
+`recordReports` turns each scheduled audit into OpenTelemetry metrics. Thirty nightly audits, one with a stalled load:
+
+<ExampleCode app="example-datacontract" file="src/index.ts" region="track" />
+
+The example reads back `datacontract.sla.checks` and finds freshness kept on 29 of 30 days. The metrics:
+
+| Metric                        | Counts                               |
+| ----------------------------- | ------------------------------------ |
+| `datacontract.records`        | records checked by a guard           |
+| `datacontract.violations`     | violations, by contract path         |
+| `datacontract.sla.checks`     | SLA outcomes (`kept`, `breached`, …) |
+| `datacontract.quality.checks` | quality rule outcomes                |
+| `datacontract.audits`         | audit reports, by status             |
+| `datacontract.freshness.age`  | age of the newest record             |
+
+Each carries `datacontract.id`, `datacontract.version` and `datacontract.object`. Attribute paths come from the contract, so senders cannot add cardinality or personal data.
+
+## MongoDB
+
+`autotel-datacontract-mongo` holds MongoDB collections to the same contracts and returns the same `CheckReport`s, so `formatReport` and `recordReports` work unchanged.
+
+```bash
+pnpm add autotel-datacontract autotel-datacontract-mongo
+```
+
+Build the contract from the code you already have, then audit the database against it:
+
+```ts
+import mongoose from 'mongoose';
+import { MongoClient } from 'mongodb';
+import { formatReport } from 'autotel-datacontract';
+import { auditMongo, contractFromMongoose } from 'autotel-datacontract-mongo';
+
+const contract = contractFromMongoose(
+  [
+    mongoose.model('Order', orderSchema),
+    mongoose.model('Customer', customerSchema),
+  ],
+  { id: 'shop' },
+);
+
+const client = await MongoClient.connect(process.env.MONGO_URI!);
+const reports = await auditMongo(contract, {
+  db: client.db('shop'),
+  sampleSize: 1000,
+});
+console.log(formatReport(reports));
+```
+
+The audit adds what a lenient read hides:
+
+- `physical-type-drift`: an ObjectId stored as text, a date stored as a string, a double where the contract says `int`.
+- `unknown-field`: a field the documents carry and the contract does not declare, by name. Keys that look like data (ids, emails) print as `(data-like key)`.
+- `never-present`: a declared field no sampled document has.
+- Collections no contract names, under `(uncontracted)`.
+
+A sample proves what it read. When it covers part of a collection, batch rules come back `not-run` and unique keys go under `unchecked`, so the report reads `incomplete`. Use `sampleSize: Infinity` on a small database.
+
+| You have                   | Call                                                |
+| -------------------------- | --------------------------------------------------- |
+| Mongoose models            | `contractFromMongoose()`                            |
+| A Prisma schema            | `contractFromPrisma(Prisma.dmmf.datamodel, { id })` |
+| A database and a contract  | `auditMongo()`                                      |
+| A database and no contract | `draftContractFromMongo({ db, id })`                |
+
+The package only calls `listCollections` and `aggregate([{ $sample }])`, and depends on no driver. See the [package README](https://github.com/jagreehal/autotel/tree/main/packages/autotel-datacontract-mongo#readme) for the Mongoose and Prisma mappings.
+
+## Related
+
+- [Telemetry Schema](/autotel/contracts/schema/): the same idea for your spans and attributes.
+- [Message Contracts](/autotel/contracts/message-contract/): pin a message's serialized shape in unit tests.
+- [MongoDB](/autotel/integrations/mongodb/) and [Mongoose](/autotel/integrations/mongoose/): tracing the same databases.

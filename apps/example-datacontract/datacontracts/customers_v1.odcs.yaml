@@ -12,6 +12,7 @@ description:
   usage: 'Used by analytics team for customer insights and cross-sell prediction'
   limitations: 'Contains only customers with an active policy'
 
+# #region schema
 schema:
   - name: 'customers'
     physicalType: 'table'
@@ -65,6 +66,8 @@ schema:
         logicalType: 'timestamp'
         physicalType: 'TIMESTAMP'
         description: 'Timestamp of the last update to the customer record'
+
+# #endregion schema
 
 team:
   name: 'customer-data'
