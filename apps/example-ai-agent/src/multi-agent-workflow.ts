@@ -13,7 +13,7 @@
  * and enable OpenLLMetry for automatic LLM instrumentation.
  */
 
-import { init, trace, track, shutdown, type TraceContext } from 'autotel';
+import { withTracing, init, track, shutdown, type TraceContext } from 'autotel';
 import 'dotenv/config';
 
 // Initialize autotel with OpenLLMetry integration
@@ -61,8 +61,7 @@ type TriageResult = {
   complexity: 'medium' | 'high' | 'low';
 };
 
-const triageAgent = trace<[string], Promise<TriageResult>>(
-  'agent.triage',
+const triageAgent = withTracing({ name: 'agent.triage' })(
   (ctx: TraceContext) =>
     async (userRequest: string): Promise<TriageResult> => {
       ctx.setAttributes({
@@ -110,8 +109,7 @@ type SpecialistResult = {
   qualityScore: number;
 };
 
-const specialistAgent = trace<[string], Promise<SpecialistResult>>(
-  'agent.specialist',
+const specialistAgent = withTracing({ name: 'agent.specialist' })(
   (ctx: TraceContext) =>
     async (plan: string): Promise<SpecialistResult> => {
       ctx.setAttributes({
@@ -160,8 +158,7 @@ type QAResult = {
   score: number;
 };
 
-const qaAgent = trace<[string], Promise<QAResult>>(
-  'agent.qa',
+const qaAgent = withTracing({ name: 'agent.qa' })(
   (ctx: TraceContext) =>
     async (response: string): Promise<QAResult> => {
       ctx.setAttributes({
@@ -228,11 +225,9 @@ type MultiAgentResult = {
   metrics: MultiAgentMetrics;
 };
 
-const runMultiAgentWorkflow = trace<
-  [string, string],
-  Promise<MultiAgentResult>
->(
-  'workflow.multi_agent_escalation',
+const runMultiAgentWorkflow = withTracing({
+  name: 'workflow.multi_agent_escalation',
+})(
   (ctx: TraceContext) =>
     async (userRequest: string, userId: string): Promise<MultiAgentResult> => {
       const startTime = performance.now();

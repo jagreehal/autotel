@@ -45,6 +45,7 @@ const issueRefund = defineAgentToolCall(
 
 /** An agent that has decided the answer is one more search away. */
 const runawayAgent = trace('refund-agent.run', async (ticketId: string) => {
+  // #region guard
   const guard = createGenAiGuard({
     rules: [
       spinLoop({ count: 3, window: 6 }),
@@ -78,6 +79,7 @@ const runawayAgent = trace('refund-agent.run', async (ticketId: string) => {
     // The run ends here, before the tool that moves money.
     return { acted: false, searches, violations: [...guard.violations] };
   }
+  // #endregion guard
 
   await issueRefund(ticketId);
   return { acted: true, searches, violations: [] };
@@ -87,6 +89,7 @@ const runawayAgent = trace('refund-agent.run', async (ticketId: string) => {
 const supervisedAgent = trace(
   'refund-agent.supervised',
   async (ticketId: string, approved: boolean) => {
+    // #region approval
     recordHumanApproval({
       ctx,
       toolCallId: `call_${ticketId}`,
@@ -111,6 +114,7 @@ const supervisedAgent = trace(
       });
       return { acted: false };
     }
+    // #endregion approval
 
     await issueRefund(ticketId);
     return { acted: true };

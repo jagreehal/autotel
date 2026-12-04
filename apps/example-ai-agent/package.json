@@ -1,12 +1,14 @@
 {
   "name": "@jagreehal/example-ai-agent",
   "version": "1.0.106",
+  "description": "Multi-agent workflows and a RAG pipeline traced with autotel.",
   "private": true,
   "type": "module",
   "scripts": {
     "start:multi-agent": "tsx src/multi-agent-workflow.ts",
     "start:multi-agent-openllmetry": "tsx src/multi-agent-workflow-with-openllmetry.ts",
-    "start:rag": "tsx src/rag-pipeline.ts"
+    "start:rag": "tsx src/rag-pipeline.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@openai/agents": "^0.20.0",

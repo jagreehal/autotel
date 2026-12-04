@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Example demonstrating Autotel with Grafana: traces, metrics and logs via OTLP, plus dashboards and alert rules owned by the repo",
   "scripts": {
-    "start": "tsx src/index.ts"
+    "start": "tsx src/index.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*",

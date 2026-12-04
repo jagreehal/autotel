@@ -57,6 +57,7 @@ function callModel(messages: string[]): Draft {
  * the three record helpers put the response, the tokens and the estimated cost
  * beside them.
  */
+// #region model-call
 const draft = traceGenAI({
   provider: 'anthropic',
   model: MODEL,
@@ -84,8 +85,10 @@ const draft = traceGenAI({
 
   return result;
 });
+// #endregion model-call
 
 /** The irreversible action, recorded as an audited agent tool call. */
+// #region tool-call
 const issueRefund = defineAgentToolCall(
   (ticket: Ticket) => ({
     action: 'agent.refund.issue',
@@ -104,6 +107,7 @@ const issueRefund = defineAgentToolCall(
     amount: ticket.amountGbp,
   }),
 );
+// #endregion tool-call
 
 /** A cheap deterministic check standing in for an LLM judge. */
 function judge(result: Draft): { pass: boolean; reason: string } {

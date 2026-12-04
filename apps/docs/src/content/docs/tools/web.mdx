@@ -3,6 +3,9 @@ title: Web SDK
 description: Ultra-lightweight browser SDK for distributed tracing (1.6KB gzipped).
 ---
 
+import ExampleCode from '../../../components/ExampleCode.astro';
+import SeeItRun from '../../../components/SeeItRun.astro';
+
 `autotel-web` propagates W3C `traceparent` headers from the browser to your backend. The backend does all the real tracing; the browser only injects headers.
 
 ## Installation
@@ -318,6 +321,29 @@ init({ service: 'web', session: { id: () => posthogSessionId(posthog) } });
 Pass the instance you import. Only the loader snippet sets `window.posthog`.
 
 See [PostHog](/autotel/integrations/posthog/).
+
+## Cross-origin API
+
+`apps/example-web-react-express` runs a React SPA against an Express API on another origin. The smoke script drives headless Chromium and checks that the API span is a child of the browser span.
+
+<SeeItRun app="example-web-react-express" script="smoke" />
+
+The browser lists the API origin in `propagateTo`:
+
+<ExampleCode
+  app="example-web-react-express"
+  file="src/telemetry.ts"
+  region="init"
+/>
+
+The API allows `traceparent` and `baggage` in its CORS preflight:
+
+<ExampleCode
+  app="example-web-react-express"
+  file="server/index.cjs"
+  region="cors"
+  lang="js"
+/>
 
 ## Examples
 

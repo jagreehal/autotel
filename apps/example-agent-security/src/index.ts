@@ -77,6 +77,7 @@ async function main(): Promise<void> {
       ctx,
     });
 
+    // #region classifier
     await runClassifier(
       ctx,
       heuristicInjectionClassifier(),
@@ -100,7 +101,9 @@ async function main(): Promise<void> {
         toolName: 'fetch_page',
       },
     );
+    // #endregion classifier
 
+    // #region scoped-tool
     const registry = createAgentIdentityRegistry();
     registry.provisionIdentity({
       agent: { id: 'agent-demo' },
@@ -124,6 +127,7 @@ async function main(): Promise<void> {
     } catch {
       console.log('✓ Scoped tool denied (expected)');
     }
+    // #endregion scoped-tool
 
     const budget = createGenAiBudget({ maxToolCalls: 1 });
     budget.record({ kind: 'tool', name: 'search' }, ctx);

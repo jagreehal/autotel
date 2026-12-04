@@ -5,11 +5,13 @@ import { startApi } from './index.js';
 const port = Number(process.env.API_PORT || 3000);
 const devtoolsUrl = process.env.DEVTOOLS_URL || 'http://127.0.0.1:4318';
 
+// #region init
 init({
   service: process.env.API_SERVICE_NAME || 'shop-api',
   endpoint: devtoolsUrl,
   debug: false,
 });
+// #endregion init
 
 startApi(port, {
   authUrl: process.env.AUTH_URL || 'http://127.0.0.1:3002',

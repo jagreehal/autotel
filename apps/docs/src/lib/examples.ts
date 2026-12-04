@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 
 /** Repo root, relative to `apps/docs` (the build cwd). */
 const ROOT = resolve(process.cwd(), '../..');
@@ -73,4 +73,53 @@ export function exampleSource(
     .map((l) => l.slice(indent))
     .join('\n')
     .trim();
+}
+
+/** The runnable examples: `apps/example-*` and `apps/cloudflare-example`. */
+export function listExampleApps(): ExampleApp[] {
+  return readdirSync(resolve(ROOT, 'apps'), { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        /^example-|-example$/.test(entry.name) &&
+        existsSync(resolve(ROOT, 'apps', entry.name, 'package.json')),
+    )
+    .map((entry) => exampleApp(entry.name))
+    .sort((a, b) => a.dir.localeCompare(b.dir));
+}
+
+export interface DocsPage {
+  title: string;
+  href: string;
+}
+
+const DOCS = resolve(process.cwd(), 'src/content/docs');
+
+function mdxFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return mdxFiles(path);
+    return /\.mdx?$/.test(entry.name) ? [path] : [];
+  });
+}
+
+/** Docs pages that mention each app, by `apps/<dir>` or `app="<dir>"`. */
+export function docsPagesByApp(): Map<string, DocsPage[]> {
+  const byApp = new Map<string, DocsPage[]>();
+  for (const path of mdxFiles(DOCS)) {
+    const source = readFileSync(path, 'utf8');
+    const title = /^title:\s*(.+)$/m.exec(source)?.[1]?.trim() ?? path;
+    const slug = relative(DOCS, path)
+      .replace(/\.mdx?$/, '')
+      .replace(/(^|\/)index$/, '');
+    if (slug === 'examples') continue; // the index lists every app
+    const page = { title, href: `/autotel/${slug}${slug ? '/' : ''}` };
+    const apps = new Set(
+      [...source.matchAll(/apps\/([\w-]+)|app="([\w-]+)"/g)].map(
+        (m) => m[1] ?? m[2],
+      ),
+    );
+    for (const app of apps) byApp.set(app, [...(byApp.get(app) ?? []), page]);
+  }
+  return byApp;
 }

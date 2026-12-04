@@ -3,6 +3,9 @@ title: Devtools
 description: Standalone OTLP receiver with an embeddable web UI for local development.
 ---
 
+import ExampleCode from '../../../components/ExampleCode.astro';
+import SeeItRun from '../../../components/SeeItRun.astro';
+
 `autotel-devtools` is a local OpenTelemetry receiver with a Svelte 5 web UI.
 Think TanStack Devtools for OTLP. Run it as a CLI to inspect traces, logs,
 metrics, and errors in the browser, or embed the widget directly in your app
@@ -118,6 +121,20 @@ Call `close()` on shutdown to release the port and WebSocket clients.
 When the port is busy, `createDevtools` walks forward to the next free port, up
 to `maxPortTries` ports (default `20`). Pass `maxPortTries: 1` to bind `port` or
 fail: `ready` then rejects.
+
+## See it run
+
+`apps/example-devtools` starts devtools in-process, then runs a browser app, an API, an auth service and a worker as separate processes. A checkout click produces one trace across all of them.
+
+<SeeItRun app="example-devtools" />
+
+The start script creates the receiver:
+
+<ExampleCode app="example-devtools" file="start.ts" region="devtools" />
+
+Each service points `init()` at it:
+
+<ExampleCode app="example-devtools" file="src/api/server.ts" region="init" />
 
 ## Errors and source peek
 

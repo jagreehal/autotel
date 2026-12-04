@@ -1,6 +1,7 @@
 {
   "name": "@jagreehal/example-devtools",
   "version": "1.0.51",
+  "description": "A browser trace through a Hono API, an auth service and a worker, viewed in autotel-devtools.",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,7 +13,8 @@
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "capture:media": "node scripts/capture-media.mjs"
+    "capture:media": "node scripts/capture-media.mjs",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",

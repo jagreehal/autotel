@@ -1718,6 +1718,9 @@ importers:
       autotel:
         specifier: workspace:*
         version: link:../../packages/autotel
+      autotel-posthog:
+        specifier: workspace:*
+        version: link:../../packages/autotel-posthog
       autotel-subscribers:
         specifier: workspace:*
         version: link:../../packages/autotel-subscribers

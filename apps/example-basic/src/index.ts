@@ -175,7 +175,7 @@ async function main() {
       ctx.setAttributes({
         output: 'Successfully answered.',
       });
-    })();
+    });
     logger.info(
       '✅ TEST PASSED: If you see exactly 2 spans (user-request-trace + llm-call) with same traceId, the fix works!\n',
     );

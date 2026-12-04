@@ -56,6 +56,7 @@ if (!role) {
 // baselineSampleRate 0 drops everything except what this process saw fail, and
 // alwaysSampleSlow off keeps the demo from depending on timing. That is real
 // tail sampling, with a one-process horizon.
+// #region sampling
 const inProcess = process.env.IN_PROCESS_SAMPLING === '1';
 
 init({
@@ -70,6 +71,7 @@ init({
       }
     : { sampling: 'development' as const }),
 });
+// #endregion sampling
 
 const server = createServer((req, res) => {
   // Continue the caller's trace rather than starting a new one.

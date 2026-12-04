@@ -283,6 +283,9 @@ async function testWithLocalStack() {
     logGroupName: '/aws/lambda/example-aws-lambda',
     logStreamName: '2024/01/01/[$LATEST]test',
     callbackWaitsForEmptyEventLoop: false,
+    done: () => {},
+    fail: () => {},
+    succeed: () => {},
   };
 
   // Test S3 event handler

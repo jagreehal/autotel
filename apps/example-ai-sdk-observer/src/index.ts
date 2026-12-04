@@ -41,6 +41,7 @@ import { printTrace } from './print-trace.js';
 const MODEL = process.env.OLLAMA_MODEL ?? 'llama3.2';
 const EMBED_MODEL = process.env.OLLAMA_EMBED_MODEL ?? 'nomic-embed-text';
 
+// #region register
 const exporter = new InMemorySpanExporter();
 const provider = new TracerProvider({
   spanProcessors: [new SimpleSpanProcessor({ exporter })],
@@ -50,6 +51,7 @@ const tracer = provider.getTracer('ai-sdk-observer-example');
 // Register once. `captureContent: true` opts in to recording prompts, responses
 // and tool args/results on the spans; omit it (the default) to keep content off.
 registerTelemetry(autotelTelemetry({ tracer, captureContent: true }));
+// #endregion register
 
 const model = ollama(MODEL);
 
@@ -117,6 +119,7 @@ async function main(): Promise<void> {
   // --- Demo 5: ToolLoopAgent — telemetry on the constructor, session grouping -
   exporter.reset();
   console.log(`\n=== Demo 5 · ToolLoopAgent (agent + conversation id) ===`);
+  // #region tool-loop-agent
   const supportAgent = new ToolLoopAgent({
     model,
     id: 'support-agent',
@@ -133,6 +136,7 @@ async function main(): Promise<void> {
     // .generate() call, which is what you want when the session varies.
     runtimeContext: { sessionId: 'session-42' },
   });
+  // #endregion tool-loop-agent
   const answer = await supportAgent.generate({
     prompt: 'What does a trace exporter do?',
   });

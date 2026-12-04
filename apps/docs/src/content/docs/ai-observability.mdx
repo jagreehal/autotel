@@ -3,6 +3,9 @@ title: AI-Assisted Observability
 description: Connect an MCP-compatible agent to Autotel traces, metrics, and logs for progressive investigation.
 ---
 
+import ExampleCode from '../../components/ExampleCode.astro';
+import SeeItRun from '../../components/SeeItRun.astro';
+
 `autotel-mcp` is Autotel's investigation server for Claude, Codex, Cursor,
 VS Code, Windsurf, and other MCP-compatible agents. It can receive all three
 OpenTelemetry signals itself or query an existing backend.
@@ -181,6 +184,52 @@ The MCP server reads the canonical `gen_ai.*` attributes for model, token,
 latency, cost, and tool-use analysis. Before relying on those results, use
 [`scoreGenAiCompleteness()`](/autotel/contracts/schema/#5-score-genai-trace-completeness)
 to catch traces that lost critical evidence.
+
+## Reconstruct an agent decision from its trace
+
+This example runs a support agent that drafts an answer, fails a check, retries and issues a refund. A reviewer then reads only the exported spans and events, and answers which model ran, what context it saw, what the run cost, which checks judged it and which tool it called.
+
+<SeeItRun app="example-agent-trace" />
+
+Each model call records its content, response and usage, so the span carries the context and the cost:
+
+<ExampleCode
+  app="example-agent-trace"
+  file="src/agent.ts"
+  region="model-call"
+/>
+
+The refund runs as an audited tool call, with its input and output hashed onto the span:
+
+<ExampleCode app="example-agent-trace" file="src/agent.ts" region="tool-call" />
+
+## Gate agent actions at runtime
+
+This example puts two gates on an agent. A guard stops a run that repeats the same search, and a human approval decides whether the refund runs. Both outcomes land on the trace.
+
+<SeeItRun app="example-agent-gates" />
+
+<ExampleCode
+  app="example-agent-gates"
+  file="src/runtime-gate.ts"
+  region="guard"
+/>
+
+<ExampleCode
+  app="example-agent-gates"
+  file="src/runtime-gate.ts"
+  region="approval"
+/>
+
+The second script gates a new agent version on its eval pass rate and records the decision with `recordPolicyDecision`:
+
+<SeeItRun app="example-agent-gates" script="start:evolution" />
+
+<ExampleCode
+  app="example-agent-gates"
+  file="src/evolution-gate.ts"
+  region="release-gate"
+/>
 
 ## Verify ingest freshness
 

@@ -1,12 +1,14 @@
 {
   "name": "@jagreehal/example-basic",
   "version": "1.0.1",
+  "description": "trace(), span(), metrics and product events in a plain Node.js app with Pino logs.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts",
     "start:pino-esm": "tsx --import ./src/instrumentation.mjs src/test-pino-esm.ts",
-    "start:webhook": "tsx src/webhook-server.ts"
+    "start:webhook": "tsx src/webhook-server.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@opentelemetry/auto-instrumentations-node": "^0.83.1",

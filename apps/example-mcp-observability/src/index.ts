@@ -33,7 +33,7 @@ type UserFilters = {
 init({
   service: 'mcp-observability-demo',
   endpoint: process.env.OTLP_ENDPOINT || 'http://localhost:4318',
-  integrations: ['express', 'http'],
+  autoInstrumentations: ['express', 'http'],
 });
 
 const app = express();

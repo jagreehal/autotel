@@ -19,7 +19,14 @@
  * Compare with multi-agent-workflow.ts which uses simulated LLM calls (no OpenLLMetry).
  */
 
-import { init, trace, track, shutdown, type TraceContext } from 'autotel';
+import {
+  withTracing,
+  init,
+  trace,
+  track,
+  shutdown,
+  type TraceContext,
+} from 'autotel';
 import { ConsoleSpanExporter } from 'autotel/exporters';
 import {
   Agent,
@@ -190,18 +197,9 @@ If the request needs specialist attention, transfer using the transfer_to_specia
  * - All OpenAI SDK calls made by the agents
  * - Prompts, completions, and token usage
  */
-const runMultiAgentWorkflow = trace<
-  [string, string],
-  Promise<{
-    response: string;
-    agentsInvolved: string[];
-    metrics: {
-      duration: number;
-      messageCount: number;
-    };
-  }>
->(
-  'workflow.multi_agent_escalation',
+const runMultiAgentWorkflow = withTracing({
+  name: 'workflow.multi_agent_escalation',
+})(
   (ctx: TraceContext) =>
     async (
       userRequest: string,
@@ -244,11 +242,7 @@ const runMultiAgentWorkflow = trace<
       await runner.completed;
 
       // Get final output
-      const finalResponse = runner.finalOutput
-        ? typeof runner.finalOutput === 'string'
-          ? runner.finalOutput
-          : JSON.stringify(runner.finalOutput)
-        : '';
+      const finalResponse = runner.finalOutput ?? '';
 
       // Calculate metrics
       const duration = performance.now() - startTime;

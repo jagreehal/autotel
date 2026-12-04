@@ -298,6 +298,10 @@ result (attributes or a reason) in `packages/autotel-web/src/join.ts`.
 
 `autotel-datacontract-mongo/src/index.ts` reads whatever a collection holds. A MongoDB document has no schema to parse into: finding one is what the audit does. `bsonTypeOf` and `toPlain` decide each value's BSON type with `typeof` and `_bsontype`, documents travel as `Record<string, unknown>`, and `toPlain` returns `unknown` because a value can come back as any JSON-like type. `profileRecords` and the batch checks in `autotel-datacontract/src/profile.ts` take records the same way. `PropertyShape` is `autotel-datacontract`'s public name for an ODCS property's type information, used across the package. The tests keep `Record<string, unknown>` for documents and one `as unknown as boolean` where Mongoose's types leave out the function form of `required()`.
 
+### Pact-JS and OpenTelemetry shapes in autotel-pact: `no-unknown-returns`, `no-runtime-typeof`
+
+`MessageConsumerPactLike.verify` in `packages/autotel-pact/src/wrapper.ts` returns `Promise<unknown>` because Pact-JS types its own `verify` that way, and a narrower type stops `new MessageConsumerPact()` matching. The ledger processor reads OpenTelemetry `Attributes`, whose values the SDK types as `unknown`, so `attrString` and `attrStates` check each one with `typeof`. `src/real-types.test.ts` holds the package to the real classes.
+
 ### Generic contracts the caller supplied — `no-known-value-widening`
 
 `as Partial<InferBaggageType<T>>` in `business-baggage.ts` and the equivalents

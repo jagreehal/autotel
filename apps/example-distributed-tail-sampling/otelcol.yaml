@@ -15,6 +15,7 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 processors:
+  # #region tail-sampling
   tail_sampling:
     # How long to hold a trace's spans before deciding. Anything arriving after
     # this is judged on its own, so it needs to exceed the slowest trace you
@@ -29,6 +30,7 @@ processors:
         type: status_code
         status_code:
           status_codes: [ERROR]
+  # #endregion tail-sampling
 
   batch:
     timeout: 1s

@@ -3,6 +3,9 @@ title: Pact Evidence
 description: Runtime evidence for your Pact contracts. Audit which contracted interactions ran in the last N days of test runs, and which are stale confidence.
 ---
 
+import ExampleCode from '../../../components/ExampleCode.astro';
+import SeeItRun from '../../../components/SeeItRun.astro';
+
 A green Pact suite proves compatibility. It does not prove relevance. Most teams
 have plenty of the former and little of the latter: contracts that pass because
 they still match, long after the code that exercised them was deleted.
@@ -107,6 +110,28 @@ const matrix = await runAudit({ pactsDir: './pacts', windowDays: 14 });
 
 The bundled `autotel-pact` CLI runs the same audit and fails the build when a
 "verified" contract has not been exercised recently.
+
+## See it run
+
+`apps/example-contract-testing` runs two consumer interactions, a provider verification and a tagged production span, then prints the audit matrix. One pact entry has no consumer run, so it shows as STALE.
+
+<SeeItRun app="example-contract-testing" />
+
+The consumer test wraps the message pact:
+
+<ExampleCode
+  app="example-contract-testing"
+  file="src/index.ts"
+  region="consumer"
+/>
+
+The production handler tags its span:
+
+<ExampleCode
+  app="example-contract-testing"
+  file="src/index.ts"
+  region="production"
+/>
 
 ## What this package does NOT do
 

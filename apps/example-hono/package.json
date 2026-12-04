@@ -1,6 +1,7 @@
 {
   "name": "@jagreehal/example-hono",
   "version": "1.0.76",
+  "description": "Hono with autotel-hono for HTTP tracing.",
   "private": true,
   "type": "module",
   "scripts": {

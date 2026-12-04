@@ -9,7 +9,8 @@
     "dev": "tsx watch src/index.ts",
     "docker:up": "docker compose up -d",
     "docker:down": "docker compose down",
-    "setup": "pnpm docker:up && echo '\\n✅ Jaeger started at http://localhost:16686\\n'"
+    "setup": "pnpm docker:up && echo '\\n✅ Jaeger started at http://localhost:16686\\n'",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*",

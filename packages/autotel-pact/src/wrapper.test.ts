@@ -51,7 +51,6 @@ const sampleMessage: ReifiedMessage = {
   contents: { orderId: 'ord-123' },
   description: 'an OrderCreated event',
   providerStates: [{ name: 'an order exists' }],
-  metadata: { 'content-type': 'application/json' },
 };
 
 describe('withPactInteraction', () => {
