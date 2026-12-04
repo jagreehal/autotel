@@ -8,6 +8,7 @@ const endpoint = process.env.OTLP_ENDPOINT ?? 'http://localhost:4318';
 
 // autotel owns tracing. spanExporters replaces the default OTLP pipeline, so
 // OTLP is listed beside PM2.
+// #region init
 init({
   service: 'example-pm2',
   spanExporters: [
@@ -19,6 +20,7 @@ init({
 // `{ enabled: false }` is the form that turns its tracing off, leaving the
 // global tracer provider to autotel.
 io.init({ tracing: { enabled: false } });
+// #endregion init
 
 const orders = io.counter({ name: 'orders' });
 io.action('orders:count', (reply: (data: unknown) => void) => {

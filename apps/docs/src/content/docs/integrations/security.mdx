@@ -3,6 +3,9 @@ title: Security Observability
 description: Record security-relevant behaviour with structured hooks and metrics. Emit security events, derive signals from existing spans, and triage from the CLI.
 ---
 
+import ExampleCode from '../../../components/ExampleCode.astro';
+import SeeItRun from '../../../components/SeeItRun.astro';
+
 Record security-relevant behaviour with structured hooks and metrics. Emit
 `security.*` events at decision points, derive signals from spans you already
 have, and triage from the CLI. Alert rules live in your OTLP backend.
@@ -410,6 +413,28 @@ expect(span.attributes['security.severity']).toBe('warning');
 
 Periodically fire a synthetic probe (e.g. request `/.env` from a canary) to
 verify the chain from signal through metric, alert, and on-call response.
+
+## Agent security
+
+`autotel-genai/agent` and `autotel-mcp-instrumentation/security` record agent security decisions on the same trace: who controls the agent, where its input came from, which tool calls a classifier flagged, and which calls the agent lacked the scope for. This example exercises each one without an LLM.
+
+<SeeItRun app="example-agent-security" />
+
+A prompt-injection classifier and an output budget, both reporting through the MCP security bridge:
+
+<ExampleCode
+  app="example-agent-security"
+  file="src/index.ts"
+  region="classifier"
+/>
+
+A tool call that needs a scope the agent was never given, recorded as a denial:
+
+<ExampleCode
+  app="example-agent-security"
+  file="src/index.ts"
+  region="scoped-tool"
+/>
 
 ## Related
 

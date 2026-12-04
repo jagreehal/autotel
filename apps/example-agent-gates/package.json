@@ -1,6 +1,7 @@
 {
   "name": "@jagreehal/example-agent-gates",
   "version": "1.0.13",
+  "description": "Two runtime gates for an agent, one inside a run and one between runs, each recorded on the trace.",
   "private": true,
   "type": "module",
   "scripts": {

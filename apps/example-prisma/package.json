@@ -1,13 +1,15 @@
 {
   "name": "@jagreehal/example-prisma",
   "version": "1.0.96",
+  "description": "Prisma ORM queries traced with autotel and @prisma/instrumentation.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "type-check": "prisma generate && tsc --noEmit"
   },
   "dependencies": {
     "@opentelemetry/auto-instrumentations-node": "^0.83.1",

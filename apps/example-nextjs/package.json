@@ -1,12 +1,14 @@
 {
   "name": "example-nextjs",
   "version": "0.2.82",
+  "description": "A Next.js app traced with autotel in its route handlers.",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "oxlint -c oxlint.json --disable-nested-config"
+    "lint": "oxlint -c oxlint.json --disable-nested-config",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.10.0",

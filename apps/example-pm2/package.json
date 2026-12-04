@@ -1,11 +1,13 @@
 {
   "name": "@jagreehal/example-pm2",
   "version": "1.0.0",
+  "description": "autotel and pm2-io-otel in one process under PM2.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "tsx src/server.ts",
-    "verify": "tsx src/verify.ts"
+    "verify": "tsx src/verify.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@opentelemetry/exporter-trace-otlp-http": "0.301.2",

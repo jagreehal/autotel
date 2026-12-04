@@ -3,6 +3,9 @@ title: Adapters
 description: Composable framework adapters and DX helpers for autotel.
 ---
 
+import ExampleCode from '../../../components/ExampleCode.astro';
+import SeeItRun from '../../../components/SeeItRun.astro';
+
 `autotel-adapters` provides easy-to-use ergonomics (`withAutotel()`, `useLogger()`, `parseError()`) while keeping one trace-native stack.
 
 ## Available Adapters
@@ -14,6 +17,8 @@ description: Composable framework adapters and DX helpers for autotel.
 | Next.js    | `autotel-adapters/next`       |
 | Nitro      | `autotel-adapters/nitro`      |
 | Cloudflare | `autotel-adapters/cloudflare` |
+| Elysia     | `autotel-adapters/elysia`     |
+| SvelteKit  | `autotel-adapters/sveltekit`  |
 | Custom     | `autotel-adapters/core`       |
 
 > [!NOTE]
@@ -99,6 +104,22 @@ const useLogger = createUseLogger<{ requestId?: string }>({
   enrich: (ctx) => ({ request_id: ctx.requestId }),
 });
 ```
+
+## Elysia
+
+`withAutotelHandler()` wraps an Elysia handler in a span, and `useLogger()` adds fields to that request's snapshot.
+
+<SeeItRun app="example-elysia" script="check" />
+
+<ExampleCode app="example-elysia" file="src/index.ts" />
+
+## SvelteKit
+
+`autotelHandle()` is a SvelteKit `handle` hook that traces each request. Export it from `hooks.server.ts`, then call `useLogger()` in any code that runs inside the request.
+
+<SeeItRun app="example-sveltekit" script="check" />
+
+<ExampleCode app="example-sveltekit" file="src/hooks.server.ts" />
 
 ## Examples
 

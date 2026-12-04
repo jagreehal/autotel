@@ -1,0 +1,17 @@
+---
+title: Examples
+description: Every example app in the repository, what it shows, whether CI checks it, and the docs pages that use it.
+---
+
+import ExampleIndex from '../../components/ExampleIndex.astro';
+
+Each app under [`apps/`](https://github.com/jagreehal/autotel/tree/main/apps) is a working project you can run. Clone the repository, install once, then start the one you want:
+
+```bash
+pnpm install
+pnpm --filter @jagreehal/example-datacontract start
+```
+
+Names drop the `example-` prefix: `datacontract` is `apps/example-datacontract`. The **CI** line under each name says what every pull request checks: **runs** means CI runs the app's test script, **type-checks** means CI compiles it against the current packages. Docs pages that show an app's code read it from the app, so the page breaks the build if the app changes under it.
+
+<ExampleIndex />

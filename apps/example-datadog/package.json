@@ -10,7 +10,8 @@
     "debug-proxy": "tsx src/debug-proxy.ts",
     "start:debug": "tsx src/index-debug.ts",
     "web": "tsx src/web/server.ts",
-    "smoke:web": "node smoke-web.mjs"
+    "smoke:web": "node smoke-web.mjs",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@datadog/browser-rum": "7.16.1",

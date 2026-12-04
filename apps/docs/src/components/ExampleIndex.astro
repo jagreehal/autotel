@@ -1,0 +1,50 @@
+---
+import { docsPagesByApp, listExampleApps } from '../lib/examples';
+
+const apps = listExampleApps();
+const pages = docsPagesByApp();
+const checks = (scripts: Record<string, string>) =>
+  [scripts.test && 'runs', scripts['type-check'] && 'type-checks']
+    .filter(Boolean)
+    .join(', ') || 'not checked';
+---
+
+<table>
+  <thead>
+    <tr>
+      <th>App</th>
+      <th>What it shows</th>
+      <th>Docs</th>
+    </tr>
+  </thead>
+  <tbody>
+    {
+      apps.map((app) => (
+        <tr>
+          <td>
+            <a href={app.url} title={`apps/${app.dir}`}>
+              <code>{app.dir.replace(/^example-/, '')}</code>
+            </a>
+            <br />
+            <small>CI: {checks(app.scripts)}</small>
+          </td>
+          <td>{app.description}</td>
+          <td>
+            {(pages.get(app.dir) ?? []).map((page, i) => (
+              <>
+                {i > 0 && ', '}
+                <a href={page.href}>{page.title}</a>
+              </>
+            ))}
+          </td>
+        </tr>
+      ))
+    }
+  </tbody>
+</table>
+
+<style>
+  td:first-child {
+    white-space: nowrap;
+  }
+</style>

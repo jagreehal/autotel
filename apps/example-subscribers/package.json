@@ -1,22 +1,25 @@
 {
   "name": "@jagreehal/example-subscribers",
   "version": "1.0.105",
+  "description": "Product events sent to PostHog, Slack and webhooks through autotel subscribers.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "tsx src/posthog.ts",
     "start:posthog": "tsx src/posthog.ts",
     "start:slack": "tsx src/slack.ts",
-    "start:webhook": "tsx src/webhook-server.ts"
+    "start:webhook": "tsx src/webhook-server.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@opentelemetry/auto-instrumentations-node": "^0.83.1",
     "autotel": "workspace:*",
+    "autotel-posthog": "workspace:*",
     "autotel-subscribers": "workspace:*",
     "dotenv": "^18.0.8",
-    "posthog-node": "^6.3.0",
     "pino": "^10.4.0",
-    "pino-pretty": "^13.2.0"
+    "pino-pretty": "^13.2.0",
+    "posthog-node": "^6.3.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

@@ -242,6 +242,9 @@ if (process.env.RUN_TESTS === 'true') {
     logGroupName: '/aws/lambda/example-aws-lambda',
     logStreamName: '2024/01/01/[$LATEST]test',
     callbackWaitsForEmptyEventLoop: false,
+    done: () => {},
+    fail: () => {},
+    succeed: () => {},
   };
 
   // Test simple handler

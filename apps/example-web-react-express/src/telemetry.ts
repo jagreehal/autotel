@@ -2,6 +2,7 @@ import { init } from 'autotel-web';
 import { posthogSessionId } from 'autotel-posthog';
 import posthog from 'posthog-js';
 
+// #region init
 // Before React renders, so the first request is already instrumented.
 // init() is idempotent, so StrictMode's double render cannot patch twice.
 init({
@@ -24,3 +25,4 @@ init({
   session: { id: () => posthogSessionId(posthog) },
   debug: true,
 });
+// #endregion init

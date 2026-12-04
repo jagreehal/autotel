@@ -161,7 +161,7 @@ async function runDemo(): Promise<void> {
         ...order,
         environmentId: posthogEnvId,
       });
-    })();
+    });
 
     await sleep(500);
   }

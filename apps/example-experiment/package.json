@@ -1,6 +1,7 @@
 {
   "name": "@jagreehal/example-experiment",
   "version": "1.0.10",
+  "description": "The runnable version of the post \"I Wrote Autotel to Help Companies Survive\".",
   "private": true,
   "type": "module",
   "scripts": {

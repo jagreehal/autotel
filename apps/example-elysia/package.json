@@ -1,6 +1,7 @@
 {
   "name": "@jagreehal/example-elysia",
   "version": "0.1.24",
+  "description": "An Elysia handler wrapped with withAutotelHandler, with a request logger.",
   "private": true,
   "type": "module",
   "scripts": {

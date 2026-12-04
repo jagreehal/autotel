@@ -218,6 +218,7 @@ async function runUnified(): Promise<Answer> {
   // rather than trusting the sentence it prints.
   const exporter = createMemoryExporter();
 
+  // #region wide-event
   init({
     service: 'checkout-api',
     logger,
@@ -256,6 +257,7 @@ async function runUnified(): Promise<Answer> {
 
     throw new Error(`Payment failed: ${checkout.errorCode}`);
   });
+  // #endregion wide-event
 
   try {
     await processCheckout();

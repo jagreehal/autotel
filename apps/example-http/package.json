@@ -1,10 +1,12 @@
 {
   "name": "@jagreehal/example-http",
   "version": "1.0.1",
+  "description": "An Express server with HTTP auto-instrumentation from an --import hook, plus manual spans and errors.",
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "tsx --import ./instrumentation.ts src/index.ts"
+    "start": "tsx --import ./instrumentation.ts src/index.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*",

@@ -1,12 +1,14 @@
 {
   "name": "@jagreehal/example-playwright-e2e",
   "version": "1.0.72",
+  "description": "Every autotel-playwright feature: the fixtures, step() and the OtelReporter.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
     "test": "node scripts/run-playwright.mjs",
-    "test:e2e": "node scripts/run-playwright.mjs"
+    "test:e2e": "node scripts/run-playwright.mjs",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*",

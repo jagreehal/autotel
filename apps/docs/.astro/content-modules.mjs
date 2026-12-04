@@ -14,6 +14,7 @@ export default new Map([
 ["src/content/docs/contracts/schema.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fcontracts%2Fschema.mdx&astroContentModuleFlag=true")],
 ["src/content/docs/costs.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fcosts.mdx&astroContentModuleFlag=true")],
 ["src/content/docs/development.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fdevelopment.mdx&astroContentModuleFlag=true")],
+["src/content/docs/examples.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fexamples.mdx&astroContentModuleFlag=true")],
 ["src/content/docs/frameworks/adapters.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fframeworks%2Fadapters.mdx&astroContentModuleFlag=true")],
 ["src/content/docs/frameworks/cloudflare.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fframeworks%2Fcloudflare.mdx&astroContentModuleFlag=true")],
 ["src/content/docs/frameworks/edge.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fframeworks%2Fedge.mdx&astroContentModuleFlag=true")],

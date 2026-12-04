@@ -52,6 +52,7 @@ function priceCart(input: CheckoutInput) {
 export const checkout = withTracing({ name: 'checkout' })(
   (ctx) =>
     async (input: CheckoutInput): Promise<CheckoutResult> => {
+      // #region experiment
       experiment({
         name: 'checkout-pricing',
         variant: input.variant,
@@ -68,6 +69,7 @@ export const checkout = withTracing({ name: 'checkout' })(
         'cart.size': bucket(input.cartItems, [1, 5, 20, 100]),
         'cart.items': input.cartItems,
       });
+      // #endregion experiment
 
       const quote = priceCart(input);
       // A real call would take this long. The demo records the number and
@@ -83,9 +85,11 @@ export const checkout = withTracing({ name: 'checkout' })(
         'checkout.latency': bucket(quote.latencyMs, [100, 250, 500, 1000]),
       });
 
+      // #region keep
       // A declined payment is a successful request that returned bad news,
       // so the sampler has no reason to keep it. This is the trace you want.
       if (status === 'declined') forceKeep();
+      // #endregion keep
 
       log.emitNow();
       return {

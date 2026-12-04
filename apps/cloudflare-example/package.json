@@ -1,7 +1,7 @@
 {
   "name": "cloudflare-example",
   "version": "1.0.1",
-  "description": "",
+  "description": "A Cloudflare Worker traced with autotel-cloudflare: one span per request, with HTTP attributes.",
   "main": "index.js",
   "private": true,
   "type": "module",

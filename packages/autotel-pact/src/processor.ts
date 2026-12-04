@@ -1,3 +1,4 @@
+import type { Attributes, Context } from 'autotel';
 import {
   appendLedgerEntryAsync,
   flushLedgerWrites,
@@ -20,7 +21,7 @@ export type SpanAttributeValue =
 
 /** A ReadableSpan as this processor reads one, without a hard SDK dependency. */
 export interface ReadableSpanLike {
-  attributes: Record<string, SpanAttributeValue>;
+  attributes: Attributes;
   spanContext(): { traceId: string; spanId: string };
   /** OTel SpanStatus. code 2 = ERROR (see @opentelemetry/api SpanStatusCode). */
   status?: { code: number; message?: string };
@@ -31,12 +32,9 @@ export interface SpanLike {
 }
 
 /**
- * The parent context OTel hands a span processor. This package never reads it;
- * naming it keeps the SpanProcessor signature matchable without the SDK.
+ * The parent context OTel hands a span processor. This package never reads it.
  */
-export interface OtelContext {
-  getValue?: (key: symbol) => object | string | number | boolean | undefined;
-}
+export type OtelContext = Context;
 
 export interface SpanProcessorLike {
   onStart(span: SpanLike, parentContext: OtelContext): void;
@@ -58,16 +56,13 @@ const WARN_INTERVAL_MS = 60_000;
 
 type QueueItem = { entry: InteractionLedgerEntry; opts: LedgerOptions };
 
-function attrString(
-  attrs: Record<string, SpanAttributeValue>,
-  key: string,
-): string | undefined {
+function attrString(attrs: Attributes, key: string): string | undefined {
   const v = attrs[key];
   if (typeof v === 'string' && v.length > 0) return v;
   return undefined;
 }
 
-function attrStates(attrs: Record<string, SpanAttributeValue>): string[] {
+function attrStates(attrs: Attributes): string[] {
   const v = attrs[PACT_ATTRS.INTERACTION_STATES];
   if (Array.isArray(v)) {
     return v.filter((s): s is string => typeof s === 'string');

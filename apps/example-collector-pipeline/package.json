@@ -1,10 +1,12 @@
 {
   "name": "@jagreehal/example-collector-pipeline",
   "version": "1.0.18",
+  "description": "The app exports every span, and an OpenTelemetry Collector decides what reaches the backend.",
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "tsx src/index.ts"
+    "start": "tsx src/index.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*"

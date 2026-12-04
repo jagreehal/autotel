@@ -3,6 +3,9 @@ title: Architecture
 description: Code structure patterns, conventions, and important architectural decisions.
 ---
 
+import ExampleCode from '../../components/ExampleCode.astro';
+import SeeItRun from '../../components/SeeItRun.astro';
+
 ## Functional API Pattern
 
 **`trace` wraps, `trace.run` runs.** Every `trace(...)` form returns a
@@ -267,6 +270,32 @@ export const postCheckout = withTracing({})((ctx) => async (req, res) => {
 - **After**: 1 wide event with all context: easy to search, filter, and analyze in Grafana/Honeycomb/Datadog
 
 The request logger collects attributes via `.set()`, then `.emitNow()` attaches them all to the active span as attributes and emits a single log event. This pairs with OTel's span-based export so the wide event is queryable in any backend.
+
+#### One event against three pillars
+
+`example-pillars-vs-unified` records one failed checkout twice. `pnpm start:pillars` spreads it across a metric, four log lines and a span, and no single record names both the user and the payment provider. `pnpm start:unified` puts both on one wide event, and the run asserts it.
+
+<SeeItRun app="example-pillars-vs-unified" script="start:unified" />
+
+<ExampleCode
+  app="example-pillars-vs-unified"
+  file="src/index.ts"
+  region="wide-event"
+/>
+
+#### Experiment, compare, keep
+
+`example-experiment` tags each checkout with the experiment arm it took, buckets numeric fields so they group, and keeps every declined payment past the sampler. `pnpm start` runs 800 checkouts and asserts that `compareCohorts()` finds the planted cause of the slow ones.
+
+<SeeItRun app="example-experiment" />
+
+<ExampleCode
+  app="example-experiment"
+  file="src/checkout.ts"
+  region="experiment"
+/>
+
+<ExampleCode app="example-experiment" file="src/checkout.ts" region="keep" />
 
 ## Known Constraints
 

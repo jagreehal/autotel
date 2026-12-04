@@ -1,13 +1,15 @@
 {
   "name": "@jagreehal/example-mongoose",
   "version": "1.0.100",
+  "description": "Mongoose models, hooks and queries traced with autotel-mongoose.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts",
     "dev": "tsx watch src/index.ts",
     "docker:up": "docker compose up -d",
-    "docker:down": "docker compose down"
+    "docker:down": "docker compose down",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@faker-js/faker": "^10.6.0",

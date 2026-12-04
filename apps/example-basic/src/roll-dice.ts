@@ -51,7 +51,7 @@ init({
   logger,
   // Optional: enable Node auto-instrumentations whenever the dependency is installed.
   // Run: pnpm add -D @opentelemetry/auto-instrumentations-node
-  integrations:
+  autoInstrumentations:
     process.env.ENABLE_AUTO_INSTRUMENTATIONS === 'true'
       ? ['http', 'express']
       : undefined,
