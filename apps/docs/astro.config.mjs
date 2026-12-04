@@ -134,6 +134,7 @@ export default defineConfig({
         {
           label: 'Contracts',
           items: [
+            { label: 'Data Contracts', slug: 'contracts/data-contracts' },
             { label: 'Telemetry Schema', slug: 'contracts/schema' },
             { label: 'Pact Evidence', slug: 'contracts/pact' },
             { label: 'Message Contracts', slug: 'contracts/message-contract' },

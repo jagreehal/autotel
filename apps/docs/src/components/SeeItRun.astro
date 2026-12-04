@@ -1,0 +1,25 @@
+---
+import { Aside, Code } from '@astrojs/starlight/components';
+import { exampleApp } from '../lib/examples';
+
+interface Props {
+  /** Directory under `apps/`, e.g. `example-datacontract`. */
+  app: string;
+  /** The package script to run. Default `start`. */
+  script?: string;
+}
+
+const { app, script = 'start' } = Astro.props;
+const example = exampleApp(app);
+if (!example.scripts[script])
+  throw new Error(`apps/${app} has no "${script}" script`);
+const checked = Boolean(example.scripts.test);
+---
+
+<Aside type="tip" title="See it run">
+  <p>
+    <a href={example.url}><code>apps/{app}</code></a>: {example.description}
+    {checked && <> CI runs it on every pull request.</>}
+  </p>
+  <Code code={`pnpm install\npnpm --filter ${example.name} ${script}`} lang="bash" />
+</Aside>

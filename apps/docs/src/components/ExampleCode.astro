@@ -1,0 +1,19 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import { exampleSource } from '../lib/examples';
+
+interface Props {
+  /** Directory under `apps/`, e.g. `example-datacontract`. */
+  app: string;
+  /** Path inside the app. */
+  file: string;
+  /** A `#region` name in that file; the whole file when left out. */
+  region?: string;
+  lang?: string;
+}
+
+const { app, file, region, lang = file.split('.').pop() ?? 'ts' } = Astro.props;
+const code = exampleSource(app, file, region);
+---
+
+<Code code={code} lang={lang} title={`apps/${app}/${file}`} />

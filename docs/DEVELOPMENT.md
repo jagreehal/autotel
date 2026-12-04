@@ -223,6 +223,20 @@ Integration tests need OpenTelemetry SDK setup, so they live in `*.integration.t
 - Install new dependency: `pnpm add <package> --filter <workspace-name>`
 - Example: `pnpm add zod --filter autotel`
 
+### Docs code from example apps
+
+Docs pages show code from `apps/example-*` instead of copying it. Mark the lines in the app with `// #region name` and `// #endregion name` (`# #region` in YAML), then render them in the `.mdx` page:
+
+```mdx
+import ExampleCode from '../../../components/ExampleCode.astro';
+import SeeItRun from '../../../components/SeeItRun.astro';
+
+<SeeItRun app="example-datacontract" />
+<ExampleCode app="example-datacontract" file="src/index.ts" region="audit" />
+```
+
+A missing app, file, region or script fails `pnpm --filter autotel-docs build`. `apps/docs/turbo.json` lists the example apps as build inputs, so editing one rebuilds the docs in CI.
+
 ## Boundaries
 
 - ✅ **Always do**: Write tests for new features, use test harnesses, follow existing patterns

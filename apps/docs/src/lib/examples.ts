@@ -1,0 +1,76 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+/** Repo root, relative to `apps/docs` (the build cwd). */
+const ROOT = resolve(process.cwd(), '../..');
+const REGION = /^\s*(?:\/\/|#)\s*#(end)?region\b(.*)$/;
+const GITHUB = 'https://github.com/jagreehal/autotel/tree/main';
+
+export interface ExampleApp {
+  /** Directory under `apps/`. */
+  dir: string;
+  /** The workspace package name, for `pnpm --filter`. */
+  name: string;
+  description: string;
+  scripts: Record<string, string>;
+  url: string;
+}
+
+function appPath(dir: string, ...parts: string[]): string {
+  const path = resolve(ROOT, 'apps', dir, ...parts);
+  if (!existsSync(path))
+    throw new Error(
+      `docs reference apps/${dir}/${parts.join('/')}, which does not exist`,
+    );
+  return path;
+}
+
+export function exampleApp(dir: string): ExampleApp {
+  const pkg = JSON.parse(readFileSync(appPath(dir, 'package.json'), 'utf8'));
+  return {
+    dir,
+    name: pkg.name,
+    description: pkg.description ?? '',
+    scripts: pkg.scripts ?? {},
+    url: `${GITHUB}/apps/${dir}`,
+  };
+}
+
+/**
+ * A file from an example app, or the lines between `// #region name` and
+ * `// #endregion name` (`# #region` in YAML). Region markers are left out and
+ * the snippet is dedented. A missing file or region fails the docs build, so
+ * a page cannot show code the example no longer runs.
+ */
+export function exampleSource(
+  dir: string,
+  file: string,
+  region?: string,
+): string {
+  const lines = readFileSync(appPath(dir, file), 'utf8').split('\n');
+  let body = lines;
+  if (region) {
+    const start = lines.findIndex(
+      (l) =>
+        REGION.exec(l)?.[1] === undefined &&
+        REGION.exec(l)?.[2]?.trim() === region,
+    );
+    const end = lines.findIndex(
+      (l, i) =>
+        i > start &&
+        REGION.exec(l)?.[1] === 'end' &&
+        REGION.exec(l)?.[2]?.trim() === region,
+    );
+    if (start === -1 || end === -1)
+      throw new Error(`apps/${dir}/${file} has no region "${region}"`);
+    body = lines.slice(start + 1, end);
+  }
+  const kept = body.filter((l) => !REGION.test(l));
+  const indent = Math.min(
+    ...kept.filter((l) => l.trim()).map((l) => /^ */.exec(l)![0].length),
+  );
+  return kept
+    .map((l) => l.slice(indent))
+    .join('\n')
+    .trim();
+}

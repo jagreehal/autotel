@@ -8,6 +8,7 @@ export default new Map([
 ["src/content/docs/architecture.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Farchitecture.mdx&astroContentModuleFlag=true")],
 ["src/content/docs/collector.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fcollector.mdx&astroContentModuleFlag=true")],
 ["src/content/docs/configuration.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fconfiguration.mdx&astroContentModuleFlag=true")],
+["src/content/docs/contracts/data-contracts.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fcontracts%2Fdata-contracts.mdx&astroContentModuleFlag=true")],
 ["src/content/docs/contracts/message-contract.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fcontracts%2Fmessage-contract.mdx&astroContentModuleFlag=true")],
 ["src/content/docs/contracts/pact.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fcontracts%2Fpact.mdx&astroContentModuleFlag=true")],
 ["src/content/docs/contracts/schema.mdx", () => import("astro:content-layer-deferred-module?astro%3Acontent-layer-deferred-module=&fileName=src%2Fcontent%2Fdocs%2Fcontracts%2Fschema.mdx&astroContentModuleFlag=true")],

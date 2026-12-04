@@ -55,6 +55,7 @@ const EXPECTATION_FILE = new URL(
   '../expectations/cross-sell.odcs.yaml',
   import.meta.url,
 );
+// #region load
 const text = readFileSync(CONTRACT_FILE, 'utf8');
 const { contract } = parseContract(text);
 const expectation = parseContract(
@@ -72,6 +73,7 @@ init({
   // Restricted and pii:true columns never reach span attributes.
   attributeRedactor: { keyPatterns: redactionKeyPatterns(contract) },
 });
+// #endregion load
 
 const step = (title: string) => console.log(`\n━━ ${title}`);
 const DAY = 86_400_000;
@@ -106,6 +108,7 @@ const at = (ms: number) => new Date(ms).toISOString();
 
 // ── 1. Lint ────────────────────────────────────────────────────────────────
 step('1. Lint: valid ODCS, file named <id>_v<major>.odcs.yaml');
+// #region lint
 const issues = lintContract(contract, 'datacontracts/customers_v1.odcs.yaml');
 assert.deepEqual(issues, []);
 assert.ok(
@@ -113,6 +116,7 @@ assert.ok(
     (i) => i.code === 'file-name-version',
   ),
 );
+// #endregion lint
 console.log('ok, and customers_v2.odcs.yaml for a 1.0.0 contract is flagged');
 
 // ── 2. Data-first ──────────────────────────────────────────────────────────
@@ -124,6 +128,7 @@ legacy.db.exec(`
     ('c2', 'Sam Roe', 90000, 'lapsed', '${at(MORNING - 7_200_000)}'),
     ('c3', 'Kim Poe', 50000, 'active', '${at(MORNING - 9_000_000)}');
 `);
+// #region draft
 const draft = await draftContractFromDatabase(legacy.options, {
   id: 'customers',
 });
@@ -139,6 +144,7 @@ assert.deepEqual(
     'last_updated_at:timestamp',
   ],
 );
+// #endregion draft
 console.log(
   `draft ${draft.id}@${draft.version}: ${drafted?.properties?.length} columns, types from the catalog; enrich it, then the data follows the contract`,
 );
@@ -148,6 +154,7 @@ step('3. Nightly test: audit production against the contract');
 legacy.db.exec(
   `INSERT INTO customers VALUES ('c4', 'Lee Moe', 70000, 'frozen', '${at(MORNING - 600_000)}')`,
 );
+// #region audit
 let reports = await auditDatabase(contract, legacy.options);
 const table = reports.find((r) => r.object === 'customers')!;
 assert.equal(table.status, 'failed');
@@ -157,6 +164,7 @@ assert.ok(
   ),
 );
 console.log(formatReport(table));
+// #endregion audit
 legacy.db.exec(
   `UPDATE customers SET customer_status = 'cancelled' WHERE customer_id = 'c4'`,
 );
@@ -166,17 +174,20 @@ console.log('after the fix: every promise kept');
 
 // ── 4. For agents ──────────────────────────────────────────────────────────
 step('4. For agents: the verified statements still run');
+// #region verified
 const context = reports.find((r) => r.object === CONTEXT_OBJECT)!;
 assert.equal(context.status, 'passed');
 legacy.db.exec('ALTER TABLE customers RENAME COLUMN customer_status TO status');
 const renamed = await auditDatabase(contract, legacy.options);
 const broken = renamed.find((r) => r.object === CONTEXT_OBJECT)!;
 assert.equal(broken.status, 'failed');
+// #endregion verified
 console.log(formatReport(broken));
 legacy.db.exec('ALTER TABLE customers RENAME COLUMN status TO customer_status');
 
 // ── 5. CI gate ─────────────────────────────────────────────────────────────
 step('5. CI gate: a rename under a minor bump fails the pull request');
+// #region diff
 const proposed = structuredClone(contract);
 proposed.version = '1.1.0';
 proposed.schema![0]!.properties![1]!.name = 'full_name';
@@ -184,12 +195,15 @@ const diff = diffContracts(contract, proposed);
 assert.equal(diff.ok, false);
 assert.equal(diff.required, 'major');
 console.log(formatDiff(diff));
+// #endregion diff
 
 // ── 6. Consumers ───────────────────────────────────────────────────────────
 step('6. Consumer-driven: the cross-sell model’s expectations');
+// #region satisfies
 const met = satisfies(contract, expectation);
 assert.equal(met.ok, true);
 console.log(formatSatisfaction(met));
+// #endregion satisfies
 const looser = structuredClone(contract);
 looser.slaProperties![1]!.value = 72; // freshness 24h → 72h
 looser.schema![0]!.properties![3]!.quality![0]!.arguments = {
@@ -202,6 +216,7 @@ console.log(formatSatisfaction(unmet));
 
 // ── 7. Quarantine ──────────────────────────────────────────────────────────
 step('7. Quarantine: hold bad records back before consumers see them');
+// #region guard
 const guard = createContractGuard(contract, {
   object: 'customers',
   mode: 'throw',
@@ -233,10 +248,12 @@ for (const record of [
   }
 }
 assert.equal(quarantined.length, 1);
+// #endregion guard
 guard.stop();
 
 // ── 8. Tolerant read ───────────────────────────────────────────────────────
 step('8. Tolerant read: the query a consumer runs');
+// #region tolerant
 const sql = tolerantSelect(contract, 'customers', legacy.options, [
   'customer_id',
   'annual_premium',
@@ -244,6 +261,7 @@ const sql = tolerantSelect(contract, 'customers', legacy.options, [
 assert.equal(sql, 'SELECT "customer_id", "annual_premium" FROM "customers"');
 const rows = await legacy.options.query(sql);
 assert.deepEqual(Object.keys(rows[0]!), ['customer_id', 'annual_premium']);
+// #endregion tolerant
 console.log(
   `${sql}  → ${rows.length} rows; a column added later changes nothing`,
 );
@@ -263,7 +281,9 @@ for (let day = 0; day < 30; day++, today += DAY) {
         ('c3', 'Kim Poe', 50000, 'active', '${loaded}');
     `);
   }
+  // #region track
   recordReports(contract, await auditDatabase(contract, feed.options));
+  // #endregion track
 }
 await reader.forceFlush();
 const freshness = new Map<string, number>();
