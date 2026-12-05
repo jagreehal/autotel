@@ -1,6 +1,7 @@
 {
   "name": "@jagreehal/example-drizzle",
   "version": "1.0.102",
+  "description": "Drizzle ORM queries traced with autotel-drizzle.",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +9,8 @@
     "dev": "docker-compose up -d && tsx src/index.ts",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",

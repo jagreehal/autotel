@@ -195,8 +195,7 @@ async function runDemo() {
 
   console.log('Processing 3 checkout requests...\n');
 
-  for (let i = 0; i < requests.length; i++) {
-    const req = requests[i];
+  for (const req of requests) {
     try {
       const result = await processCheckout(req);
       if (!useCanonical) {

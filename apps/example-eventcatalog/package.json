@@ -20,7 +20,8 @@
     "services:demo": "tsx services/src/demo.ts",
     "services:live": "tsx services/src/live/runner.ts",
     "services:snapshot": "tsx services/src/build-snapshot.ts",
-    "test": "vitest run --root services"
+    "test": "vitest run --root services",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*",

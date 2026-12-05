@@ -1,6 +1,7 @@
 {
   "name": "@jagreehal/example-aws-lambda",
   "version": "1.0.90",
+  "description": "Lambda handlers and AWS SDK v3 clients traced with autotel-aws, with CDK to deploy them.",
   "private": true,
   "type": "module",
   "scripts": {
@@ -23,7 +24,8 @@
     "cdklocal:diff": "dotenv -e .env.local -- ./cdk-with-localstack.sh diff",
     "cdklocal:synth": "dotenv -e .env.local -- ./cdk-with-localstack.sh synth",
     "lambda:invoke": "dotenv -e .env.local -- sh -c 'aws --endpoint-url=http://localhost:4566 lambda invoke --function-name ${FUNCTION_NAME:-local-autotel-lambda-upload-handler} --cli-binary-format raw-in-base64-out /tmp/lambda-output.json && cat /tmp/lambda-output.json'",
-    "lambda:list": "dotenv -e .env.local -- sh -c 'aws --endpoint-url=http://localhost:4566 lambda list-functions --query \"Functions[].FunctionName\" --output table'"
+    "lambda:list": "dotenv -e .env.local -- sh -c 'aws --endpoint-url=http://localhost:4566 lambda list-functions --query \"Functions[].FunctionName\" --output table'",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1152.0",

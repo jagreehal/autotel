@@ -38,11 +38,13 @@ async function main(): Promise<void> {
 
   // `exportContent: (e) => e` opts in to capturing prompts / tool args / results
   // so they show up on the spans. Omit it (the default) to keep content off.
+  // #region observer
   const observe = createGenAiObserver({
     tracer,
     exportContent: (event) => event,
   });
   const handler = createLangChainObserver(observe);
+  // #endregion observer
 
   const multiply = tool(({ a, b }) => String(a * b), {
     name: 'multiply',
@@ -67,6 +69,7 @@ async function main(): Promise<void> {
   // --- Demo 2: a ReAct agent with a tool — invoke_agent › chat › execute_tool
   exporter.reset();
   console.log(`\n=== Demo 2 · LangGraph ReAct agent + multiply tool ===`);
+  // #region react-agent
   const agent = createReactAgent({ llm, tools: [multiply] });
   const result = await agent.invoke(
     {
@@ -78,6 +81,7 @@ async function main(): Promise<void> {
     },
     { callbacks: [handler] },
   );
+  // #endregion react-agent
   console.log('agent:', oneLine(result.messages.at(-1)?.content));
   printTrace(exporter.getFinishedSpans());
 

@@ -1,12 +1,14 @@
 {
   "name": "@jagreehal/example-pillars-vs-unified",
   "version": "1.0.9",
+  "description": "One failed checkout recorded as three separate telemetry piles, then as one wide event.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts --unified",
     "start:pillars": "tsx src/index.ts --pillars",
-    "start:unified": "tsx src/index.ts --unified"
+    "start:unified": "tsx src/index.ts --unified",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*",

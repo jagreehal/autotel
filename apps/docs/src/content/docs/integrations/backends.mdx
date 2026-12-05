@@ -3,6 +3,9 @@ title: Backends
 description: Vendor-ready OTLP configuration helpers for Honeycomb, Datadog, Google Cloud, Grafana, Logfire, Langfuse, and PostHog.
 ---
 
+import ExampleCode from '../../../components/ExampleCode.astro';
+import SeeItRun from '../../../components/SeeItRun.astro';
+
 `autotel-backends` provides vendor-specific configuration helpers that simplify `init()` for popular observability platforms.
 
 If you want to send telemetry to more than one OTLP backend at once, use Autotel's `destinations` config in addition to these helpers. Keep `endpoint` for one destination; use `destinations` for explicit fan-out.
@@ -155,6 +158,14 @@ init({
 ```
 
 Use the backend helpers when you want vendor-specific defaults for one destination. Use `destinations` when you want one service to fan out to several OTLP backends.
+
+## PM2
+
+Run autotel beside `pm2-io-otel` in one process. Autotel owns tracing and exports to OTLP and PM2 through `spanExporters`. `pm2-io-otel` keeps metrics and remote actions, with its own tracing turned off.
+
+<SeeItRun app="example-pm2" script="verify" />
+
+<ExampleCode app="example-pm2" file="src/server.ts" region="init" />
 
 ## Examples
 

@@ -113,6 +113,7 @@ const releaseGate = trace(
     candidate: { version: string; passRate: number; failures: string[] },
     baseline: { version: string; passRate: number },
   ) => {
+    // #region release-gate
     const promote = candidate.passRate >= baseline.passRate;
     ctx.setAttributes({
       'eval.candidate.version': candidate.version,
@@ -136,6 +137,7 @@ const releaseGate = trace(
       governance: { reviewRequired: !promote, lifecycleStage: 'deploy' },
     });
     return promote;
+    // #endregion release-gate
   },
 );
 

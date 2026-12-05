@@ -1,11 +1,13 @@
 {
   "name": "@jagreehal/example-bun-fullstack",
   "version": "1.0.68",
+  "description": "autotel on Bun: one process, init() and a traced endpoint.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "bun run src/index.ts",
-    "dev": "bun run --watch src/index.ts"
+    "dev": "bun run --watch src/index.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*"

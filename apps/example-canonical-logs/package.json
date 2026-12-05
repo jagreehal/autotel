@@ -1,13 +1,15 @@
 {
   "name": "@jagreehal/example-canonical-logs",
   "version": "1.0.80",
+  "description": "The same checkouts logged as separate lines and as one canonical log line (wide event) each.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts",
     "start:regular": "tsx src/index.ts --regular",
     "start:canonical": "tsx src/index.ts --canonical",
-    "start:server": "tsx --import ./instrumentation.ts src/server.ts"
+    "start:server": "tsx --import ./instrumentation.ts src/server.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*",

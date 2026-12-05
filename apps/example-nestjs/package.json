@@ -1,13 +1,15 @@
 {
   "name": "@jagreehal/example-nestjs",
   "version": "1.0.69",
+  "description": "NestJS with HTTP and Nest auto-instrumentation, plus manual spans in services.",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "prestart": "pnpm run build",
     "start": "node --import ./dist/instrumentation.js dist/src/main.js",
-    "start:dev": "tsx --import ./instrumentation.ts src/main.ts"
+    "start:dev": "tsx --import ./instrumentation.ts src/main.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@nestjs/common": "^12.1.3",

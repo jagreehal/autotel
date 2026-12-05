@@ -1,6 +1,7 @@
 {
   "name": "@jagreehal/example-example-pg",
   "version": "1.0.93",
+  "description": "node-postgres traced with @opentelemetry/instrumentation-pg next to autotel spans.",
   "private": true,
   "type": "module",
   "scripts": {

@@ -160,6 +160,7 @@ const apiPort = await pickPort(envPort('API_PORT', 3000));
 const authPort = await pickPort(envPort('AUTH_PORT', 3002));
 const workerPort = await pickPort(envPort('WORKER_PORT', 3001));
 
+// #region devtools
 const devtools = createDevtools({
   port: devtoolsPort,
   host: '127.0.0.1',
@@ -168,6 +169,7 @@ const devtools = createDevtools({
   maxLogCount: 1200,
   maxMetricCount: 300,
 });
+// #endregion devtools
 
 const devtoolsUrl = `http://127.0.0.1:${devtools.port}`;
 const apiUrl = `http://127.0.0.1:${apiPort}`;

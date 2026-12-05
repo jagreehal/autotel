@@ -1,11 +1,13 @@
 {
   "name": "@jagreehal/example-genai-evals",
   "version": "1.0.22",
+  "description": "Evaluation scores recorded beside gen_ai.* spans, to show whether an agent answers well.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*",

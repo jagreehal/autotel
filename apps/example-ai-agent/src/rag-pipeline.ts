@@ -15,7 +15,7 @@
  * - Enable OpenLLMetry for automatic instrumentation
  */
 
-import { init, trace, track, shutdown, type TraceContext } from 'autotel';
+import { withTracing, init, track, shutdown, type TraceContext } from 'autotel';
 import 'dotenv/config';
 
 // Initialize autotel
@@ -90,8 +90,7 @@ const KNOWLEDGE_BASE: VectorSearchResult[] = [
  * Step 1: Generate embeddings for query
  * In production: Use OpenAI embeddings, Cohere, etc.
  */
-const generateEmbeddings = trace<[string], Promise<number[]>>(
-  'rag.embeddings',
+const generateEmbeddings = withTracing({ name: 'rag.embeddings' })(
   (ctx: TraceContext) =>
     async (query: string): Promise<number[]> => {
       ctx.setAttributes({
@@ -123,8 +122,7 @@ const generateEmbeddings = trace<[string], Promise<number[]>>(
  * Step 2: Search vector database
  * In production: Use Pinecone, Chroma, Qdrant, etc.
  */
-const vectorSearch = trace<[number[], number], Promise<VectorSearchResult[]>>(
-  'rag.search',
+const vectorSearch = withTracing({ name: 'rag.search' })(
   (ctx: TraceContext) =>
     async (
       embedding: number[],
@@ -165,11 +163,7 @@ type AssembledContext = {
   metadata: { source: string; chunk_id: number }[];
 };
 
-const assembleContext = trace<
-  [VectorSearchResult[]],
-  Promise<AssembledContext>
->(
-  'rag.context_assembly',
+const assembleContext = withTracing({ name: 'rag.context_assembly' })(
   (ctx: TraceContext) =>
     async (results: VectorSearchResult[]): Promise<AssembledContext> => {
       ctx.setAttribute('rag.chunks_to_assemble', results.length);
@@ -213,8 +207,7 @@ type GenerationResult = {
   };
 };
 
-const generateWithContext = trace<[string, string], Promise<GenerationResult>>(
-  'rag.generate',
+const generateWithContext = withTracing({ name: 'rag.generate' })(
   (ctx: TraceContext) =>
     async (query: string, context: string): Promise<GenerationResult> => {
       ctx.setAttributes({
@@ -279,11 +272,7 @@ type RagPipelineResult = {
   };
 };
 
-const runRAGPipeline = trace<
-  [string, string, RagPipelineOptions | undefined],
-  Promise<RagPipelineResult>
->(
-  'rag.pipeline',
+const runRAGPipeline = withTracing({ name: 'rag.pipeline' })(
   (ctx: TraceContext) =>
     async (
       query: string,

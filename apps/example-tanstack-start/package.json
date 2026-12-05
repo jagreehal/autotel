@@ -1,5 +1,6 @@
 {
   "name": "example-tanstack-start",
+  "description": "An interactive TanStack Start app that shows its own traces as you use it.",
   "private": true,
   "type": "module",
   "scripts": {

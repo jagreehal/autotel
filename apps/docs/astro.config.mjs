@@ -66,6 +66,7 @@ export default defineConfig({
           items: [
             { label: 'Introduction', slug: 'introduction' },
             { label: 'Quick Start', slug: 'quick-start' },
+            { label: 'Examples', slug: 'examples' },
             { label: 'Configuration', slug: 'configuration' },
             { label: 'Local Stacks', slug: 'local-stacks' },
             { label: 'Collector', slug: 'collector' },

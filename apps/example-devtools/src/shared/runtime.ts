@@ -26,7 +26,7 @@ async function allocatePort(preferred: number): Promise<number> {
       const address = server.address();
       // A pipe or UDS listener answers with a string; this one asked for a TCP
       // port, so anything without a port number means the listen did not work.
-      if (address === null || !('port' in address)) {
+      if (!(address instanceof Object)) {
         server.close(() =>
           reject(new Error('Unable to allocate an ephemeral port.')),
         );

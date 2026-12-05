@@ -17,7 +17,9 @@ import {
  */
 export interface MessageConsumerPactLike {
   /** Runs the handler against the reified message and forwards what it returned. */
-  verify: <R>(handler: (message: ReifiedMessage) => Promise<R>) => Promise<R>;
+  verify: (
+    handler: (message: ReifiedMessage) => Promise<void>,
+  ) => Promise<unknown>; // Pact-JS types the result unknown; the wrapper does not read it.
   /**
    * Optional fluent metadata appender. Pact-JS's `MessageConsumerPact`
    * provides this; we use it (when present) to write `interactionId`
@@ -38,7 +40,6 @@ interface MessageConsumerPactWithConfig extends MessageConsumerPactLike {
 export interface ReifiedMessage {
   contents: unknown;
   description?: string;
-  metadata?: Record<string, string | number | boolean>;
   providerStates?: Array<{ name: string }>;
 }
 
@@ -161,7 +162,6 @@ export async function withPactInteraction<R>(
         // SAFETY: the handler is the caller's own, typed to return R; verify()
         // erases that because Pact-JS types it as returning void.
         handlerResult = (await handler(reified)) as R;
-        return handlerResult;
       });
 
       span.setAttributes(outcomeAttribute('passed'));

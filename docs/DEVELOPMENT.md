@@ -235,7 +235,7 @@ import SeeItRun from '../../../components/SeeItRun.astro';
 <ExampleCode app="example-datacontract" file="src/index.ts" region="audit" />
 ```
 
-A missing app, file, region or script fails `pnpm --filter autotel-docs build`. `apps/docs/turbo.json` lists the example apps as build inputs, so editing one rebuilds the docs in CI.
+A new example app needs a `description` and a `type-check` script in its `package.json`: the [Examples](https://jagreehal.github.io/autotel/examples/) page lists every app from those, with the docs pages that use it. A missing app, file, region or script fails `pnpm --filter autotel-docs build`. `apps/docs/turbo.json` lists the example apps as build inputs, so editing one rebuilds the docs in CI.
 
 ## Boundaries
 

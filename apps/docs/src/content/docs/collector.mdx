@@ -3,6 +3,9 @@ title: Collector
 description: 'What belongs in an OpenTelemetry Collector instead of the SDK: sampling, redaction, request counts, and noise.'
 ---
 
+import ExampleCode from '../../components/ExampleCode.astro';
+import SeeItRun from '../../components/SeeItRun.astro';
+
 Autotel speaks OTLP, so a collector is optional. Add one when a decision needs
 the finished trace, or needs to change without a deploy.
 
@@ -69,6 +72,22 @@ processors:
 ```
 
 The collector keeps the whole trace when any span in it failed.
+
+[`example-distributed-tail-sampling`](https://github.com/jagreehal/autotel/tree/main/apps/example-distributed-tail-sampling) runs three services where only the last one fails. `pnpm start` lets the collector decide and stores all three spans of each failed trace. `pnpm start:in-process` lets each service decide and stores the failing span alone.
+
+<SeeItRun app="example-distributed-tail-sampling" />
+
+<ExampleCode
+  app="example-distributed-tail-sampling"
+  file="src/service.ts"
+  region="sampling"
+/>
+
+<ExampleCode
+  app="example-distributed-tail-sampling"
+  file="otelcol.yaml"
+  region="tail-sampling"
+/>
 
 ## Redact in both layers
 

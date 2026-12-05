@@ -1,11 +1,13 @@
 {
   "name": "@jagreehal/example-otel-tui",
   "version": "1.0.62",
+  "description": "Traces, spans and Pino logs correlated in otel-tui.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "tsx --import ./src/instrumentation.mjs src/index.ts",
-    "start:loop": "tsx --import ./src/instrumentation.mjs src/loop.ts"
+    "start:loop": "tsx --import ./src/instrumentation.mjs src/loop.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@opentelemetry/auto-instrumentations-node": "^0.83.1",

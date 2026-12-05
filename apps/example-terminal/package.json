@@ -1,11 +1,13 @@
 {
   "name": "@jagreehal/example-terminal",
   "version": "1.0.87",
+  "description": "Live traces in the terminal with autotel-terminal.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "NODE_ENV=production tsx src/index.ts",
-    "start:dev": "tsx src/index.ts"
+    "start:dev": "tsx src/index.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*",

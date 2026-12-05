@@ -3,6 +3,9 @@ title: AI / LLM Workflows
 description: How to instrument AI/LLM applications with Autotel.
 ---
 
+import ExampleCode from '../../components/ExampleCode.astro';
+import SeeItRun from '../../components/SeeItRun.astro';
+
 Autotel provides all the building blocks for comprehensive AI/LLM observability:
 
 - **Canonical `gen_ai.*` instrumentation** via the [`autotel-genai`](https://www.npmjs.com/package/autotel-genai) package: `traceGenAI()`, token usage, cost, metric views, content/evaluation events, and an agent governance layer
@@ -109,6 +112,24 @@ tool-triggered `generateText()` calls under the right parent. The channel
 subscriber gives you the same tree with usage and cost, but not per-call
 streaming timing.
 
+<SeeItRun app="example-ai-sdk-observer" />
+
+The example registers the integration once against its own tracer:
+
+<ExampleCode
+  app="example-ai-sdk-observer"
+  file="src/index.ts"
+  region="register"
+/>
+
+For `ToolLoopAgent`, set `telemetry` on the constructor, and name each `runtimeContext` key in `includeRuntimeContext` so `gen_ai.conversation.id` reaches the spans:
+
+<ExampleCode
+  app="example-ai-sdk-observer"
+  file="src/index.ts"
+  region="tool-loop-agent"
+/>
+
 The event-stream adapters are still useful when you already have a finished AI
 SDK result or another framework lifecycle stream:
 
@@ -151,6 +172,22 @@ Prompts, tool arguments, and tool results stay off spans by default. Pass an
 
 The `example-langchain-observer` app runs a LangGraph agent on a local Ollama
 model and prints the captured tree, token counts, and tool arguments.
+
+<SeeItRun app="example-langchain-observer" />
+
+<ExampleCode
+  app="example-langchain-observer"
+  file="src/index.ts"
+  region="observer"
+/>
+
+Pass the handler in `callbacks` and the whole graph run becomes one span tree:
+
+<ExampleCode
+  app="example-langchain-observer"
+  file="src/index.ts"
+  region="react-agent"
+/>
 
 ### Mastra
 

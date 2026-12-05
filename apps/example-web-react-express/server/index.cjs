@@ -5,6 +5,7 @@ const app = express();
 app.use(helmet());
 app.use(express.json());
 
+// #region cors
 // Hand-rolled CORS, as many Express 4 APIs have it. The browser only sends
 // `traceparent` cross-origin if the preflight lists it, so it has to be added
 // here. CORS_ALLOW_TRACEPARENT=false reproduces an API that has not added it.
@@ -18,6 +19,7 @@ const allowHeaders = [
 ];
 if (process.env.CORS_ALLOW_TRACEPARENT !== 'false')
   allowHeaders.push('traceparent', 'baggage');
+// #endregion cors
 
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', '*');

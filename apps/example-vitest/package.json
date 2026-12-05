@@ -1,12 +1,14 @@
 {
   "name": "@jagreehal/example-vitest",
   "version": "1.0.70",
+  "description": "Test spans, reporter spans and HTTP trace propagation with autotel-vitest.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*",

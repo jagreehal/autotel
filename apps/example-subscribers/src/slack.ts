@@ -149,7 +149,7 @@ async function simulateSlackAlerts(): Promise<void> {
         customerId: customer.id,
         region: customer.region,
       });
-    })();
+    });
   }
 
   logger.info('✅ Slack alerts sent (check your channel)');

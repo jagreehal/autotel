@@ -11,7 +11,8 @@
     "test": "tsx src/index.ts",
     "pact:audit": "autotel-pact audit --pacts pacts --ledger .autotel-pact",
     "pact:audit:gate": "autotel-pact audit --pacts pacts --ledger .autotel-pact --gate",
-    "pact:audit:broker": "autotel-pact audit --pacts pacts --ledger .autotel-pact --gate=broker"
+    "pact:audit:broker": "autotel-pact audit --pacts pacts --ledger .autotel-pact --gate=broker",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@pact-foundation/pact": "^17.1.4",

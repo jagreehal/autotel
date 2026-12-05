@@ -42,7 +42,12 @@ import { z } from 'zod';
 
 /** The slice of a Pact document this example rewrites. */
 type PactDocument = {
-  messages?: Array<{ description?: string; contents?: unknown }>;
+  messages?: Array<{
+    description?: string;
+    providerStates?: Array<{ name: string }>;
+    contents?: unknown;
+    metadata?: Record<string, string>;
+  }>;
 };
 
 const PACTS_DIR = resolve('./pacts');
@@ -145,6 +150,7 @@ async function exerciseOrderCreated(): Promise<void> {
     .expectsToReceive('an OrderCreated event')
     .withContent({ orderId: 'ord-1', total: 99.5 });
 
+  // #region consumer
   await withPactInteraction(
     pact,
     (message) =>
@@ -156,6 +162,7 @@ async function exerciseOrderCreated(): Promise<void> {
       interactionId: 'order.created.v1',
     },
   );
+  // #endregion consumer
 }
 
 async function exerciseOrderShipped(): Promise<void> {
@@ -261,6 +268,7 @@ async function runProviderVerification(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function simulateProductionObservation(): Promise<void> {
+  // #region production
   await span('handleOrderCreated', () => {
     tagPactInteraction({
       consumer: 'OrderShipper',
@@ -277,6 +285,7 @@ async function simulateProductionObservation(): Promise<void> {
     // and the runtime both go through the same shape.
     handleOrderCreated({ orderId: 'prod-1', total: 12.5 });
   });
+  // #endregion production
   // The processor writes asynchronously off the span's end event. Force it
   // to drain so the audit below sees the production row.
   await pactProcessor.forceFlush();

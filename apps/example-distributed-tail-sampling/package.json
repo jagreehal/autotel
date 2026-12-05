@@ -6,7 +6,8 @@
   "description": "Why tail sampling has to live in the collector once more than one service is involved",
   "scripts": {
     "start": "tsx src/index.ts",
-    "start:in-process": "IN_PROCESS_SAMPLING=1 tsx src/index.ts"
+    "start:in-process": "IN_PROCESS_SAMPLING=1 tsx src/index.ts",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "autotel": "workspace:*"
