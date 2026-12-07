@@ -73,6 +73,8 @@ Probes well-known endpoints and picks what responds. Falls back to fixture data 
 
 Tools are registered per backend capability. Agents only see tools the backend can actually serve.
 
+`discover_trace_fields` and `discover_log_fields` take a `search`: plain text matches any field containing it (`flags` finds `flags.cache`), and `*` or `?` match the whole name (`http.*`).
+
 | Group                      | Tools                                                                                                                                                                                                               |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Trace investigation        | `search_traces`, `search_spans`, `get_trace`, `summarize_trace`, `import_traces` (stdio: load an OTLP file from a CI run)                                                                                           |

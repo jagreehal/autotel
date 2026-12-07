@@ -12,6 +12,21 @@ export function responseOf(
 }
 
 /**
+ * The client closed the connection before the response finished. The server
+ * adapter aborts the request's signal with the error it saw (Node's `aborted`),
+ * and work that listened to the signal rejects with that reason or an
+ * `AbortError`. Any other failure, even after the client left, is a real error.
+ */
+export function isClientAbort(cause: unknown, request: Request): boolean {
+  const { signal } = request;
+  if (!signal.aborted) return false;
+  return (
+    cause === signal.reason ||
+    (cause instanceof Error && cause.name === 'AbortError')
+  );
+}
+
+/**
  * Span status for a server response, per the HTTP conventions: a 5xx is this
  * server's error; a 4xx is the client's, so the span stays unset rather than
  * OK. Set explicitly either way, so trace.run does not mark it OK on return.
