@@ -1,5 +1,11 @@
 # autotel-pact
 
+## 25.0.33
+
+### Patch Changes
+
+- cf9e5b2: `withPactInteraction` takes Pact-JS's `MessageConsumerPact`, and `createPactLedgerProcessor()` fits `init({ spanProcessors })`, without casts. `ReifiedMessage` drops `metadata`, which the package never read.
+
 ## 25.0.32
 
 ### Patch Changes
