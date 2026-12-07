@@ -278,7 +278,16 @@ function finalizeFieldDiscovery(
   };
 }
 
+/**
+ * `*` and `?` make the search a pattern over the whole field name. Without
+ * them it matches any field containing the text, so `flags` finds
+ * `flags.cache` instead of only a field named exactly `flags`.
+ */
 function buildWildcardMatcher(pattern: string): (field: string) => boolean {
+  if (!/[*?]/.test(pattern)) {
+    const needle = pattern.toLowerCase();
+    return (field: string) => field.toLowerCase().includes(needle);
+  }
   const escaped = pattern
     .replace(/[.+^${}()|[\]\\]/g, String.raw`\$&`)
     .replace(/\*/g, '.*')

@@ -81,6 +81,26 @@ describe('discovery module', () => {
     ).toBe(true);
   });
 
+  it('matches plain search text anywhere in a field name', () => {
+    expect(discoverTraceFields(traces, 'token').searchableFields).toEqual([
+      'gen_ai.usage.total_tokens',
+      'trace.total_tokens',
+    ]);
+    expect(discoverTraceFields(traces, 'HTTP').searchableFields).toEqual([
+      'http.method',
+    ]);
+    expect(discoverLogFields(logs, 'kind').searchableFields).toEqual([
+      'error.kind',
+    ]);
+  });
+
+  it('anchors a wildcard search to the whole field name', () => {
+    expect(discoverTraceFields(traces, 'gen_ai.*').searchableFields).toEqual(
+      expect.arrayContaining(['gen_ai.system', 'gen_ai.usage.total_tokens']),
+    );
+    expect(discoverTraceFields(traces, 'usage.*').searchableFields).toEqual([]);
+  });
+
   it('discovers log fields with type inference', () => {
     const result = discoverLogFields(logs);
     expect(result.searchableFields).toContain('severity_text');

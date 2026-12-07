@@ -8,7 +8,13 @@ import {
 } from '../modules/discovery';
 import { respondSafe, READ_ONLY } from './shared';
 
-const searchSchema = z.string().min(1).optional();
+const searchSchema = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    'Filter field names. Plain text matches any field containing it (flags finds flags.cache); * and ? match the whole name (http.*).',
+  );
 
 export function registerDiscoveryTools(
   server: McpServer,

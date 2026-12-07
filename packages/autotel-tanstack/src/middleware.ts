@@ -1,4 +1,9 @@
-import { context, SpanStatusCode, type Attributes } from '@opentelemetry/api';
+import {
+  context,
+  SpanKind,
+  SpanStatusCode,
+  type Attributes,
+} from '@opentelemetry/api';
 import { trace } from 'autotel';
 import { extractContextFromRequest } from './context';
 import { reportError } from './error-reporting';
@@ -68,7 +73,7 @@ function buildServerFnAttributes(
   return attrs;
 }
 
-import { httpServerStatus, responseOf } from './http-status';
+import { httpServerStatus, isClientAbort, responseOf } from './http-status';
 
 export { httpServerStatus, responseOf } from './http-status';
 
@@ -254,7 +259,12 @@ export function createTracingMiddleware<TContext = unknown>(
       );
 
       return trace.run(
-        { name: spanName, isError: isRealError },
+        {
+          name: spanName,
+          spanKind: SpanKind.SERVER,
+          isError: (cause) =>
+            isRealError(cause) && !isClientAbort(cause, request),
+        },
         async (ctx) => {
           const attrs = {
             ...buildRequestAttributes(request, mergedConfig),
@@ -306,6 +316,11 @@ export function createTracingMiddleware<TContext = unknown>(
 
             if (isControlFlowSignal(error)) {
               ctx.setStatus({ code: SpanStatusCode.OK });
+              throw error;
+            }
+
+            if (isClientAbort(error, request)) {
+              ctx.setAttribute(SPAN_ATTRIBUTES.TANSTACK_REQUEST_ABORTED, true);
               throw error;
             }
 

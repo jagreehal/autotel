@@ -218,4 +218,6 @@ export const SPAN_ATTRIBUTES = {
   TANSTACK_LOADER_PARAMS: 'tanstack.loader.params',
   TANSTACK_MIDDLEWARE_NAME: 'tanstack.middleware.name',
   TANSTACK_REQUEST_DURATION_MS: 'tanstack.request.duration_ms',
+  /** The client closed the connection before the response finished. */
+  TANSTACK_REQUEST_ABORTED: 'tanstack.request.aborted',
 } as const;
