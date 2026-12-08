@@ -34,13 +34,14 @@ curl -sG http://localhost:9090/api/v1/query \
 
 A 40-conversation run produces roughly this:
 
-| Metric                                  | Value                         |
-| --------------------------------------- | ----------------------------- |
-| `gen_ai_client_cost_usd_total`          | $0.24, claude 30x gpt-4o-mini |
-| `gen_ai_client_token_usage_sum`         | 59k input, 15k output         |
-| `gen_ai_client_tool_calls_total`        | ~12 per tool                  |
-| p95 `gen_ai_client_time_to_first_chunk` | ~0.95s                        |
-| error rate                              | ~6%                           |
+| Metric                                                | Value                         |
+| ----------------------------------------------------- | ----------------------------- |
+| `gen_ai_client_cost_usd_total`                        | $0.24, claude 30x gpt-4o-mini |
+| `gen_ai_client_inference_operation_input_tokens_sum`  | 59k                           |
+| `gen_ai_client_inference_operation_output_tokens_sum` | 15k                           |
+| `gen_ai_execute_tool_duration_seconds_count`          | ~12 per tool                  |
+| p95 `gen_ai_client_inference_time_to_first_chunk`     | ~0.95s                        |
+| error rate                                            | ~6%                           |
 
 Stop everything:
 
@@ -76,31 +77,35 @@ the provider returned a real figure and an estimate would be wrong.
 
 That leaves these on the span, and the connector reads them:
 
-| Span attribute                          | Becomes                             |
-| --------------------------------------- | ----------------------------------- |
-| span duration                           | `gen_ai.client.operation.duration`  |
-| `gen_ai.usage.input_tokens`             | `gen_ai.client.token.usage`         |
-| `gen_ai.usage.output_tokens`            | `gen_ai.client.token.usage`         |
-| `gen_ai.usage.cost.usd`                 | `gen_ai.client.cost.usd`            |
-| `gen_ai.response.time_to_first_chunk`   | `gen_ai.client.time_to_first_chunk` |
-| `gen_ai.operation.name == execute_tool` | `gen_ai.client.tool.calls`          |
-| `error.type`                            | a label on the duration metric      |
+| Span attribute                        | Becomes                                                            |
+| ------------------------------------- | ------------------------------------------------------------------ |
+| duration of a `chat` span             | `gen_ai.client.inference.duration`                                 |
+| duration of an `invoke_agent` span    | `gen_ai.invoke_agent.duration`                                     |
+| duration of an `execute_tool` span    | `gen_ai.execute_tool.duration`, whose count is the tool call count |
+| `gen_ai.usage.input_tokens`           | `gen_ai.client.inference.operation.input_tokens`                   |
+| `gen_ai.usage.output_tokens`          | `gen_ai.client.inference.operation.output_tokens`                  |
+| `gen_ai.usage.cost.usd`               | `gen_ai.client.cost.usd`                                           |
+| `gen_ai.response.time_to_first_chunk` | `gen_ai.client.inference.time_to_first_chunk`                      |
+| `error.type`                          | a label on the duration and token metrics                          |
 
 ## Details worth stealing
 
-**One metric, two declarations.** The spec models tokens as a single
-`gen_ai.client.token.usage` split by `gen_ai.token.type`, but the span carries
-input and output as separate attributes. Declaring the metric twice and using
-`default_value` to stamp the type produces the spec shape:
+**One metric per operation family.** The spec gives inference, agents and
+tools their own duration metrics, so each declaration matches on
+`gen_ai.operation.name`. A span matches when any one of its conditions holds:
 
 ```yaml
-- name: gen_ai.client.token.usage
-  attributes:
-    - key: gen_ai.token.type
-      default_value: input
-  histogram:
-    value: Int(span.attributes["gen_ai.usage.input_tokens"])
+- name: gen_ai.client.inference.duration
+  conditions:
+    - span.attributes["gen_ai.operation.name"] == "chat"
+    - span.attributes["gen_ai.operation.name"] == "generate_content"
+    - span.attributes["gen_ai.operation.name"] == "text_completion"
 ```
+
+**Failed calls and tokens.** `traceGenAI` records the token histograms for
+every inference, `0` when no usage came back. The connector cannot read a
+missing attribute as `0`, so on this path a call that failed before reporting
+usage has no token data point.
 
 **Delta breaks Prometheus.** `signal_to_metrics` emits delta temporality and
 Prometheus stores cumulative, so every write fails until you put
@@ -108,19 +113,21 @@ Prometheus stores cumulative, so every write fails until you put
 sending side: your collector reports a clean export while Grafana's collector
 counts them in `otelcol_exporter_send_failed_metric_points_total`.
 
-**Bucket boundaries match the SDK.** All fourteen boundaries in each list come
-from `GEN_AI_DURATION_BUCKETS_SECONDS` or `GEN_AI_TOKEN_USAGE_BUCKETS` in
-`autotel-genai/metrics`, `time_to_first_chunk` included, since `traceGenAI`
-gives that one the duration advice as well. A service emitting its own
+**Bucket boundaries match the SDK.** Every boundary list comes from
+`GEN_AI_DURATION_BUCKETS_SECONDS`, `GEN_AI_AGENT_DURATION_BUCKETS_SECONDS` or
+`GEN_AI_TOKEN_USAGE_BUCKETS` in `autotel-genai/metrics`, which hold the spec's
+advice. A service emitting its own
 histograms and one relying on the collector then land in the same buckets and
 chart together. Truncate a list and they stop agreeing at the tail: drop the
 token boundaries above `1048576` and a million-token context window falls into
 the overflow bucket on one path but not the other.
 
 **Unit suffixes change the metric name.** `unit: s` makes Prometheus store
-`gen_ai_client_operation_duration_seconds_bucket`, not
-`gen_ai_client_operation_duration_bucket`. The shipped dashboard matches both
-with `{__name__=~"gen_ai_client_operation_duration(_seconds)?_bucket"}`.
+`gen_ai_client_inference_duration_seconds_bucket`, not
+`gen_ai_client_inference_duration_bucket`. The shipped dashboard matches both
+with `{__name__=~"gen_ai_client_inference_duration(_seconds)?_bucket"}`, and
+falls back to `gen_ai.client.operation.duration` and
+`gen_ai.client.token.usage` for services on older conventions.
 
 ## What this does not give you
 

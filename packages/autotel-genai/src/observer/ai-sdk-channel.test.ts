@@ -8,14 +8,14 @@ import {
 } from '@opentelemetry/sdk-trace';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GEN_AI } from '../semconv.js';
-import { subscribeAiTelemetry } from './ai-sdk-channel.js';
+import { subscribeAiTelemetry, type ChannelMessage } from './ai-sdk-channel.js';
 
 let exporter: InMemorySpanExporter;
 let provider: TracerProvider;
 let tracer: Tracer;
 let unsubscribe: () => void;
 
-const channel = tracingChannel<Record<string, unknown>, string>('ai:telemetry');
+const channel = tracingChannel<object, ChannelMessage>('ai:telemetry');
 
 beforeEach(() => {
   exporter = new InMemorySpanExporter();
@@ -41,18 +41,14 @@ const one = (name: string): ReadableSpan => {
 const parentIdOf = (s: ReadableSpan) => s.parentSpanContext?.spanId;
 
 /** Publish a start, mutate the same object with a result, publish asyncEnd. */
-function trace(message: Record<string, unknown>, result?: unknown): void {
+function trace(
+  message: ChannelMessage,
+  result?: ChannelMessage['result'],
+): void {
   channel.start.publish(message);
   if (result !== undefined) message.result = result;
   channel.asyncEnd.publish(message);
 }
-
-/** A message the AI SDK publishes on its diagnostics channel. */
-type ChannelMessage = {
-  type: string;
-  event?: Record<string, unknown>;
-  [key: string]: unknown;
-};
 
 describe('subscribeAiTelemetry', () => {
   it('builds invoke_agent → chat with usage and cost from channel messages', () => {
@@ -60,7 +56,12 @@ describe('subscribeAiTelemetry', () => {
 
     const gen: ChannelMessage = {
       type: 'generateText',
-      event: { callId: 'c1', modelId: 'gpt-4o', provider: 'openai' },
+      event: {
+        callId: 'c1',
+        modelId: 'gpt-4o',
+        provider: 'openai',
+        functionId: 'writer',
+      },
     };
     channel.start.publish(gen);
 
@@ -76,10 +77,11 @@ describe('subscribeAiTelemetry', () => {
       },
     );
 
-    gen.result = { ok: true };
+    gen.result = {};
     channel.asyncEnd.publish(gen);
 
-    const agent = one('invoke_agent gpt-4o');
+    const agent = one('invoke_agent writer');
+    expect(agent.attributes[GEN_AI.AGENT_NAME]).toBe('writer');
     const chat = one('chat gpt-4o');
     expect(parentIdOf(chat)).toBe(agent.spanContext().spanId);
     expect(chat.attributes[GEN_AI.USAGE_INPUT_TOKENS]).toBe(1000);
@@ -107,10 +109,52 @@ describe('subscribeAiTelemetry', () => {
     );
     channel.asyncEnd.publish(gen);
 
-    const agent = one('invoke_agent gpt-4o');
+    // No functionId: the agent has no name, rather than the model's.
+    const agent = one('invoke_agent');
+    expect(agent.attributes[GEN_AI.AGENT_NAME]).toBeUndefined();
     const tool = one('execute_tool search');
     expect(parentIdOf(tool)).toBe(agent.spanContext().spanId);
     expect(tool.attributes[GEN_AI.TOOL_CALL_ID]).toBe('t1');
+  });
+
+  it('nests a call a tool makes under the tool, with one invocation root', async () => {
+    unsubscribe = subscribeAiTelemetry({ tracer });
+    await channel.tracePromise(
+      () =>
+        channel.tracePromise(
+          () =>
+            channel.tracePromise(async () => 'answer', {
+              type: 'generateText',
+              event: {
+                callId: 'inner',
+                modelId: 'claude-haiku',
+                functionId: 'researcher',
+              },
+            }),
+          {
+            type: 'executeTool',
+            event: {
+              callId: 'outer',
+              toolCall: { toolCallId: 't1', toolName: 'research' },
+            },
+          },
+        ),
+      {
+        type: 'generateText',
+        event: { callId: 'outer', modelId: 'gpt-4o', functionId: 'planner' },
+      },
+    );
+
+    const outer = one('invoke_agent planner');
+    const tool = one('execute_tool research');
+    const inner = one('invoke_agent researcher');
+    expect(parentIdOf(inner)).toBe(tool.spanContext().spanId);
+    expect(inner.spanContext().traceId).toBe(outer.spanContext().traceId);
+    expect(
+      spans()
+        .filter((s) => s.attributes[GEN_AI.AGENT_INVOCATION_ROOT] === true)
+        .map((s) => s.name),
+    ).toEqual(['invoke_agent planner']);
   });
 
   it('builds a standalone embeddings span with token usage', () => {

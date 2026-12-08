@@ -201,8 +201,11 @@ describe('MCP Events', () => {
     const failed = collector
       .getSpansByName('events/poll')
       .find((s) => s.kind === SpanKind.SERVER);
-    expect(failed?.status.code).toBe(2);
-    expect(failed?.attributes['error.type']).toBeDefined();
+    // The caller asked for an event the server does not define: its error,
+    // not the server's, so the server span records the code and no failure.
+    expect(failed?.status.code).toBe(0);
+    expect(failed?.attributes['rpc.status_code']).toBe('-32602');
+    expect(failed?.attributes['error.type']).toBeUndefined();
   });
 
   it('traces a push stream as an opening span plus one span per occurrence', async () => {

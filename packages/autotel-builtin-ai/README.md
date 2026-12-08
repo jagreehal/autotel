@@ -97,7 +97,6 @@ use: `create_session LanguageModel`, `create_session Summarizer`.
 | `builtin_ai.tool.names`                           | Tools declared on the session                                          |
 | `builtin_ai.session.expected_inputs` / `_outputs` | Declared modalities, as JSON                                           |
 | `gen_ai.system_instructions`                      | System prompts, with payload capture on                                |
-| `gen_ai.tool.definitions`                         | Tool declarations, with payload capture on                             |
 
 `download.real` answers a question nothing else can. `create()` fires the
 monitor on a browser that already has the model: two events ending at
@@ -138,11 +137,18 @@ Chrome deletes the model when the profile's volume falls below 10 GB free, and
 downloads it again once there is room. A returning visitor with
 `download.real: true` had a full disk.
 
-### `{method} {api}`
+### `generate_content`, `embeddings {model}` and `detect {api}`
 
-One per model call: `prompt LanguageModel`, `summarize Summarizer`,
-`rewriteStreaming Rewriter`. Every argument, per-call options such as `signal`
-and `responseConstraint` included, reaches the platform as the page passed it.
+One per model call, named by the GenAI convention's `{gen_ai.operation.name}
+{gen_ai.request.model}` template. The generative APIs report no model, so their
+calls are `generate_content`; a `SemanticEmbedder` call is `embeddings
+embeddinggemma-300m`, or `embeddings` without a space. `builtin_ai.api` and
+`builtin_ai.method` say which global and method ran. `detect()` is no GenAI
+operation and keeps `detect LanguageDetector`. Every argument, per-call options
+such as `signal` and `responseConstraint` included, reaches the platform as the
+page passed it. Model calls are CLIENT spans, as the GenAI convention asks of
+inference and embeddings even when the model runs on the device; `detect`
+stays INTERNAL.
 
 | Attribute                                    | Meaning                                                                        |
 | -------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -151,7 +157,7 @@ and `responseConstraint` included, reaches the platform as the page passed it.
 | `gen_ai.conversation.id`                     | The session's conversation, shared by its clones                               |
 | `gen_ai.request.stream`                      | Set on the streaming variant                                                   |
 | `gen_ai.output.type`                         | `json` when the page passed a `responseConstraint`                             |
-| `gen_ai.response.finish_reasons`             | `stop`, `tool_call`, `length`, `abort` or `error`                              |
+| `gen_ai.response.finish_reasons`             | `stop`, `tool_call`, `length`, `interrupted` or `error`                        |
 | `gen_ai.response.time_to_first_chunk`        | **Time to first token**, seconds                                               |
 | `builtin_ai.session.id` / `.parent_id`       | This session, and the session a clone came from                                |
 | `builtin_ai.embedding.space`                 | `SemanticEmbedder`: the space its vectors land in, also `gen_ai.request.model` |
@@ -161,13 +167,14 @@ and `responseConstraint` included, reaches the platform as the page passed it.
 | `builtin_ai.input.parts`                     | Message-list input: how many messages                                          |
 | `builtin_ai.output.chars`                    | Text output length                                                             |
 | `builtin_ai.stream.chunks` / `.chars`        | How many chunks and how much text arrived                                      |
-| `builtin_ai.stream.cancelled`                | The caller stopped reading the stream                                          |
+| `builtin_ai.stream.cancelled`                | The caller stopped reading the stream; the finish reason is `interrupted`      |
 | `builtin_ai.context.usage_before` / `_after` | Tokens spent before and after the call                                         |
 | `builtin_ai.context.usage_delta`             | What this call cost                                                            |
 | `builtin_ai.context.remaining`               | Tokens left afterwards                                                         |
 | `builtin_ai.context.utilization`             | Fraction of the window used afterwards                                         |
 | `builtin_ai.context.compacted`               | The session overflowed and compacted its context                               |
 | `builtin_ai.tool.call_count` / `_names`      | Tools this turn asked for                                                      |
+| `gen_ai.tool.definitions`                    | The session's tool declarations, with payload capture on                       |
 | `gen_ai.input.messages` / `.output.messages` | The messages, with payload capture on                                          |
 | `error.type`                                 | The call rejected: the error's name                                            |
 
@@ -211,28 +218,35 @@ prices an input without spending it: `builtin_ai.context.measured`, plus
 `builtin_ai.context.would_overflow` when the session's usage plus that price
 exceeds the window. Neither is a turn, so neither opens a tool exchange.
 
-### Tool calls: `invoke_agent LanguageModel` and `execute_tool {name}`
+### Tool calls: `invoke_agent` and `execute_tool {name}`
 
 On a session created with `tools`, a question is one trace:
 
 ```
-invoke_agent LanguageModel        "Weather and population of Kyoto?"
-├── prompt LanguageModel          asks for two tools
+invoke_agent                      "Weather and population of Kyoto?"
+├── generate_content              asks for two tools
 ├── execute_tool get_weather
 ├── execute_tool get_population
-└── prompt LanguageModel          "Light rain; 1.4 million people."
+└── generate_content              "Light rain; 1.4 million people."
 ```
 
 Turns and tool runs are siblings: they happen one after another, and backends
 summarise a trace from its root while the answer arrives on the last turn. The
 root carries `builtin_ai.exchange.turns` and `.tool_calls`, plus the final
-answer with capture on.
+answer with capture on. These APIs give an agent no name, so the root takes the
+convention's fallback name `invoke_agent` and no `gen_ai.agent.name`. With
+capture on, the root and each turn carry `gen_ai.tool.definitions`, the tools
+the model was given. It carries `gen_ai.agent.invocation.root` unless it
+runs inside another agent invocation, using the same context key as
+`autotel-genai`.
 
 The tool runs in page code, so the package rebuilds `execute_tool` from the end
 of the turn that asked for the call to the moment the page sent the response,
-paired by `callId` (`gen_ai.tool.call.id`). With capture on it also carries
-`gen_ai.tool.description`, `gen_ai.tool.call.arguments` and `.result`. A response
-carrying `errorMessage` sets error status.
+paired by `callId` (`gen_ai.tool.call.id`), and carries the declared
+`gen_ai.tool.description`. With capture on it also carries
+`gen_ai.tool.call.arguments` and `.result`. A response carrying `errorMessage`
+sets error status and `error.type` `_OTHER`, since the platform's tool error
+has no code; with capture on, the result is `{"errorMessage": "..."}`.
 
 When the page moves on without answering (a new question arrives, or it
 destroys the session), the root closes with `builtin_ai.exchange.abandoned`.
@@ -263,8 +277,10 @@ GPU memory.
 
 | Metric                                            | Attributes                                                                                           |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `gen_ai.client.operation.duration` (s)            | `gen_ai.operation.name`, `gen_ai.provider.name`, `builtin_ai.api`, `builtin_ai.method`, `error.type` |
-| `gen_ai.client.operation.time_to_first_chunk` (s) | the same, streaming calls only                                                                       |
+| `gen_ai.client.inference.duration` (s)            | `gen_ai.operation.name`, `gen_ai.provider.name`, `builtin_ai.api`, `builtin_ai.method`, `error.type` |
+| `gen_ai.client.embeddings.duration` (s)           | the same, for `embed`                                                                                |
+| `builtin_ai.detect.duration` (s)                  | the same without `gen_ai.operation.name`, for `detect`, which is no GenAI operation                  |
+| `gen_ai.client.inference.time_to_first_chunk` (s) | the same without `error.type`, streaming calls only                                                  |
 | `builtin_ai.create.duration` (s)                  | `builtin_ai.api`, `builtin_ai.download.real`                                                         |
 
 The package records these through the global meter provider (or `meter`), with
@@ -289,7 +305,10 @@ Payload capture is off by default: what people put into an on-device model is
 often why they wanted it on-device. Sizes, timings, context accounting,
 download facts, tool names and refusal kinds all arrive without it. With
 capture on, messages follow the GenAI convention's shape, and image and audio
-parts appear as `{ "type": "redacted", "modality": "image" }`. The package caps
+parts appear as `{ "type": "redacted", "modality": "image" }`. A message
+carries the role the API supplies: the Prompt API reads text as `user` and its
+reply as `assistant`, a message the page passed keeps its own role, and the
+writing-assistance APIs, which have no roles, leave it unset. The package caps
 each captured attribute at `maxPayloadLength` characters from the inside: it
 cuts long strings first, then drops trailing entries from the longest lists
 behind a `...[n more]` marker, so every attribute stays valid JSON. Error

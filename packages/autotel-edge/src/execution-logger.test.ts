@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { trace as otelTrace } from '@opentelemetry/api';
+import { trace as otelTrace, type Span } from '@opentelemetry/api';
 import { getExecutionLogger } from './execution-logger';
 import type { TraceContext } from './functional';
 
@@ -12,6 +12,7 @@ function createMockContext(): TraceContext {
     setAttributes: vi.fn(),
     setStatus: vi.fn(),
     recordException: vi.fn(),
+    recordError: vi.fn(),
     addEvent: vi.fn(),
     addLink: vi.fn(),
     addLinks: vi.fn(),
@@ -128,7 +129,7 @@ describe('getExecutionLogger', () => {
 
     expect(user).toEqual({ id: 1 });
     expect(log.getContext()).toEqual({ user: { id: 1, plan: 'pro' } });
-    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.prototype).not.toHaveProperty('polluted');
   });
 
   it('returns accumulated context via getContext()', () => {
@@ -239,9 +240,10 @@ describe('getExecutionLogger', () => {
       addLinks: vi.fn(),
       updateName: vi.fn(),
       isRecording: vi.fn(() => true),
-    };
+      end: vi.fn(),
+    } satisfies Span;
 
-    vi.spyOn(otelTrace, 'getActiveSpan').mockReturnValue(span as never);
+    vi.spyOn(otelTrace, 'getActiveSpan').mockReturnValue(span);
 
     const log = getExecutionLogger();
     log.set({ workflow: { id: 'wf-123' } });
@@ -288,6 +290,9 @@ describe('getExecutionLogger', () => {
       ) => cb(childSpan),
     };
 
+    // SAFETY: the logger calls only startActiveSpan on the tracer; TypeScript
+    // rejects the one-step assertion because the overloads cannot be implemented
+    // by a literal.
     vi.spyOn(otelTrace, 'getTracer').mockReturnValue(
       tracer as unknown as ReturnType<typeof otelTrace.getTracer>,
     );
@@ -336,6 +341,9 @@ describe('getExecutionLogger', () => {
       end: vi.fn(),
     };
 
+    // SAFETY: the logger calls only startActiveSpan on the tracer; TypeScript
+    // rejects the one-step assertion because the overloads cannot be implemented
+    // by a literal.
     vi.spyOn(otelTrace, 'getTracer').mockReturnValue({
       startActiveSpan: (
         _name: string,
@@ -386,6 +394,9 @@ describe('getExecutionLogger', () => {
       end: vi.fn(),
     };
 
+    // SAFETY: the logger calls only startActiveSpan on the tracer; TypeScript
+    // rejects the one-step assertion because the overloads cannot be implemented
+    // by a literal.
     vi.spyOn(otelTrace, 'getTracer').mockReturnValue({
       startActiveSpan: (
         _name: string,

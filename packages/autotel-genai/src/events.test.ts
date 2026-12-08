@@ -5,6 +5,8 @@ import {
   recordModelWarnings,
   recordOperationException,
   setGenAiContent,
+  type GenAiContentSink,
+  type GenAiMessage,
 } from './events.js';
 
 describe('setGenAiContent', () => {
@@ -85,6 +87,27 @@ describe('recordOperationException', () => {
       'exception.message': 'timed out',
     });
   });
+
+  it('names the event after the failed operation', () => {
+    const track = vi.fn();
+    const names = [
+      { operation: 'chat' },
+      { operation: 'embeddings' },
+      { operation: 'invoke_agent' },
+      { operation: 'invoke_agent', remote: true },
+      { operation: 'execute_tool' },
+    ].map((event) => {
+      recordOperationException({ track }, event);
+      return track.mock.lastCall?.[0];
+    });
+    expect(names).toEqual([
+      'gen_ai.client.inference.exception',
+      'gen_ai.client.embeddings.exception',
+      'gen_ai.invoke_agent.exception',
+      'gen_ai.client.invoke_agent.exception',
+      'gen_ai.execute_tool.exception',
+    ]);
+  });
 });
 
 describe('setGenAiContent gating', () => {
@@ -147,10 +170,10 @@ describe('setGenAiContent binary + size limits', () => {
   const capture = (
     content: Parameters<typeof setGenAiContent>[1],
     settings?: Parameters<typeof setGenAiContent>[2],
-  ): Record<string, unknown> => {
-    const setAttributes = vi.fn();
+  ): Record<string, string | number> => {
+    const setAttributes = vi.fn<GenAiContentSink['setAttributes']>();
     setGenAiContent({ setAttributes, track: vi.fn() }, content, settings);
-    return (setAttributes.mock.calls[0]?.[0] ?? {}) as Record<string, unknown>;
+    return setAttributes.mock.calls[0]?.[0] ?? {};
   };
 
   it('redacts binary buffers instead of base64-inflating them', () => {
@@ -162,7 +185,7 @@ describe('setGenAiContent binary + size limits', () => {
         },
       ],
     });
-    const serialised = attrs['gen_ai.input.messages'] as string;
+    const serialised = String(attrs['gen_ai.input.messages']);
     expect(serialised).toContain('[base64 image redacted]');
     expect(serialised.length).toBeLessThan(200);
   });
@@ -229,7 +252,7 @@ describe('setGenAiContent binary + size limits', () => {
     const attrs = capture({
       outputMessages: 'the quick brown fox. '.repeat(15_000),
     });
-    expect((attrs['gen_ai.output.messages'] as string).length).toBe(200_000);
+    expect(String(attrs['gen_ai.output.messages']).length).toBe(200_000);
     expect(attrs['autotel.evidence.output']).toBe('truncated');
   });
 
@@ -273,7 +296,7 @@ describe('setGenAiContent binary + size limits', () => {
       { outputMessages: 'the quick brown fox. '.repeat(250) },
       { maxContentBytes: 0 },
     );
-    expect((attrs['gen_ai.output.messages'] as string).length).toBe(5250);
+    expect(String(attrs['gen_ai.output.messages']).length).toBe(5250);
   });
 });
 
@@ -281,10 +304,10 @@ describe('setGenAiContent keeps truncated content parseable', () => {
   const capture = (
     content: Parameters<typeof setGenAiContent>[1],
     settings?: Parameters<typeof setGenAiContent>[2],
-  ): Record<string, unknown> => {
-    const setAttributes = vi.fn();
+  ): Record<string, string | number> => {
+    const setAttributes = vi.fn<GenAiContentSink['setAttributes']>();
     setGenAiContent({ setAttributes, track: vi.fn() }, content, settings);
-    return (setAttributes.mock.calls[0]?.[0] ?? {}) as Record<string, unknown>;
+    return setAttributes.mock.calls[0]?.[0] ?? {};
   };
 
   const bigMessages = (count = 1) =>
@@ -299,7 +322,7 @@ describe('setGenAiContent keeps truncated content parseable', () => {
       { maxContentBytes: 2000 },
     );
     expect(() =>
-      JSON.parse(attrs['gen_ai.input.messages'] as string),
+      JSON.parse(String(attrs['gen_ai.input.messages'])),
     ).not.toThrow();
   });
 
@@ -308,7 +331,7 @@ describe('setGenAiContent keeps truncated content parseable', () => {
       { outputMessages: bigMessages(3) },
       { maxContentBytes: 2000 },
     );
-    const parsed = JSON.parse(attrs['gen_ai.output.messages'] as string);
+    const parsed = JSON.parse(String(attrs['gen_ai.output.messages']));
     expect(Array.isArray(parsed)).toBe(true);
     expect(parsed[0].role).toBe('user');
   });
@@ -328,7 +351,7 @@ describe('setGenAiContent keeps truncated content parseable', () => {
       { maxContentBytes: 2000 },
     );
     const bytes = new TextEncoder().encode(
-      attrs['gen_ai.input.messages'] as string,
+      String(attrs['gen_ai.input.messages']),
     ).byteLength;
     expect(bytes).toBeLessThanOrEqual(2000);
   });
@@ -346,15 +369,15 @@ describe('setGenAiContent keeps truncated content parseable', () => {
       { maxContentBytes: 2000 },
     );
     expect(() =>
-      JSON.parse(attrs['gen_ai.tool.definitions'] as string),
+      JSON.parse(String(attrs['gen_ai.tool.definitions'])),
     ).not.toThrow();
   });
 
   it('does not throw on content JSON cannot serialise', () => {
-    const node: Record<string, unknown> = { role: 'user' };
+    const node: GenAiMessage = { role: 'user', parts: [] };
     node.self = node;
     expect(() =>
-      capture({ inputMessages: [node] as never }, { redactBinary: false }),
+      capture({ inputMessages: [node] }, { redactBinary: false }),
     ).not.toThrow();
   });
 });

@@ -8,6 +8,7 @@
  */
 
 import type {
+  BuiltInApiName,
   ContentPart,
   Json,
   LanguageDetection,
@@ -114,9 +115,17 @@ export function readChunk(chunk: StreamChunk): ChunkRead {
 }
 
 const messagesOf = (input: ModelInput): readonly PromptMessage[] => {
-  if (isText(input)) return [{ role: 'user', content: input }];
+  if (isText(input)) return [{ content: input }];
   return isMessageList(input) ? input : [input];
 };
+
+/**
+ * Only the Prompt API has roles: its specification reads a text prompt as one
+ * user message and adds each reply to the context as the assistant's. The
+ * writing-assistance APIs take and return bare text, so their messages carry
+ * no role, as the convention asks when the API supplies none.
+ */
+const hasRoles = (api: BuiltInApiName): boolean => api === 'LanguageModel';
 
 const isPartList = (
   content: string | readonly ContentPart[],
@@ -342,13 +351,16 @@ export function fitJson(value: Json, max: number): string | undefined {
 /** `gen_ai.input.messages` */
 export function encodeInput(
   input: ModelInput,
+  api: BuiltInApiName,
   max: number,
 ): string | undefined {
+  const textRole = isText(input) && hasRoles(api) ? 'user' : undefined;
   return fitJson(
-    messagesOf(input).map((message) => ({
-      role: message.role ?? 'user',
-      parts: partsOf(message).map(encodePart),
-    })),
+    messagesOf(input).map((message) => {
+      const role = message.role ?? textRole;
+      const parts = partsOf(message).map(encodePart);
+      return role === undefined ? { parts } : { role, parts };
+    }),
     max,
   );
 }
@@ -357,14 +369,15 @@ export function encodeInput(
 export function encodeOutput(
   turn: Turn,
   finishReason: string,
+  api: BuiltInApiName,
   max: number,
 ): string | undefined {
   const parts: Json[] = turn.text ? [{ type: 'text', content: turn.text }] : [];
   for (const call of turn.toolCalls) parts.push(toolCallPart(call));
-  return fitJson(
-    [{ role: 'assistant', parts, finish_reason: finishReason }],
-    max,
-  );
+  const message = hasRoles(api)
+    ? { role: 'assistant', parts, finish_reason: finishReason }
+    : { parts, finish_reason: finishReason };
+  return fitJson([message], max);
 }
 
 /** `gen_ai.system_instructions`, from the system messages in `initialPrompts`. */

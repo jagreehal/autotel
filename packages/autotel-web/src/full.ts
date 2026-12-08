@@ -997,6 +997,8 @@ export interface SpanHandle {
   ) => void;
   /** Only for a synchronous callback that ends early; a returned promise ends the span itself. */
   end: () => void;
+  /** OpenTelemetry's `Span.setStatus`, for a failure that did not throw. */
+  setStatus: (status: { code: SpanStatusCode; message?: string }) => void;
 }
 
 /**
@@ -1026,6 +1028,7 @@ export function span<T>(name: string, fn: (s: SpanHandle) => T): T {
           emitEvent(eventName, attributes ?? {}, { traceId, spanId });
         },
         end: () => s.end(),
+        setStatus: (status) => s.setStatus(status),
       });
       if (isThenable(result)) {
         result.then(

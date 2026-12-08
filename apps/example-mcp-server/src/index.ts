@@ -133,7 +133,7 @@ function createServer() {
       if (!weather) {
         // A tool-level failure is a RESULT with isError, not a thrown protocol
         // error: the model sees it and can recover. Traced with
-        // error.type: 'tool_error'.
+        // error.type: '_OTHER'.
         return {
           content: [
             {

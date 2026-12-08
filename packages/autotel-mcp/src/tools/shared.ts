@@ -158,7 +158,7 @@ export const traceQuerySchema = z
     statusCode: z.enum(['OK', 'ERROR', 'UNSET']).optional(),
     minDurationMs: z.coerce.number().int().nonnegative().optional(),
     maxDurationMs: z.coerce.number().int().nonnegative().optional(),
-    genAiSystem: z.string().min(1).optional(),
+    genAiProvider: z.string().min(1).optional(),
     genAiRequestModel: z.string().min(1).optional(),
     genAiResponseModel: z.string().min(1).optional(),
     tags: z.record(z.string(), tagValueSchema).optional(),
@@ -218,8 +218,11 @@ export function toTraceSearchQuery(input: TraceQueryInput): TraceSearchQuery {
     query.minDurationMs = input.minDurationMs;
   if (input.maxDurationMs !== undefined)
     query.maxDurationMs = input.maxDurationMs;
-  if (input.genAiSystem !== undefined) {
-    query.tags = { ...query.tags, 'gen_ai.system': input.genAiSystem };
+  if (input.genAiProvider !== undefined) {
+    query.tags = {
+      ...query.tags,
+      'gen_ai.provider.name': input.genAiProvider,
+    };
   }
   if (input.genAiRequestModel !== undefined) {
     query.tags = {

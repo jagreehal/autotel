@@ -1,6 +1,8 @@
 // Normalized GenAI model consumed by the GenAI view.
 // Spec: ../../../docs/genai-view-spec.md
 
+import type { SpanAttributes } from '../types';
+
 export type GenAiOperation =
   | 'chat'
   | 'text_completion'
@@ -218,9 +220,9 @@ export interface GenAiSpan {
   };
 
   extras: {
-    openaiServiceTier?: { request?: string; response?: string };
+    serviceTier?: { request?: string; response?: string };
     openaiSystemFingerprint?: string;
     openaiResponseFormat?: string;
-    raw: Record<string, unknown>;
+    raw: SpanAttributes;
   };
 }

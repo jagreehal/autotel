@@ -10,6 +10,8 @@
  *   - reasoning:          `{ type: 'reasoning', content }`
  *   - tool_call:          `{ type: 'tool_call', id, name, arguments }`
  *   - tool_call_response: `{ type: 'tool_call_response', id, response }`
+ *   - server_tool_call / server_tool_call_response: a provider-executed tool
+ *     (`providerExecuted: true`), with its details under the part's own key
  *   - blob/uri:           media, referenced by `mime_type` only (never inlined)
  *
  * Typed structurally against the AI SDK shapes (no `ai` / `@ai-sdk/*` import).
@@ -18,6 +20,7 @@
  */
 
 import type { GenAiMessage, GenAiMessagePart } from '../events.js';
+import { asString, isObject, type UnknownRecord } from '../values.js';
 
 // --- Structural views of the AI SDK message shapes -------------------------
 // Exported so the telemetry/channel event views can type their `messages` /
@@ -40,6 +43,8 @@ export interface ContentPartView {
   input?: unknown | undefined;
   /** tool-result */
   output?: unknown | undefined;
+  /** tool-call / tool-result: the provider ran the tool, not the application. */
+  providerExecuted?: boolean | undefined;
   /** image / file */
   mediaType?: string | undefined;
   /** image / file raw bytes — deliberately never inlined onto spans */
@@ -85,12 +90,14 @@ export function promptToGenAiMessages(
   const out: GenAiMessage[] = [];
 
   for (const message of messages) {
-    const role = message.role ?? 'user';
     const parts = contentToParts(message.content);
-    if (role === 'system') {
+    if (message.role === 'system') {
       system.push(...parts);
     } else {
-      out.push({ role, parts });
+      // A role the API did not supply stays unset rather than guessed.
+      out.push(
+        message.role === undefined ? { parts } : { role: message.role, parts },
+      );
     }
   }
 
@@ -110,17 +117,23 @@ export function promptToGenAiMessages(
 function instructionsToParts(
   instructions: InstructionsView | null,
 ): GenAiMessagePart[] {
-  if (typeof instructions === 'string') return contentToParts(instructions);
-  if (Array.isArray(instructions)) {
+  if (isMessageList(instructions)) {
     return instructions.flatMap((message) => messageContent(message));
   }
-  return messageContent(instructions);
+  if (isObject(instructions)) return messageContent(instructions);
+  return contentToParts(asString(instructions));
+}
+
+/** `Array.isArray` that also narrows a readonly list out of the other branch. */
+function isMessageList(
+  instructions: InstructionsView | null,
+): instructions is readonly ModelMessageView[] {
+  return Array.isArray(instructions);
 }
 
 /** The parts of one system message, or none when it is not a message at all. */
-function messageContent(message: unknown): GenAiMessagePart[] {
-  if (typeof message !== 'object' || message === null) return [];
-  return contentToParts((message as ModelMessageView).content);
+function messageContent(message: ModelMessageView): GenAiMessagePart[] {
+  return isObject(message) ? contentToParts(message.content) : [];
 }
 
 /**
@@ -143,11 +156,11 @@ export function contentToGenAiMessage(
 function contentToParts(
   content: string | readonly ContentPartView[] | undefined,
 ): GenAiMessagePart[] {
-  if (content === undefined) return [];
-  if (typeof content === 'string') {
-    return content ? [{ type: 'text', content }] : [];
+  if (Array.isArray(content)) {
+    return content.flatMap((part) => partToGenAi(part));
   }
-  return content.flatMap((part) => partToGenAi(part));
+  const text = asString(content);
+  return text ? [{ type: 'text', content: text }] : [];
 }
 
 /** Map one AI SDK content part to zero or more GenAI parts. */
@@ -160,6 +173,16 @@ function partToGenAi(part: ContentPartView): GenAiMessagePart[] {
       return part.text ? [{ type: 'reasoning', content: part.text }] : [];
     }
     case 'tool-call': {
+      if (part.providerExecuted) {
+        return [
+          {
+            type: 'server_tool_call',
+            id: part.toolCallId,
+            name: part.toolName,
+            server_tool_call: { type: part.toolName, arguments: part.input },
+          },
+        ];
+      }
       return [
         {
           type: 'tool_call',
@@ -170,6 +193,18 @@ function partToGenAi(part: ContentPartView): GenAiMessagePart[] {
       ];
     }
     case 'tool-result': {
+      if (part.providerExecuted) {
+        return [
+          {
+            type: 'server_tool_call_response',
+            id: part.toolCallId,
+            server_tool_call_response: {
+              type: part.toolName,
+              output: part.output,
+            },
+          },
+        ];
+      }
       return [
         {
           type: 'tool_call_response',
@@ -193,4 +228,28 @@ function partToGenAi(part: ContentPartView): GenAiMessagePart[] {
       return part.type ? [{ type: part.type }] : [];
     }
   }
+}
+
+/**
+ * The AI SDK's prepared tools as `gen_ai.tool.definitions`: a function tool
+ * keeps its name, description and JSON Schema parameters; a provider tool is
+ * typed by its `<provider>.<tool>` id, the prefix the spec recommends.
+ */
+export function toolsToGenAiDefinitions(
+  tools: readonly UnknownRecord[] | undefined,
+): UnknownRecord[] | undefined {
+  if (!tools?.length) return undefined;
+  return tools.map((tool) =>
+    tool.type === 'function'
+      ? {
+          type: 'function',
+          name: asString(tool.name),
+          description: asString(tool.description),
+          parameters: tool.inputSchema,
+        }
+      : {
+          type: asString(tool.id) ?? asString(tool.type),
+          name: asString(tool.name),
+        },
+  );
 }

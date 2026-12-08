@@ -338,7 +338,8 @@ export function getSpanFieldValues(
   if (normalized === 'has_error') values.push(span.hasError);
   if (normalized === 'llm_span' || normalized === 'is_llm_span')
     values.push(isLLMSpan(span));
-  if (normalized === 'gen_ai_system') values.push(getSpanSystem(span) ?? '');
+  if (normalized === 'gen_ai_provider_name' || normalized === 'gen_ai_system')
+    values.push(getSpanProvider(span) ?? '');
   if (normalized === 'gen_ai_request_model')
     values.push(getSpanRequestModel(span) ?? '');
   if (normalized === 'gen_ai_response_model')
@@ -385,11 +386,15 @@ export function unresolvedFilterFields(
 }
 
 function isLLMSpan(span: SpanRecord): boolean {
-  return getSpanSystem(span) !== undefined;
+  return getSpanProvider(span) !== undefined;
 }
 
-function getSpanSystem(span: SpanRecord): string | undefined {
-  return asString(span.tags['gen_ai.system'] ?? span.tags['llm.vendor']);
+function getSpanProvider(span: SpanRecord): string | undefined {
+  return asString(
+    span.tags['gen_ai.provider.name'] ??
+      span.tags['gen_ai.system'] ??
+      span.tags['llm.vendor'],
+  );
 }
 
 function getSpanRequestModel(span: SpanRecord): string | undefined {

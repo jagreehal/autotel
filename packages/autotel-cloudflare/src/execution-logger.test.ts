@@ -15,6 +15,7 @@ const createMockContext = () => ({
   setAttributes: vi.fn(),
   setStatus: vi.fn(),
   recordException: vi.fn(),
+  recordError: vi.fn(),
   addEvent: vi.fn(),
   addLink: vi.fn(),
   addLinks: vi.fn(),

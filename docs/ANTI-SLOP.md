@@ -86,7 +86,10 @@ the boundary the rule asks for. Kept.
 `skybridgeTracing` in `packages/autotel-skybridge/src/index.ts` runs before the
 MCP SDK validates the request, so `params.name` and `params.uri` arrive as
 `unknown`. The `typeof … === 'string'` check is the parse: a request that fails
-it passes through untraced. Kept.
+it passes through untraced. Kept. The `registerTool` wrapper in
+`packages/autotel-webmcp/src/instrument.ts` runs before the browser validates
+the tool descriptor, so page code can pass a non-string `title`; the check
+decides whether it becomes a span attribute.
 
 ### Capability probes against a beta API — `no-runtime-typeof`
 
@@ -102,7 +105,12 @@ which declares both properties with different shapes. Kept until the API settles
 `apps/cloudflare-example/scripts/capture-evidence.mjs` checks
 `typeof r.then === 'function'` to decide whether a callback returned a promise.
 That is the definition of a thenable; `instanceof Promise` would miss the ones
-this script has to handle. Kept.
+this script has to handle. Kept. `packages/autotel-webmcp/src/instrument.test.ts`
+builds an object with `then` (`unicorn(no-thenable)`) to check that a
+PromiseLike tool result is awaited: the thenable is the case under test.
+`isThenable` in
+`packages/autotel-webmcp/src/instrument.ts` does the same for a tool handler's
+result, which can be any PromiseLike. Three findings, kept.
 
 ### Body validation without a schema library — `no-runtime-typeof`
 
@@ -124,7 +132,9 @@ at. The rule flags the `unknown` that makes it a boundary. Kept.
 in an audit or security metadata bag into something a span can carry, and the
 signal processors read attributes off spans other instrumentation wrote. The
 type of the incoming value is exactly the question being asked; twenty-one
-findings.
+findings. `readContextId` in `autotel-genai/src/observer/ai-sdk-telemetry.ts`
+turns a caller's `runtimeContext.userId` / `sessionId` into an id string,
+keeping numbers and bigints as their digits. Three findings.
 
 ### Discriminating an OTel attribute value — `no-runtime-typeof`
 
@@ -133,7 +143,10 @@ one a field is declared to hold - `asString`, `asNumber`, "is this a string
 prompt name" - means discriminating that union, and there is no earlier boundary
 to move the check to: the union _is_ what the wire format carries.
 `autotel-langfuse` keeps ten such checks across `index.ts`, `scores.ts` and the
-media type guard.
+media type guard. `coerceAttribute` in `autotel-edge/src/core/native-bridge.ts`
+keeps three: OTel 3's `AttributeValue` includes nested maps, and a native
+span takes scalars only. `num()` in `autotel-genai/src/ai-sdk-bridge.ts` keeps
+one, reading token counts off an `AttributeValue`.
 
 ### Shrinking a JSON value to fit — `no-runtime-typeof`
 
@@ -143,7 +156,10 @@ staying valid JSON. Their input is typed `Json`, and finding the strings in a
 JSON value means telling a string from a number or a boolean: the union _is_
 the value, with no earlier boundary to move the check to. Every other read of
 a Chrome value in that package goes through the declared, measured shapes in
-`types.ts` instead. Two findings, kept.
+`types.ts` instead. Two findings, kept. `serializeContent` / `place` in
+`autotel-genai/src/events.ts` and `setJson` in `src/attributes.ts` serialise
+content the GenAI spec types as `any` (tool definitions, call arguments and
+results, documents, memory records). Three findings, kept.
 
 ### Union discrimination the caller cannot pre-parse — `no-runtime-typeof`
 
@@ -233,13 +249,22 @@ are the best candidates for conversion into integration tests that call the real
 `init()` with an in-memory collector - worth doing, but a rewrite of the suite
 rather than a lint fix.
 
+`autotel-genai/src/trace.test.ts` mocks `autotel` (to capture how
+`traceGenAI` calls `withTracing`) and `./metrics.js` (to capture
+`recordGenAiMetrics`); `traceGenAI` takes neither as a dependency. Two mocks.
+
 ### Assertions TypeScript will not take in one step — `no-chained-type-assertions`
 
 `as unknown as APIRequestContext` in `autotel-playwright/src/index.test.ts`, and
-`as unknown as ContextManagerInternals` in `autotel-vitest/src/fixture.ts`.
+`as unknown as ContextManagerInternals` in `autotel-vitest/src/fixture.ts`,
+the three tracer doubles in `autotel-edge/src/execution-logger.test.ts`
+(a literal cannot implement `startActiveSpan`'s overloads), and two
+`null as unknown as …` inputs in
+`autotel-genai/src/observer/ai-sdk-telemetry.test.ts` that feed off-type
+values to a runtime guard.
 The compiler rejects the single-step assertion outright (TS2352: neither type
 sufficiently overlaps) and names the `unknown` hop as the fix. Where the two
-disagree, the compiler wins. Kept, three sites.
+disagree, the compiler wins. Kept, eight sites.
 
 ### Boundary modules — `no-runtime-typeof`, `no-unknown-parameters`, `no-unsafe-dictionary-type`
 
@@ -249,9 +274,15 @@ every caller:
 
 - `packages/autotel/src/values.ts`
 - `packages/autotel-cloudflare/src/values.ts`
+- `packages/autotel-edge/src/values.ts`
+- `packages/autotel-genai/src/values.ts` (`errorTypeOf` resolves `error.type`
+  from any thrown value)
 - `packages/autotel-devtools/src/widget/utils/json-fields.ts`
 - `packages/autotel-devtools/src/widget/attrs.ts`
 - `packages/autotel-devtools/src/server/otlp-types.ts`
+- `packages/autotel-devtools/src/widget/genai/normalize.ts` (`parseJson`,
+  `jsonOrRaw`, `unwrapToolResult`, `unwrapMcpToolResult`: a tool payload is
+  whatever the instrumentation captured)
 - `packages/autotel-web/src/values.ts`
 - `packages/autotel-sentry/src/values.ts`
 - `packages/autotel-datadog/src/values.ts`
@@ -277,12 +308,29 @@ things have no type to parse into:
   `apps/example-datadog-react-express/src/telemetry.ts`, and the failure
   classifiers in `packages/autotel-effect/src/semantics.ts` (an Effect can fail
   with any value). JavaScript lets anything be thrown, and React, TanStack Query and Sentry all type it
-  `unknown`. Each one reads it through its package's `values.ts`.
+  `unknown`. Each one reads it through its package's `values.ts`. The same
+  holds for `thrownType` and `failed` in
+  `packages/autotel-webmcp/src/instrument.ts` (a tool handler, a host
+  classifier or `getTools()` can throw any value), the observer's
+  `errorMessage` and the AI SDK telemetry's `onError` / `closeOpenEmbeds` in
+  `packages/autotel-genai/src/observer/`, and `recordableError`,
+  `sanitized`, `thrownInSpan`, `rethrowOriginal`, `redactPayload` and
+  `capturedPayload` in `packages/autotel-mcp-instrumentation/src/content.ts`,
+  which hand callers the original value back and take a tool's arguments or
+  result before anything parses them. `thrownType` keeps its `typeof`: for a
+  thrown non-Error, the value's runtime type is the low-cardinality
+  `error.type`. The `LangChainObserverHandler` parameters in
+  `packages/autotel-genai/src/observer/langchain.ts` are LangChain's callback
+  payloads, kept assignable to its `CallbackHandlerMethods`; `handleToolEnd`
+  reads the one field it needs through `readProperty`.
 - **A vendor's free-form payload.** RUM's `beforeSend` domain context
   (`packages/autotel-datadog/src/index.ts`) is a union across event types, and
   Sentry's `contexts` (`packages/autotel-sentry/src/browser.ts`) is a map
   Sentry itself leaves open. The joins read one known field from each through
-  `readProperty` / `asString`.
+  `readProperty` / `asString`. `GenAiMessagePart` and `GenAiMessage` in
+  `packages/autotel-genai/src/events.ts` mirror the GenAI message schema,
+  which allows any extra field per part type; their index signatures are that
+  openness.
 
 ### Narrowing a union TypeScript has to follow — `no-runtime-typeof`
 

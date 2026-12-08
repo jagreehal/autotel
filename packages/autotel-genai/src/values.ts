@@ -54,11 +54,29 @@ export function asBoolean(value: unknown): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined;
 }
 
+/** Whether the value is a non-null object, narrowing a union to its object arms. */
+export function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null;
+}
+
 /** Whether the value is callable. */
 export function isFunction(
   value: unknown,
 ): value is (...args: never[]) => unknown {
   return typeof value === 'function';
+}
+
+/**
+ * The `error.type` for a failure: a `name` set on purpose (anything but the
+ * inherited 'Error'), else the class, and `_OTHER` for a thrown value that is
+ * not an Error at all, which has no class to report.
+ */
+export function errorTypeOf(error: unknown): string {
+  if (!(error instanceof Error)) return '_OTHER';
+  if (error.name && (error.name !== 'Error' || Object.hasOwn(error, 'name'))) {
+    return error.name;
+  }
+  return error.constructor.name || 'Error';
 }
 
 /** One field of a value, when the value is an object at all. */

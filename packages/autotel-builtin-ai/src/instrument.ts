@@ -1,5 +1,6 @@
 import {
   context,
+  createContextKey,
   metrics,
   trace,
   SpanKind,
@@ -86,8 +87,10 @@ export interface InstrumentOptions {
   /** Default: the global provider's `autotel-builtin-ai` tracer. */
   tracer?: Tracer;
   /**
-   * Records `gen_ai.client.operation.duration`,
-   * `gen_ai.client.operation.time_to_first_chunk` and
+   * Records `gen_ai.client.inference.duration`,
+   * `gen_ai.client.embeddings.duration`,
+   * `gen_ai.client.inference.time_to_first_chunk`,
+   * `builtin_ai.detect.duration` (language detection) and
    * `builtin_ai.create.duration`. Default: the global provider's
    * `autotel-builtin-ai` meter, which is a no-op until one is registered.
    */
@@ -101,9 +104,14 @@ export interface Instrumentation {
 const DEFAULT_MAX_PAYLOAD = 32_768;
 /** The GenAI convention's advised boundaries for operation timings, seconds. */
 const DURATION_BUCKETS = [
-  0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48,
-  40.96, 81.92,
+  0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
 ];
+/**
+ * Marks a Context as running inside an agent invocation. Same description as
+ * autotel-genai's key, and `createContextKey` returns a global symbol, so the
+ * two agree on which invocation is the root without a dependency between them.
+ */
+const ACTIVE_AGENT_INVOCATION = createContextKey('gen_ai.agent.invocation');
 /** Create options `availability()` does not take: content and plumbing. */
 const NON_CORE_OPTIONS = new Set([
   'initialPrompts',
@@ -132,6 +140,13 @@ const operationOf = (method: string): string | undefined => {
   if (method === 'detect') return undefined;
   return 'generate_content';
 };
+
+/**
+ * The convention's span name for inference and embeddings: the operation, then
+ * the model when one is known.
+ */
+const operationSpanName = (operation: string, model: string | undefined) =>
+  model ? `${operation} ${model}` : operation;
 
 interface InstallationState {
   references: number;
@@ -209,6 +224,12 @@ interface SessionState {
   /** Declared tools by name, so a tool span can carry its description. */
   tools: Map<string, string | undefined>;
   /**
+   * `gen_ai.tool.definitions`, encoded once at create when payload capture
+   * is on. The convention puts it on each span that supplies the tools to the
+   * model: the agent invocation and every inference turn.
+   */
+  toolDefinitions?: string | undefined;
+  /**
    * The exchange a tool response on this session continues. A clone shares
    * its parent's, so the page can answer a call on either.
    */
@@ -227,16 +248,29 @@ export function instrumentBuiltInAI(
 
   const tracer = options.tracer ?? trace.getTracer('autotel-builtin-ai');
   const meter = options.meter ?? metrics.getMeter('autotel-builtin-ai');
-  const operationDuration = meter.createHistogram(
-    'gen_ai.client.operation.duration',
-    {
+  const durationHistogram = (name: string, description: string) =>
+    meter.createHistogram(name, {
       unit: 's',
-      description: 'Duration of a built-in AI model call',
+      description,
       advice: { explicitBucketBoundaries: DURATION_BUCKETS },
-    },
+    });
+  // Each operation family has its own duration metric under the convention.
+  const inferenceDuration = durationHistogram(
+    'gen_ai.client.inference.duration',
+    'Duration of a built-in AI inference call',
+  );
+  const embeddingsDuration = durationHistogram(
+    'gen_ai.client.embeddings.duration',
+    'Duration of a built-in AI embeddings call',
+  );
+  // Language detection is no GenAI operation, and the convention's
+  // operation-duration metric requires one, so it keeps a metric of its own.
+  const detectDuration = durationHistogram(
+    'builtin_ai.detect.duration',
+    'Duration of a built-in AI language detection call',
   );
   const timeToFirstChunk = meter.createHistogram(
-    'gen_ai.client.operation.time_to_first_chunk',
+    'gen_ai.client.inference.time_to_first_chunk',
     {
       unit: 's',
       description: 'Time to the first streamed chunk of a built-in AI call',
@@ -452,7 +486,7 @@ export function instrumentBuiltInAI(
     if (answer) {
       span.setAttribute('gen_ai.response.finish_reasons', ['stop']);
       if (capture) {
-        const output = encodeOutput(answer, 'stop', max);
+        const output = encodeOutput(answer, 'stop', state.api, max);
         if (output) span.setAttribute('gen_ai.output.messages', output);
       }
     } else {
@@ -490,18 +524,22 @@ export function instrumentBuiltInAI(
       };
       if (response.id) attributes['gen_ai.tool.call.id'] = response.id;
       if (call) attributes['builtin_ai.turn.index'] = call.turnIndex;
+      // Recommended by the convention, not content: the page's own label for
+      // the tool, recorded whether or not payload capture is on.
       const description = state.tools.get(name);
-      // Part of what the model was prompted with, so it follows the same
-      // gate as the definitions on the create span.
-      if (capture && description) {
-        attributes['gen_ai.tool.description'] = description;
-      }
+      if (description) attributes['gen_ai.tool.description'] = description;
       if (capture && call?.arguments !== undefined) {
         const json = fitJson(call.arguments, max);
         if (json) attributes['gen_ai.tool.call.arguments'] = json;
       }
-      if (capture && response.result !== undefined) {
-        const json = fitJson(response.result, max);
+      // A failed call's result is the error the page sent the model, kept in
+      // the platform's own field name.
+      const result =
+        response.error === undefined
+          ? response.result
+          : { errorMessage: response.error };
+      if (capture && result !== undefined) {
+        const json = fitJson(result, max);
         if (json) attributes['gen_ai.tool.call.result'] = json;
       }
       const span = tracer.startSpan(
@@ -513,8 +551,10 @@ export function instrumentBuiltInAI(
         },
         call?.parent ?? fallbackParent,
       );
+      // The platform's tool error carries a message and no code, so the type
+      // is the convention's fallback.
       if (response.error !== undefined) {
-        span.setAttribute('error.type', 'ToolError');
+        span.setAttribute('error.type', '_OTHER');
         span.setStatus(
           capture
             ? {
@@ -564,17 +604,26 @@ export function instrumentBuiltInAI(
         ...operation('invoke_agent'),
         'builtin_ai.tool.names': [...state.tools.keys()],
       };
+      const nested =
+        context.active().getValue(ACTIVE_AGENT_INVOCATION) === true;
+      if (!nested) attributes['gen_ai.agent.invocation.root'] = true;
+      if (state.toolDefinitions) {
+        attributes['gen_ai.tool.definitions'] = state.toolDefinitions;
+      }
       if (capture) {
-        const messages = encodeInput(input, max);
+        const messages = encodeInput(input, state.api, max);
         if (messages) attributes['gen_ai.input.messages'] = messages;
       }
+      // The convention's fallback name: these APIs give the agent no name.
       const span = tracer.startSpan(
-        `invoke_agent ${state.api}`,
+        'invoke_agent',
         { kind: SpanKind.INTERNAL, attributes, startTime: at },
         context.active(),
       );
       exchange = {
-        context: trace.setSpan(context.active(), span),
+        context: trace
+          .setSpan(context.active(), span)
+          .setValue(ACTIVE_AGENT_INVOCATION, true),
         span,
         toolCalls: 0,
         turns: 0,
@@ -641,13 +690,24 @@ export function instrumentBuiltInAI(
       attributes['builtin_ai.embedding.space'] = session.embeddingSpace;
       attributes['gen_ai.request.model'] = session.embeddingSpace;
     }
+    if (operationName && state.toolDefinitions) {
+      attributes['gen_ai.tool.definitions'] = state.toolDefinitions;
+    }
     if (capture) {
-      const messages = encodeInput(input, max);
+      const messages = encodeInput(input, state.api, max);
       if (messages) attributes['gen_ai.input.messages'] = messages;
     }
+    // A model call is a CLIENT span under the convention, on-device or not.
+    // `detect()` is no GenAI operation, so it keeps the method and API name.
     const span = tracer.startSpan(
-      `${method} ${state.api}`,
-      { kind: SpanKind.INTERNAL, attributes, startTime: turn.at },
+      operationName
+        ? operationSpanName(operationName, session.embeddingSpace)
+        : `${method} ${state.api}`,
+      {
+        kind: operationName ? SpanKind.CLIENT : SpanKind.INTERNAL,
+        attributes,
+        startTime: turn.at,
+      },
       turn.parent,
     );
     timings.set(span, { method, start: turn.at });
@@ -713,6 +773,8 @@ export function instrumentBuiltInAI(
       finishReason = failureFinishReason(outcome.error);
       fail(span, outcome.error);
     } else {
+      // The caller closed the stream before a finish reason arrived.
+      finishReason = 'interrupted';
       span.setAttribute('builtin_ai.stream.cancelled', true);
     }
     if (finishReason)
@@ -728,13 +790,19 @@ export function instrumentBuiltInAI(
       };
       const operation = operationOf(method);
       if (operation) metricAttributes['gen_ai.operation.name'] = operation;
+      if (isCountable(timing.ttfc)) {
+        timeToFirstChunk.record(timing.ttfc, { ...metricAttributes });
+      }
       if (outcome.kind === 'failed') {
         metricAttributes['error.type'] = outcome.error.name;
       }
-      operationDuration.record((at - timing.start) / 1000, metricAttributes);
-      if (isCountable(timing.ttfc)) {
-        timeToFirstChunk.record(timing.ttfc, metricAttributes);
-      }
+      const duration =
+        operation === 'generate_content'
+          ? inferenceDuration
+          : operation === 'embeddings'
+            ? embeddingsDuration
+            : detectDuration;
+      duration.record((at - timing.start) / 1000, metricAttributes);
     }
     if (
       capture &&
@@ -742,7 +810,7 @@ export function instrumentBuiltInAI(
       finishReason &&
       (turn.text || turn.toolCalls.length > 0)
     ) {
-      const messages = encodeOutput(turn, finishReason, max);
+      const messages = encodeOutput(turn, finishReason, state.api, max);
       if (messages) span.setAttribute('gen_ai.output.messages', messages);
     }
     span.end(at);
@@ -949,7 +1017,7 @@ export function instrumentBuiltInAI(
       if (size.parts !== undefined)
         attributes['builtin_ai.input.parts'] = size.parts;
       if (capture && method === 'append') {
-        const messages = encodeInput(input, max);
+        const messages = encodeInput(input, state.api, max);
         if (messages) attributes['gen_ai.input.messages'] = messages;
       }
       const parent = state.exchange?.context ?? context.active();
@@ -1058,6 +1126,7 @@ export function instrumentBuiltInAI(
             const child: SessionState = {
               ...newState(state.api, state.conversationId, state.sessionId),
               tools: new Map(state.tools),
+              toolDefinitions: state.toolDefinitions,
               exchange: openExchange(state),
             };
             span.setAttribute('builtin_ai.clone.session_id', child.sessionId);
@@ -1159,18 +1228,6 @@ export function instrumentBuiltInAI(
     const tools = callOptions?.tools ?? [];
     if (tools.length > 0) {
       attributes['builtin_ai.tool.names'] = tools.map((tool) => tool.name);
-      if (capture) {
-        const json = fitJson(
-          tools.map((tool) => ({
-            type: 'function',
-            name: tool.name,
-            description: tool.description ?? null,
-            parameters: tool.inputSchema ?? null,
-          })),
-          max,
-        );
-        if (json) attributes['gen_ai.tool.definitions'] = json;
-      }
     }
     // Recorded whether or not it was given: a LanguageModel session with no
     // output language is one Chrome warns degrades quality and safety
@@ -1213,15 +1270,22 @@ export function instrumentBuiltInAI(
       callOptions?: CreateOptions,
     ): Promise<BuiltInSession> {
       const conversationId = newId();
+      const tools = callOptions?.tools ?? [];
       const state: SessionState = {
         ...newState(api, conversationId),
-        tools: new Map(
-          (callOptions?.tools ?? []).map((tool) => [
-            tool.name,
-            tool.description,
-          ]),
-        ),
+        tools: new Map(tools.map((tool) => [tool.name, tool.description])),
       };
+      if (capture && tools.length > 0) {
+        state.toolDefinitions = fitJson(
+          tools.map((tool) => ({
+            type: 'function',
+            name: tool.name,
+            description: tool.description ?? null,
+            parameters: tool.inputSchema ?? null,
+          })),
+          max,
+        );
+      }
       const span = tracer.startSpan(`create_session ${api}`, {
         kind: SpanKind.INTERNAL,
         attributes: createAttributes(state, callOptions),
@@ -1451,10 +1515,11 @@ function userActivation(): Attributes {
  * as the convention names it: measured on Canary 159, a generation that runs
  * past the output limit rejects with `QuotaExceededError: The response
  * exceeded output limits and was truncated.` The same error name is used for
- * input that does not fit, so the message decides.
+ * input that does not fit, so the message decides. An `AbortError` is the
+ * caller's own signal, which the convention reports as `interrupted`.
  */
 function failureFinishReason(error: Error): string {
-  if (error.name === 'AbortError') return 'abort';
+  if (error.name === 'AbortError') return 'interrupted';
   if (
     error.name === 'QuotaExceededError' &&
     /output limit/i.test(error.message)

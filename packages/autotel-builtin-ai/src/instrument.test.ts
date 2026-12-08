@@ -1,4 +1,9 @@
-import { SpanStatusCode, trace, type Attributes } from '@opentelemetry/api';
+import {
+  SpanKind,
+  SpanStatusCode,
+  trace,
+  type Attributes,
+} from '@opentelemetry/api';
 import {
   InMemorySpanExporter,
   SimpleSpanProcessor,
@@ -496,7 +501,7 @@ describe('session work', () => {
       'red, green, blue',
     );
 
-    expect(spanNamed('prompt LanguageModel')?.attributes).toMatchObject({
+    expect(spanNamed('generate_content')?.attributes).toMatchObject({
       'builtin_ai.api': 'LanguageModel',
       'builtin_ai.method': 'prompt',
       'builtin_ai.streaming': false,
@@ -513,7 +518,7 @@ describe('session work', () => {
     const session = await fake.api.create();
     await promptOf(session)('something private');
 
-    const attributes = spanNamed('prompt LanguageModel')?.attributes;
+    const attributes = spanNamed('generate_content')?.attributes;
     expect(attributes?.['gen_ai.input.messages']).toBeUndefined();
     expect(attributes?.['gen_ai.output.messages']).toBeUndefined();
   });
@@ -524,7 +529,7 @@ describe('session work', () => {
     const session = await fake.api.create();
     await promptOf(session)('y'.repeat(500));
 
-    const attributes = spanNamed('prompt LanguageModel')?.attributes;
+    const attributes = spanNamed('generate_content')?.attributes;
     for (const key of ['gen_ai.input.messages', 'gen_ai.output.messages']) {
       const text = String(attributes?.[key]);
       expect(text.length).toBeLessThanOrEqual(120);
@@ -543,7 +548,7 @@ describe('session work', () => {
       { role: 'user', content: 'b' },
     ]);
 
-    const attributes = spanNamed('prompt LanguageModel')?.attributes;
+    const attributes = spanNamed('generate_content')?.attributes;
     expect(attributes?.['builtin_ai.input.parts']).toBe(2);
     expect(attributes?.['builtin_ai.input.chars']).toBeUndefined();
   });
@@ -558,7 +563,7 @@ describe('session work', () => {
     const session = await fake.api.create();
 
     await expect(promptOf(session)('hi')).rejects.toThrow('nope');
-    expect(spanNamed('prompt LanguageModel')?.attributes).toMatchObject({
+    expect(spanNamed('generate_content')?.attributes).toMatchObject({
       'error.type': 'InvalidStateError',
     });
   });
@@ -574,7 +579,7 @@ describe('session work', () => {
     // One span, and it came from the clone: an uninstrumented clone would
     // leave the conversation silent after its first fork.
     const emitted = finished().filter(
-      (span) => span.name === 'prompt LanguageModel',
+      (span) => span.name === 'generate_content',
     );
     expect(emitted).toHaveLength(1);
     expect(emitted[0]?.attributes['builtin_ai.context.usage_before']).toBe(4);
@@ -667,7 +672,7 @@ describe('streaming', () => {
     await settled();
 
     expect(seen).toEqual(['red', ' green', ' blue']);
-    const attributes = spanNamed('promptStreaming LanguageModel')?.attributes;
+    const attributes = spanNamed('generate_content')?.attributes;
     expect(attributes).toMatchObject({
       'builtin_ai.streaming': true,
       'builtin_ai.stream.chunks': 3,
@@ -677,7 +682,7 @@ describe('streaming', () => {
     expect(attributes?.['gen_ai.response.finish_reasons']).toEqual(['stop']);
     const ttft = Number(attributes?.['gen_ai.response.time_to_first_chunk']);
     expect(ttft).toBeGreaterThan(0);
-    const span = spanNamed('promptStreaming LanguageModel');
+    const span = spanNamed('generate_content');
     const durationS = (span?.duration[0] ?? 0) + (span?.duration[1] ?? 0) / 1e9;
     expect(ttft).toBeLessThan(durationS);
   });
@@ -696,9 +701,9 @@ describe('streaming', () => {
     );
     await settled();
 
-    expect(
-      spanNamed('promptStreaming LanguageModel')?.attributes,
-    ).toMatchObject({ 'error.type': 'InvalidStateError' });
+    expect(spanNamed('generate_content')?.attributes).toMatchObject({
+      'error.type': 'InvalidStateError',
+    });
   });
 
   it('closes the span when the caller abandons the stream', async () => {
@@ -711,10 +716,14 @@ describe('streaming', () => {
     await reader.cancel();
     await settled();
 
-    const attributes = spanNamed('promptStreaming LanguageModel')?.attributes;
+    const attributes = spanNamed('generate_content')?.attributes;
     expect(attributes?.['builtin_ai.stream.chunks']).toBe(1);
     expect(attributes?.['builtin_ai.stream.cancelled']).toBe(true);
-    expect(spanNamed('promptStreaming LanguageModel')?.status.code).not.toBe(
+    expect(attributes?.['gen_ai.response.finish_reasons']).toEqual([
+      'interrupted',
+    ]);
+    expect(spanNamed('generate_content')?.kind).toBe(SpanKind.CLIENT);
+    expect(spanNamed('generate_content')?.status.code).not.toBe(
       SpanStatusCode.ERROR,
     );
   });
@@ -854,9 +863,7 @@ describe('call options', () => {
       signal,
     });
     expect(sessions[0]?.received[1]?.[0]).toEqual({ signal });
-    expect(attrsOf('prompt LanguageModel')?.['gen_ai.output.type']).toBe(
-      'json',
-    );
+    expect(attrsOf('generate_content')?.['gen_ai.output.type']).toBe('json');
   });
 });
 
@@ -875,7 +882,7 @@ describe('sessions', () => {
       'gen_ai.conversation.id'
     ];
     expect(conversation).toBeTypeOf('string');
-    const prompts = spansNamed('prompt LanguageModel');
+    const prompts = spansNamed('generate_content');
     expect(prompts.map((s) => s.attributes['gen_ai.conversation.id'])).toEqual([
       conversation,
       conversation,
@@ -911,7 +918,7 @@ describe('sessions', () => {
     ]);
     install();
     await promptOf(await api.create())('hi');
-    expect(attrsOf('prompt LanguageModel')).toMatchObject({
+    expect(attrsOf('generate_content')).toMatchObject({
       'builtin_ai.context.usage_before': 10,
       'builtin_ai.context.usage_after': 40,
       'builtin_ai.context.usage_delta': 30,
@@ -939,7 +946,7 @@ describe('sessions', () => {
     expect(
       attrsOf('create_session Summarizer')?.['builtin_ai.context.window'],
     ).toBe(4000);
-    expect(attrsOf('summarize Summarizer')).toMatchObject({
+    expect(attrsOf('generate_content')).toMatchObject({
       'gen_ai.operation.name': 'generate_content',
       'builtin_ai.context.remaining': 4000,
     });
@@ -954,12 +961,26 @@ describe('sessions', () => {
     expect(
       attrsOf('detect LanguageDetector')?.['gen_ai.operation.name'],
     ).toBeUndefined();
-    expect(attrsOf('embed SemanticEmbedder')?.['gen_ai.operation.name']).toBe(
-      'embeddings',
-    );
-    expect(
-      attrsOf('embed SemanticEmbedder')?.['builtin_ai.output.chars'],
-    ).toBeUndefined();
+    // No embedding space, so the name falls back to the operation alone.
+    expect(attrsOf('embeddings')).toMatchObject({
+      'gen_ai.operation.name': 'embeddings',
+      'builtin_ai.api': 'SemanticEmbedder',
+      'builtin_ai.method': 'embed',
+    });
+    expect(attrsOf('embeddings')?.['builtin_ai.output.chars']).toBeUndefined();
+  });
+
+  it('names inference spans by operation and keeps the method and API as attributes', async () => {
+    const { api } = installScripted('LanguageModel', ['hi']);
+    install();
+    await promptOf(await api.create())('hello');
+    const span = spanNamed('generate_content');
+    expect(span?.kind).toBe(SpanKind.CLIENT);
+    expect(span?.attributes).toMatchObject({
+      'gen_ai.operation.name': 'generate_content',
+      'builtin_ai.api': 'LanguageModel',
+      'builtin_ai.method': 'prompt',
+    });
   });
 });
 
@@ -972,7 +993,7 @@ describe('context overflow', () => {
     sessions[0]?.fire('contextoverflow');
     await promptOf(session)('two');
 
-    const [first, second] = spansNamed('prompt LanguageModel');
+    const [first, second] = spansNamed('generate_content');
     expect(first?.attributes['builtin_ai.context.compacted']).toBeUndefined();
     expect(second?.attributes['builtin_ai.context.compacted']).toBe(true);
     expect(second?.events.map((e) => e.name)).toEqual([
@@ -990,14 +1011,14 @@ describe('context overflow', () => {
     ]);
     install();
     await promptOf(await api.create())('one');
-    expect(
-      attrsOf('prompt LanguageModel')?.['builtin_ai.context.compacted'],
-    ).toBe(true);
+    expect(attrsOf('generate_content')?.['builtin_ai.context.compacted']).toBe(
+      true,
+    );
   });
 });
 
 describe('errors', () => {
-  it('sets error status and calls an aborted call an abort', async () => {
+  it('sets error status and reports an aborted call as interrupted', async () => {
     const { api } = installScripted('LanguageModel', [
       () =>
         Promise.reject(
@@ -1006,10 +1027,10 @@ describe('errors', () => {
     ]);
     install();
     await expect(promptOf(await api.create())('hi')).rejects.toThrow('stop');
-    const span = spanNamed('prompt LanguageModel');
+    const span = spanNamed('generate_content');
     expect(span?.status.code).toBe(SpanStatusCode.ERROR);
     expect(span?.attributes['gen_ai.response.finish_reasons']).toEqual([
-      'abort',
+      'interrupted',
     ]);
   });
 });
@@ -1061,13 +1082,14 @@ describe('tool exchanges', () => {
       toolResponse('c2', 'get_population', [{ type: 'object', value: 1.4e6 }]),
     ]);
 
-    const root = spanNamed('invoke_agent LanguageModel');
-    const turns = spansNamed('prompt LanguageModel');
+    const root = spanNamed('invoke_agent');
+    const turns = spansNamed('generate_content');
     const weather = spanNamed('execute_tool get_weather');
     const population = spanNamed('execute_tool get_population');
     const rootId = root?.spanContext().spanId;
 
     expect(parentOf(root)).toBeUndefined();
+    expect(root?.attributes['gen_ai.agent.invocation.root']).toBe(true);
     for (const child of [...turns, weather, population])
       expect(parentOf(child)).toBe(rootId);
     expect(turns).toHaveLength(2);
@@ -1107,11 +1129,17 @@ describe('tool exchanges', () => {
       'gen_ai.system_instructions': '[{"type":"text","content":"Be brief."}]',
       'builtin_ai.tool.names': ['get_weather', 'get_population'],
     });
+    // The convention puts the definitions on the spans that hand the tools to
+    // the model: the agent invocation and each inference turn.
     expect(
-      String(
-        attrsOf('create_session LanguageModel')?.['gen_ai.tool.definitions'],
-      ),
-    ).toContain('Weather for a city');
+      attrsOf('create_session LanguageModel')?.['gen_ai.tool.definitions'],
+    ).toBeUndefined();
+    for (const span of [root, ...turns]) {
+      expect(String(span?.attributes['gen_ai.tool.definitions'])).toContain(
+        'Weather for a city',
+      );
+    }
+    expect(root?.attributes['gen_ai.agent.name']).toBeUndefined();
   });
 
   it('keeps tool payloads and definitions off the span without capture', async () => {
@@ -1126,12 +1154,13 @@ describe('tool exchanges', () => {
     expect(
       attrsOf('execute_tool get_weather')?.['gen_ai.tool.call.arguments'],
     ).toBeUndefined();
-    expect(
-      attrsOf('create_session LanguageModel')?.['gen_ai.tool.definitions'],
-    ).toBeUndefined();
+    for (const name of ['invoke_agent', 'generate_content']) {
+      expect(attrsOf(name)?.['gen_ai.tool.definitions']).toBeUndefined();
+    }
+    // A recommended attribute rather than content, so capture does not gate it.
     expect(
       attrsOf('execute_tool get_weather')?.['gen_ai.tool.description'],
-    ).toBeUndefined();
+    ).toBe('Weather for a city');
   });
 
   it('abandons an exchange the page never answered', async () => {
@@ -1144,7 +1173,7 @@ describe('tool exchanges', () => {
     await promptOf(session)('Weather?');
     await promptOf(session)('Something else entirely');
 
-    const roots = spansNamed('invoke_agent LanguageModel');
+    const roots = spansNamed('invoke_agent');
     expect(roots[0]?.attributes['builtin_ai.exchange.abandoned']).toBe(true);
     expect(spanNamed('execute_tool get_weather')).toBeUndefined();
   });
@@ -1157,9 +1186,9 @@ describe('tool exchanges', () => {
     const session = await api.create({ tools });
     await promptOf(session)('Weather?');
     session.destroy?.();
-    expect(
-      attrsOf('invoke_agent LanguageModel')?.['builtin_ai.exchange.abandoned'],
-    ).toBe(true);
+    expect(attrsOf('invoke_agent')?.['builtin_ai.exchange.abandoned']).toBe(
+      true,
+    );
   });
 
   it('reads tool calls out of a stream and forwards every chunk untouched', async () => {
@@ -1171,7 +1200,7 @@ describe('tool exchanges', () => {
     await settled();
 
     expect(seen).toEqual(['Checking', call]);
-    expect(attrsOf('promptStreaming LanguageModel')).toMatchObject({
+    expect(attrsOf('generate_content')).toMatchObject({
       'builtin_ai.stream.chunks': 2,
       'builtin_ai.stream.chars': 8,
       'builtin_ai.tool.call_count': 1,
@@ -1183,8 +1212,8 @@ describe('tool exchanges', () => {
     const { api } = installScripted('LanguageModel', ['hi']);
     install();
     await promptOf(await api.create())('hello');
-    expect(spanNamed('invoke_agent LanguageModel')).toBeUndefined();
-    expect(parentOf(spanNamed('prompt LanguageModel'))).toBeUndefined();
+    expect(spanNamed('invoke_agent')).toBeUndefined();
+    expect(parentOf(spanNamed('generate_content'))).toBeUndefined();
   });
 });
 
@@ -1199,7 +1228,7 @@ it('defaults to the global tracer provider', async () => {
   handles.push(instrumentBuiltInAI());
   await promptOf(await api.create())('hello');
   expect(local.getFinishedSpans().map((s) => s.name)).toContain(
-    'prompt LanguageModel',
+    'generate_content',
   );
   trace.disable();
 });
@@ -1227,7 +1256,8 @@ describe('metrics, side methods and the device', () => {
         .flatMap((s) => s.metrics)
         .map((m) => [m.descriptor.name, m]),
     );
-    const duration = byName.get('gen_ai.client.operation.duration');
+    expect(byName.has('gen_ai.client.operation.duration')).toBe(false);
+    const duration = byName.get('gen_ai.client.inference.duration');
     expect(duration?.descriptor.unit).toBe('s');
     expect(
       duration?.dataPoints.map((p) => p.attributes['builtin_ai.method']).sort(),
@@ -1237,11 +1267,32 @@ describe('metrics, side methods and the device', () => {
       'gen_ai.provider.name': 'google.chrome',
     });
     expect(
-      byName.get('gen_ai.client.operation.time_to_first_chunk')?.dataPoints,
+      byName.get('gen_ai.client.inference.time_to_first_chunk')?.dataPoints,
     ).toHaveLength(1);
     expect(byName.get('builtin_ai.create.duration')?.dataPoints).toHaveLength(
       1,
     );
+  });
+
+  it('records detection on its own metric, never on operation duration', async () => {
+    const { MeterProvider, MetricReader } =
+      await import('@opentelemetry/sdk-metrics');
+    class Reader extends MetricReader {
+      protected async onForceFlush() {}
+      protected async onShutdown() {}
+    }
+    const reader = new Reader();
+    const meter = new MeterProvider({ readers: [reader] }).getMeter('test');
+    const { api } = installScripted('LanguageDetector', []);
+    install({ meter });
+    await (await api.create()).detect?.('bonjour');
+
+    const { resourceMetrics } = await reader.collect();
+    const names = resourceMetrics.scopeMetrics
+      .flatMap((s) => s.metrics)
+      .map((m) => m.descriptor.name);
+    expect(names).toContain('builtin_ai.detect.duration');
+    expect(names).not.toContain('gen_ai.client.operation.duration');
   });
 
   it('traces append and context measurement without opening a turn', async () => {
@@ -1270,7 +1321,7 @@ describe('metrics, side methods and the device', () => {
       'builtin_ai.context.would_overflow': true,
     });
     // Neither is a question, so neither opens a tool exchange.
-    expect(spanNamed('invoke_agent LanguageModel')).toBeUndefined();
+    expect(spanNamed('invoke_agent')).toBeUndefined();
   });
 
   it('sets error status on a tool the page reported as failed', async () => {
@@ -1299,7 +1350,43 @@ describe('metrics, side methods and the device', () => {
     const tool = spanNamed('execute_tool get_weather');
     expect(tool?.status.code).toBe(SpanStatusCode.ERROR);
     expect(tool?.status.message).toBeUndefined();
-    expect(tool?.attributes['error.type']).toBe('ToolError');
+    // The platform's tool error has no code: the convention's fallback type.
+    expect(tool?.attributes['error.type']).toBe('_OTHER');
+    expect(tool?.attributes['gen_ai.tool.call.result']).toBeUndefined();
+  });
+
+  it('records a failed tool result as the call result with capture on', async () => {
+    const { api } = installScripted('LanguageModel', [
+      [toolCall('c1', 'get_weather', {})],
+      'sorry',
+    ]);
+    install({ capturePayloads: true });
+    const session = await api.create({ tools: [{ name: 'get_weather' }] });
+    await promptOf(session)('Weather?');
+    await promptOf(session)([
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'tool-response',
+            value: {
+              callId: 'c1',
+              name: 'get_weather',
+              errorMessage: 'offline',
+            },
+          },
+        ],
+      },
+    ]);
+    const tool = spanNamed('execute_tool get_weather');
+    expect(tool?.status).toEqual({
+      code: SpanStatusCode.ERROR,
+      message: 'offline',
+    });
+    expect(tool?.attributes).toMatchObject({
+      'error.type': '_OTHER',
+      'gen_ai.tool.call.result': '{"errorMessage":"offline"}',
+    });
   });
 
   it('puts the device the model runs on onto every span', async () => {
@@ -1312,10 +1399,7 @@ describe('metrics, side methods and the device', () => {
       const { api } = installScripted('LanguageModel', ['hi']);
       install();
       await promptOf(await api.create())('hello');
-      for (const name of [
-        'create_session LanguageModel',
-        'prompt LanguageModel',
-      ]) {
+      for (const name of ['create_session LanguageModel', 'generate_content']) {
         expect(attrsOf(name)).toMatchObject({
           'builtin_ai.runtime.device_memory_gib': 8,
           'builtin_ai.runtime.cpu_performance_tier': 3,
@@ -1396,7 +1480,7 @@ it('labels the provider from the browser brand, so Edge is not called Chrome', a
     const { api } = installScripted('LanguageModel', ['hi']);
     install();
     await promptOf(await api.create())('hello');
-    expect(attrsOf('prompt LanguageModel')?.['gen_ai.provider.name']).toBe(
+    expect(attrsOf('generate_content')?.['gen_ai.provider.name']).toBe(
       'microsoft.edge',
     );
   } finally {
@@ -1428,7 +1512,7 @@ describe('review fixes', () => {
     const values = [
       attrsOf('execute_tool search')?.['gen_ai.tool.call.arguments'],
       attrsOf('execute_tool search')?.['gen_ai.tool.call.result'],
-      attrsOf('create_session LanguageModel')?.['gen_ai.tool.definitions'],
+      attrsOf('invoke_agent')?.['gen_ai.tool.definitions'],
     ];
     for (const value of values) {
       expect(String(value).length).toBeLessThanOrEqual(200);
@@ -1451,7 +1535,7 @@ describe('review fixes', () => {
     await promptOf(session)('one');
     await promptOf(session)('two');
 
-    const [first, second] = spansNamed('prompt LanguageModel');
+    const [first, second] = spansNamed('generate_content');
     expect(first?.events.map((e) => e.name)).toEqual([
       'builtin_ai.context.overflow',
     ]);
@@ -1472,7 +1556,8 @@ it('records the embedding space, the only model identity an embedder has', async
   await session.embed?.('vector me');
   for (const name of [
     'create_session SemanticEmbedder',
-    'embed SemanticEmbedder',
+    // The convention's `{operation} {model}` name, with the space as model.
+    `embeddings ${space}`,
   ]) {
     expect(attrsOf(name)).toMatchObject({
       'builtin_ai.embedding.space': space,
@@ -1536,9 +1621,7 @@ describe('measured on Canary 159', () => {
     ]);
     install();
     await promptOf(await api.create())('Weather?');
-    expect(attrsOf('prompt LanguageModel')?.['builtin_ai.output.chars']).toBe(
-      11,
-    );
+    expect(attrsOf('generate_content')?.['builtin_ai.output.chars']).toBe(11);
   });
 });
 
@@ -1555,7 +1638,7 @@ describe('streams and limits, as Chrome 159 behaves', () => {
       'output limits',
     );
     await settled();
-    const span = spanNamed('promptStreaming LanguageModel');
+    const span = spanNamed('generate_content');
     expect(span?.attributes).toMatchObject({
       'error.type': 'QuotaExceededError',
       'gen_ai.response.finish_reasons': ['length'],
@@ -1587,9 +1670,9 @@ describe('streams and limits, as Chrome 159 behaves', () => {
     await reader.cancel('navigated away');
     await settled();
     expect(sourceCancelled).toBe('navigated away');
-    expect(
-      attrsOf('promptStreaming LanguageModel')?.['builtin_ai.stream.cancelled'],
-    ).toBe(true);
+    expect(attrsOf('generate_content')?.['builtin_ai.stream.cancelled']).toBe(
+      true,
+    );
   });
 });
 
@@ -1601,7 +1684,7 @@ it('leaves output length off a streamed turn that only asks for a tool', async (
   const session = await api.create({ tools: [{ name: 'get_weather' }] });
   await drain(streamingOf(session)('Weather?'));
   await settled();
-  const attributes = attrsOf('promptStreaming LanguageModel');
+  const attributes = attrsOf('generate_content');
   expect(attributes?.['builtin_ai.tool.call_count']).toBe(1);
   expect(attributes?.['builtin_ai.output.chars']).toBeUndefined();
 });
@@ -1622,7 +1705,7 @@ it('marks only GenAI operations as GenAI spans', async () => {
   session.destroy?.();
   await (await detector.api.create()).detect?.('bonjour');
 
-  for (const name of ['create_session LanguageModel', 'prompt LanguageModel']) {
+  for (const name of ['create_session LanguageModel', 'generate_content']) {
     expect(attrsOf(name)?.['gen_ai.provider.name']).toBe('google.chrome');
   }
   for (const name of [
@@ -1660,7 +1743,7 @@ describe('exchanges across concurrency, clones and uninstall', () => {
       toolResponse('c1', 'get_weather', [{ type: 'text', value: 'rain' }]),
     ]);
 
-    const roots = spansNamed('invoke_agent LanguageModel');
+    const roots = spansNamed('invoke_agent');
     expect(roots).toHaveLength(2);
     const rootFor = (question: string) =>
       roots.find((s) =>
@@ -1708,7 +1791,7 @@ describe('exchanges across concurrency, clones and uninstall', () => {
       toolResponse('c1', 'get_weather', [{ type: 'text', value: 'rain' }]),
     ]);
 
-    const root = spanNamed('invoke_agent LanguageModel');
+    const root = spanNamed('invoke_agent');
     expect(root?.attributes['builtin_ai.exchange.abandoned']).toBeUndefined();
     expect(String(root?.attributes['gen_ai.output.messages'])).toContain(
       'Light rain.',

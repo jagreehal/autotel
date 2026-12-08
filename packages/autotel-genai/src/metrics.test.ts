@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  GEN_AI_AGENT_DURATION_BUCKETS_SECONDS,
   GEN_AI_COST_USD_BUCKETS,
   GEN_AI_DURATION_BUCKETS_SECONDS,
   GEN_AI_TOKEN_USAGE_BUCKETS,
@@ -11,6 +12,7 @@ describe('bucket arrays', () => {
   it('are sorted ascending and frozen', () => {
     for (const arr of [
       GEN_AI_DURATION_BUCKETS_SECONDS,
+      GEN_AI_AGENT_DURATION_BUCKETS_SECONDS,
       GEN_AI_TOKEN_USAGE_BUCKETS,
       GEN_AI_COST_USD_BUCKETS,
     ]) {
@@ -23,6 +25,14 @@ describe('bucket arrays', () => {
   it('token buckets follow the spec advice (1 … 67M)', () => {
     expect(GEN_AI_TOKEN_USAGE_BUCKETS[0]).toBe(1);
     expect(GEN_AI_TOKEN_USAGE_BUCKETS.at(-1)).toBe(67_108_864);
+  });
+
+  it('duration buckets follow the spec advice', () => {
+    expect([...GEN_AI_DURATION_BUCKETS_SECONDS]).toEqual([
+      0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
+    ]);
+    expect(GEN_AI_AGENT_DURATION_BUCKETS_SECONDS).toContain(21_600);
+    expect(GEN_AI_AGENT_DURATION_BUCKETS_SECONDS.at(-1)).toBe(86_400);
   });
 });
 
@@ -43,9 +53,17 @@ describe('genAiMetricViews', () => {
     expect(names).toEqual(
       expect.arrayContaining([
         'gen_ai.client.operation.duration',
-        'gen_ai.client.operation.time_to_first_chunk',
-        'gen_ai.client.operation.time_per_output_chunk',
-        'gen_ai.client.token.usage',
+        'gen_ai.client.inference.duration',
+        'gen_ai.client.embeddings.duration',
+        'gen_ai.client.invoke_agent.duration',
+        'gen_ai.invoke_agent.duration',
+        'gen_ai.execute_tool.duration',
+        'gen_ai.retrieval.duration',
+        'gen_ai.client.inference.time_to_first_chunk',
+        'gen_ai.client.inference.time_per_output_chunk',
+        'gen_ai.client.inference.operation.input_tokens',
+        'gen_ai.client.inference.operation.output_tokens',
+        'gen_ai.client.embeddings.operation.input_tokens',
         'gen_ai.client.cost.usd',
       ]),
     );

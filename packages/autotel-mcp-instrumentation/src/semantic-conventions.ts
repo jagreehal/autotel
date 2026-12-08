@@ -24,7 +24,7 @@ export const MCP_SEMCONV = {
   PROMPT_NAME: 'gen_ai.prompt.name',
   RESOURCE_URI: 'mcp.resource.uri',
   REQUEST_ID: 'jsonrpc.request.id',
-  RESPONSE_STATUS_CODE: 'rpc.response.status_code',
+  RPC_STATUS_CODE: 'rpc.status_code',
 
   // Recommended
   OPERATION_NAME: 'gen_ai.operation.name',
@@ -303,5 +303,5 @@ export const MCP_METRICS = {
 
 /** Histogram bucket boundaries from spec (seconds) */
 export const MCP_DURATION_BUCKETS = [
-  0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300,
+  0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300,
 ];

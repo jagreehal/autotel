@@ -51,6 +51,8 @@ Without `exporter` or `spanProcessors`, `parseConfig` warns once and spans are d
 
 Use `trace()`, `span()`, `instrument()` the same way as in autotel. Register the provider once at module scope, not per request. For Cloudflare bindings and handler wrappers, use `autotel-cloudflare` on top of autotel-edge.
 
+`ctx.recordError(error)` records a failure you handle without rethrowing: ERROR status, `error.type` (the class name, as in autotel) and the exception. It takes whatever a `catch` caught and never throws.
+
 ## Common mistakes
 
 ### HIGH Use Node-only APIs (fs, process, etc.) in code that runs on autotel-edge

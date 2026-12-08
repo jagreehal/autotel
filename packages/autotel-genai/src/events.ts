@@ -29,6 +29,8 @@ import {
   GEN_AI,
   GEN_AI_EVENT,
   GEN_AI_EXT_EVENT,
+  genAiOperationFamily,
+  type GenAiOperationFamily,
   type GenAiOperationName,
   type GenAiProviderName,
 } from './semconv.js';
@@ -53,7 +55,8 @@ export interface GenAiMessagePart {
 
 /** A GenAI message following the spec message schema. */
 export interface GenAiMessage {
-  role: string;
+  /** Set only when the API supplied one; the spec leaves it unset otherwise. */
+  role?: string;
   parts: GenAiMessagePart[];
   [key: string]: unknown;
 }
@@ -64,6 +67,12 @@ export interface GenAiMessage {
  * be declared — rather than by a collector, which drops it silently.
  */
 export const DEFAULT_MAX_CONTENT_BYTES = 200_000;
+
+/** What content capture lost on each side of a call. */
+interface ContentLoss {
+  input?: 'redacted' | 'truncated';
+  output?: 'redacted' | 'truncated';
+}
 
 interface SerializedContent {
   text: string;
@@ -123,7 +132,18 @@ export interface ContentCaptureSettings {
 }
 
 /** Assign `value` under `key` unless it's absent (undefined or empty array). */
-function put(data: UnknownRecord, key: string, value: unknown): void {
+function put(
+  data: UnknownRecord,
+  key: string,
+  value:
+    | string
+    | number
+    | boolean
+    | string[]
+    | GenAiMessage[]
+    | GenAiMessagePart[]
+    | undefined,
+): void {
   if (value === undefined) return;
   if (Array.isArray(value) && value.length === 0) return;
   data[key] = value;
@@ -152,10 +172,7 @@ export function setGenAiContent(
   const attrs: Record<string, string | number> = {};
   // What was lost, per side. Truncation outranks redaction: a placeholder
   // still describes what stood there, a cut end describes nothing.
-  const lost: {
-    input?: 'redacted' | 'truncated';
-    output?: 'redacted' | 'truncated';
-  } = {};
+  const lost: ContentLoss = {};
 
   const place = (
     key: string,
@@ -316,14 +333,22 @@ export function recordEvaluationResult(
 }
 
 export interface GenAiOperationExceptionEvent {
+  /** `gen_ai.operation.name` of the failed operation; picks the event name. */
+  operation?: GenAiOperationName | (string & {});
+  /** The agent invocation went to an out-of-process agent service. */
+  remote?: boolean;
   type?: string;
   message?: string;
   stacktrace?: string;
 }
 
 /**
- * Emit the `gen_ai.client.operation.exception` event for GenAI client
- * exceptions using the OpenTelemetry exception attribute shape.
+ * Emit the exception event for a failed GenAI operation, using the
+ * OpenTelemetry exception attribute shape. The operation picks the name:
+ * `gen_ai.client.inference.exception`, `gen_ai.client.embeddings.exception`,
+ * `gen_ai.invoke_agent.exception` (`gen_ai.client.invoke_agent.exception`
+ * when `remote`), `gen_ai.execute_tool.exception`, and
+ * `gen_ai.client.operation.exception` for every other operation.
  */
 export function recordOperationException(
   ctx: Pick<TraceContext, 'track'>,
@@ -333,5 +358,14 @@ export function recordOperationException(
   put(data, 'exception.type', event.type);
   put(data, 'exception.message', event.message);
   put(data, 'exception.stacktrace', event.stacktrace);
-  ctx.track(GEN_AI_EVENT.CLIENT_OPERATION_EXCEPTION, data);
+  const eventOf = {
+    inference: GEN_AI_EVENT.INFERENCE_EXCEPTION,
+    embeddings: GEN_AI_EVENT.EMBEDDINGS_EXCEPTION,
+    invoke_agent: GEN_AI_EVENT.INVOKE_AGENT_EXCEPTION,
+    client_invoke_agent: GEN_AI_EVENT.CLIENT_INVOKE_AGENT_EXCEPTION,
+    execute_tool: GEN_AI_EVENT.EXECUTE_TOOL_EXCEPTION,
+    retrieval: GEN_AI_EVENT.CLIENT_OPERATION_EXCEPTION,
+    other: GEN_AI_EVENT.CLIENT_OPERATION_EXCEPTION,
+  } satisfies Record<GenAiOperationFamily, string>;
+  ctx.track(eventOf[genAiOperationFamily(event.operation, event.remote)], data);
 }

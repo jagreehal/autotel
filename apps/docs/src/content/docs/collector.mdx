@@ -159,9 +159,12 @@ connectors:
           monotonic: true
 ```
 
-Repeat that for duration, tokens, time to first chunk and tool calls and you
-have cost per model, error rate, streaming latency and tool usage on a stack you
-run yourself.
+Repeat that for `gen_ai.client.inference.duration`,
+`gen_ai.invoke_agent.duration`, `gen_ai.execute_tool.duration`, the
+`gen_ai.client.inference.operation.input_tokens` / `output_tokens` histograms
+and `gen_ai.client.inference.time_to_first_chunk`, matching each on
+`gen_ai.operation.name`, and you have cost per model, error rate, streaming
+latency and tool usage on a stack you run yourself.
 
 :::caution
 The connector emits delta temporality and Prometheus stores cumulative, so add

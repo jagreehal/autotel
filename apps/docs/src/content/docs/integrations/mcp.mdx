@@ -203,9 +203,15 @@ Per the
 - `gen_ai.tool.name` / `gen_ai.prompt.name` / `mcp.resource.uri`
 - `gen_ai.operation.name`: `execute_tool` on tool spans
 - `mcp.protocol.version`, `mcp.session.id` (era-dependent, see above)
-- `error.type`: `tool_error` when the result carries `isError` — on the client
-  span as well as the server's, so the caller's half of the trace does not read
-  as a success
+- `error.type`: `_OTHER` when the result carries `isError`, the JSON-RPC
+  error code (`-32603`) when a request fails with one, on the client the HTTP
+  status when an HTTP response ends the call without one, otherwise the error's
+  class name. An `isError` result marks the client span as well as the server's,
+  so the caller's half of the trace does not read as a success
+- `rpc.status_code`: the JSON-RPC error code of a failed request. A server
+  answering `-32700`, `-32600`, `-32601`, `-32602` or `-32002` served a
+  request the caller sent malformed, so its span keeps the code with status UNSET
+  and no `error.type`, and its duration metric carries no `error.type`
 - `mcp.failure.category` / `mcp.failure.fingerprint`: which failure, and whether
   it is the same one as last time (see below)
 - `mcp.input_required`: the call paused for input instead of completing

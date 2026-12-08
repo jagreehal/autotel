@@ -30,8 +30,9 @@ import {
   type SpanStatus,
 } from '@opentelemetry/api';
 import type { Attributes, Exception, TimeInput } from '@opentelemetry/api';
-import type { TraceContext } from './trace-context';
+import { recordErrorOn, type TraceContext } from './trace-context';
 import { runInternal } from './console-signals';
+import { asRecord } from '../values';
 import { ensureGlobalContextManager } from './context';
 
 /**
@@ -251,7 +252,7 @@ export function applyNativeAttributes(
   for (const [key, value] of Object.entries(attributes)) {
     coerced[key] = coerceAttribute(value);
   }
-  if (typeof span.setAttributes === 'function') {
+  if (span.setAttributes) {
     span.setAttributes(coerced);
     return;
   }
@@ -264,7 +265,7 @@ export function applyNativeAttributes(
 // surfaces map onto the native span identically.
 
 function nativeSetStatus(span: NativeSpanHandle, status: SpanStatus): void {
-  if (typeof span.setStatus !== 'function') {
+  if (!span.setStatus) {
     // The platform marks success itself; only an error needs recording.
     if (status.code === SpanStatusCode.ERROR) {
       span.setAttribute('otel.status_code', 'ERROR');
@@ -296,7 +297,7 @@ export function nativeRecordException(
 ): void {
   // Cloudflare takes the same shapes as OpenTelemetry (Error, string,
   // `{ code | name | message }`), so the exception passes through as is.
-  if (typeof span.recordException === 'function') {
+  if (span.recordException) {
     span.recordException(exception);
     return;
   }
@@ -308,7 +309,7 @@ export function nativeRecordException(
 }
 
 function nativeUpdateName(span: NativeSpanHandle, name: string): void {
-  if (typeof span.updateName === 'function') span.updateName(name);
+  span.updateName?.(name);
 }
 
 function nativeAddEvent(
@@ -317,11 +318,7 @@ function nativeAddEvent(
 ): void {
   // Not app logging: keep it out of log-flood counting.
   runInternal(() => {
-    if (
-      attributesOrStartTime &&
-      typeof attributesOrStartTime === 'object' &&
-      !Array.isArray(attributesOrStartTime)
-    ) {
+    if (asRecord(attributesOrStartTime)) {
       console.log(eventName, attributesOrStartTime);
     } else {
       console.log(eventName);
@@ -367,8 +364,9 @@ export function createNativeTraceContext(
     addLinks: () => {},
     updateName: (newName) => nativeUpdateName(span, newName),
     isRecording: () => span.isTraced,
+    recordError: (cause) => recordErrorOn(ctx, cause),
   };
-  if (typeof span.recordException === 'function') {
+  if (span.recordException) {
     nativeExceptionTargets.add(ctx);
   }
   return ctx;
@@ -448,7 +446,7 @@ export function createNativeSpanShim(
     isRecording: () => span.isTraced,
     recordException: (exception) => nativeRecordException(span, exception),
   } as Span;
-  if (typeof span.recordException === 'function') {
+  if (span.recordException) {
     nativeExceptionTargets.add(shim);
   }
   return shim;

@@ -74,7 +74,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_count\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m]))",
+          "expr": "sum(rate({__name__=~\"gen_ai_client_inference_duration(_seconds)?_count\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])) or sum(rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_count\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m]))",
           "legendFormat": "requests/s",
           "refId": "A"
         }
@@ -141,7 +141,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_count\",service_name=~\"$service\",error_type!=\"\"}[5m])) / sum(rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_count\",service_name=~\"$service\"}[5m]))",
+          "expr": "(sum(rate({__name__=~\"gen_ai_client_inference_duration(_seconds)?_count\",service_name=~\"$service\",error_type!=\"\"}[5m])) / sum(rate({__name__=~\"gen_ai_client_inference_duration(_seconds)?_count\",service_name=~\"$service\"}[5m]))) or (sum(rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_count\",service_name=~\"$service\",error_type!=\"\"}[5m])) / sum(rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_count\",service_name=~\"$service\"}[5m])))",
           "legendFormat": "error rate",
           "refId": "A"
         }
@@ -154,7 +154,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Token usage rate split by input and output tokens. Rate over 5m.",
+      "description": "Token usage rate split by input and output tokens, from gen_ai.client.inference.operation.input_tokens / output_tokens or the older gen_ai.client.token.usage. Rate over 5m.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -201,7 +201,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (gen_ai_token_type) (rate(gen_ai_client_token_usage_sum{service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m]))",
+          "expr": "label_replace(sum (rate(gen_ai_client_inference_operation_input_tokens_sum{service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])), \"gen_ai_token_type\", \"input\", \"\", \"\") or label_replace(sum (rate(gen_ai_client_inference_operation_output_tokens_sum{service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])), \"gen_ai_token_type\", \"output\", \"\", \"\") or sum by (gen_ai_token_type) (rate(gen_ai_client_token_usage_sum{service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m]))",
           "legendFormat": "{{gen_ai_token_type}}",
           "refId": "A"
         }
@@ -214,7 +214,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "LLM operation duration percentiles \u2014 p50/p95/p99 from the gen_ai.client.operation.duration histogram.",
+      "description": "LLM inference duration percentiles: p50/p95/p99 from gen_ai.client.inference.duration, or gen_ai.client.operation.duration from instrumentations on older conventions.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -269,7 +269,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.50, sum by (le) (rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_bucket\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])))",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate({__name__=~\"gen_ai_client_inference_duration(_seconds)?_bucket\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m]))) or histogram_quantile(0.50, sum by (le) (rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_bucket\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])))",
           "legendFormat": "p50",
           "refId": "A"
         },
@@ -278,7 +278,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_bucket\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate({__name__=~\"gen_ai_client_inference_duration(_seconds)?_bucket\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m]))) or histogram_quantile(0.95, sum by (le) (rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_bucket\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])))",
           "legendFormat": "p95",
           "refId": "B"
         },
@@ -287,7 +287,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.99, sum by (le) (rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_bucket\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate({__name__=~\"gen_ai_client_inference_duration(_seconds)?_bucket\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m]))) or histogram_quantile(0.99, sum by (le) (rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_bucket\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])))",
           "legendFormat": "p99",
           "refId": "C"
         }
@@ -345,7 +345,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (gen_ai_request_model) (rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_count\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m]))",
+          "expr": "sum by (gen_ai_request_model) (rate({__name__=~\"gen_ai_client_inference_duration(_seconds)?_count\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])) or sum by (gen_ai_request_model) (rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_count\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m]))",
           "legendFormat": "{{gen_ai_request_model}}",
           "refId": "A"
         }
@@ -400,7 +400,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (gen_ai_request_model, gen_ai_token_type) (rate(gen_ai_client_token_usage_sum{service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m]))",
+          "expr": "label_replace(sum by (gen_ai_request_model) (rate(gen_ai_client_inference_operation_input_tokens_sum{service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])), \"gen_ai_token_type\", \"input\", \"\", \"\") or label_replace(sum by (gen_ai_request_model) (rate(gen_ai_client_inference_operation_output_tokens_sum{service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])), \"gen_ai_token_type\", \"output\", \"\", \"\") or sum by (gen_ai_request_model, gen_ai_token_type) (rate(gen_ai_client_token_usage_sum{service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m]))",
           "legendFormat": "{{gen_ai_request_model}} / {{gen_ai_token_type}}",
           "refId": "A"
         }
@@ -586,7 +586,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Streaming latency as the user experiences it, from gen_ai.response.time_to_first_chunk.",
+      "description": "Streaming latency as the user experiences it, from gen_ai.client.inference.time_to_first_chunk (older names accepted).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -628,7 +628,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(gen_ai_client_time_to_first_chunk_seconds_bucket{service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])))",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate({__name__=~\"gen_ai_client_(inference_|operation_)?time_to_first_chunk_seconds_bucket\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])))",
           "legendFormat": "p50",
           "refId": "A"
         },
@@ -637,7 +637,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(gen_ai_client_time_to_first_chunk_seconds_bucket{service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate({__name__=~\"gen_ai_client_(inference_|operation_)?time_to_first_chunk_seconds_bucket\",service_name=~\"$service\",gen_ai_request_model=~\"$model\"}[5m])))",
           "legendFormat": "p95",
           "refId": "B"
         }
@@ -692,7 +692,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (gen_ai_tool_name) (rate(gen_ai_client_tool_calls_total{service_name=~\"$service\"}[5m]))",
+          "expr": "sum by (gen_ai_tool_name) (rate({__name__=~\"gen_ai_execute_tool_duration(_seconds)?_count\",service_name=~\"$service\"}[5m])) or sum by (gen_ai_tool_name) (rate(gen_ai_client_tool_calls_total{service_name=~\"$service\"}[5m]))",
           "legendFormat": "{{gen_ai_tool_name}}",
           "refId": "A"
         }
@@ -747,7 +747,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (gen_ai_operation_name) (rate({__name__=~\"gen_ai_client_operation_duration(_seconds)?_count\",service_name=~\"$service\"}[5m]))",
+          "expr": "sum by (gen_ai_operation_name) (rate({__name__=~\"gen_ai_(client_(inference|embeddings|invoke_agent|operation)|invoke_agent|retrieval)_duration(_seconds)?_count\",service_name=~\"$service\"}[5m])) or label_replace(sum(rate({__name__=~\"gen_ai_execute_tool_duration(_seconds)?_count\",service_name=~\"$service\"}[5m])), \"gen_ai_operation_name\", \"execute_tool\", \"\", \"\")",
           "legendFormat": "{{gen_ai_operation_name}}",
           "refId": "A"
         }
@@ -773,7 +773,7 @@
         "multi": true,
         "name": "service",
         "options": [],
-        "query": "label_values({__name__=~\"gen_ai_client_operation_duration(_seconds)?_count\"}, service_name)",
+        "query": "label_values({__name__=~\"gen_ai_client_(inference|operation)_duration(_seconds)?_count\"}, service_name)",
         "refresh": 2,
         "regex": "",
         "type": "query"
@@ -790,7 +790,7 @@
         "multi": true,
         "name": "model",
         "options": [],
-        "query": "label_values({__name__=~\"gen_ai_client_operation_duration(_seconds)?_count\",service_name=~\"$service\"}, gen_ai_request_model)",
+        "query": "label_values({__name__=~\"gen_ai_client_(inference|operation)_duration(_seconds)?_count\",service_name=~\"$service\"}, gen_ai_request_model)",
         "refresh": 2,
         "regex": "",
         "type": "query"

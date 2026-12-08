@@ -91,12 +91,87 @@ export function readProperty(source: unknown, key: string): unknown {
   return asRecord(source)?.[key];
 }
 
+/** The string itself, narrowing a union where `asString` cannot. */
+export function isString(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+/** A plain object (an object literal or a null-prototype object), or undefined. */
+export function asPlainObject(value: unknown): UnknownRecord | undefined {
+  const record = asRecord(value);
+  if (record === undefined) return undefined;
+  const proto: unknown = Object.getPrototypeOf(record);
+  return proto === Object.prototype || proto === null ? record : undefined;
+}
+
+/** An Error from any realm (`Error.isError`), or from this one where the runtime lacks it. */
+function isError(value: unknown): value is Error {
+  try {
+    // SAFETY: Error.isError is ES2026; the TypeScript lib here predates it.
+    const isErrorBrand = (Error as { isError?: (value: unknown) => boolean })
+      .isError;
+    return value instanceof Error || isErrorBrand?.(value) === true;
+  } catch {
+    // A Proxy whose getPrototypeOf trap throws.
+    return false;
+  }
+}
+
+/**
+ * The `error.type` for a failure, resolved as autotel's `errorTypeOf` does so
+ * edge and Node spans group alike. A `name` that was set wins, even 'Error'
+ * when assigned explicitly; otherwise the class, since a subclass that never
+ * sets `name` inherits 'Error' from Error.prototype.
+ */
+export function errorTypeOf(error: unknown): string {
+  const record = asRecord(error);
+  if (record === undefined) return 'Error';
+  try {
+    const name = record.name;
+    // An own `name` was set on purpose; an inherited 'Error' is only the default.
+    const set = name !== 'Error' || Object.hasOwn(record, 'name');
+    if (isString(name) && name && set) return name;
+    if (!isError(error)) return 'Error';
+    return error.constructor?.name || 'Error';
+  } catch {
+    // A throwing getter or Proxy trap.
+    return 'Error';
+  }
+}
+
 /**
  * The Error a caller's callback expects, wrapping whatever was actually
- * thrown - a string, a number, an object with no stack.
+ * thrown - a string, a number, an object with no stack. Keeps the original's
+ * type: `{ name: 'Timeout' }` becomes an Error named Timeout. Never throws.
  */
 export function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause));
+  if (isError(cause)) return cause;
+  let wrapped: Error;
+  try {
+    wrapped = new Error(String(cause));
+  } catch {
+    // Object.create(null), or a toString that throws.
+    wrapped = new Error('Unknown error');
+  }
+  wrapped.name = errorTypeOf(cause);
+  return wrapped;
+}
+
+/**
+ * A field of an execution log line, as an OTel attribute. Dates and Errors get
+ * a readable form of their own; everything else goes through the shared rule,
+ * except that a plain object is left for the flattener to walk.
+ */
+export function toLogAttribute(value: unknown): AttributeValue | undefined {
+  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Error) return value.message;
+  if (value instanceof Set) return toAttributeValue([...value]);
+  if (asRecord(value)) return undefined;
+  try {
+    return toAttributeValue(value);
+  } catch {
+    return '<serialization-failed>';
+  }
 }
 
 /**

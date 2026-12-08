@@ -50,7 +50,7 @@
   "homepage": "https://github.com/jagreehal/autotel/tree/main/packages/autotel-effect#readme",
   "peerDependencies": {
     "@effect/opentelemetry": "^4.0.5",
-    "autotel": "*",
+    "autotel": ">=2.23.0",
     "effect": "^4.0.5"
   },
   "peerDependenciesMeta": {

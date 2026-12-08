@@ -25,7 +25,7 @@ import type { TokenUsage } from '../cost.js';
 import type { GenAiObserver } from './types.js';
 import type { GenAiMetadata } from '../agent/types.js';
 import type { UnknownRecord } from '../values.js';
-import { asNumber, asRecord, nonEmptyString } from '../values.js';
+import { asNumber, asRecord, nonEmptyString, readProperty } from '../values.js';
 
 /** LangChain `Serialized` — the identity of a chain/LLM/tool. */
 interface Serialized {
@@ -148,13 +148,19 @@ export function createLangChainObserver(
       _runType,
       runName,
     ) {
-      const name = runName ?? lastIdSegment(chain) ?? 'chain';
       const parentId = keptParent(parentRunId);
-      if (skipChain(name)) {
+      // The class name decides what is plumbing; only the run's own name is
+      // the agent's name.
+      if (skipChain(runName ?? lastIdSegment(chain) ?? '')) {
         reparented.set(runId, parentId);
         return;
       }
-      observe({ type: 'agent.start', id: runId, parentId, agent: { name } });
+      observe({
+        type: 'agent.start',
+        id: runId,
+        parentId,
+        agent: { name: runName },
+      });
     },
     handleChainEnd(_outputs, runId) {
       if (reparented.delete(runId)) return;
@@ -205,7 +211,13 @@ export function createLangChainObserver(
       });
     },
     handleToolEnd(output, runId) {
-      observe({ type: 'tool.end', id: runId, callResult: output });
+      observe({
+        type: 'tool.end',
+        id: runId,
+        callResult: output,
+        // A ToolMessage with status 'error' is a failed tool that did not throw.
+        isErrorResult: readProperty(output, 'status') === 'error' || undefined,
+      });
     },
     handleToolError(error, runId) {
       observe({ type: 'tool.end', id: runId, error });

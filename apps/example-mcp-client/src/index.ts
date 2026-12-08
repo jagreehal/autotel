@@ -71,7 +71,7 @@ await client.connect(transport);
 console.log(`Connected! Protocol era: ${client.getProtocolEra()}\n`);
 
 // Wrap all examples in a root trace to demonstrate distributed tracing
-const runExamples = withTracing({})((ctx) => async () => {
+const runExamples = withTracing({})((_ctx) => async () => {
   // Example 1: Discovery - list available tools
   // Span: "tools/list" with mcp.method.name: "tools/list"
   console.log('--- Example 1: Discover Available Tools ---');
@@ -107,7 +107,7 @@ const runExamples = withTracing({})((ctx) => async () => {
   console.log('\nForecast:', JSON.stringify(forecast, null, 2));
 
   // Example 4: Error handling
-  // Span will have error.type: 'tool_error' on the server side
+  // Span will have error.type: '_OTHER' on the server side
   console.log('\n--- Example 4: Error Handling ---');
   const errorResult = await instrumented.callTool({
     name: 'get_weather',

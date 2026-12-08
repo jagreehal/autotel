@@ -27,6 +27,7 @@ import type { TimeInput } from '@opentelemetry/api';
 import { normalizeAiSdkProvider } from '../ai-sdk-bridge.js';
 import type { GenAiProviderName } from '../semconv.js';
 import { toTokenUsage } from './ai-sdk-fields.js';
+import { asNumber } from '../values.js';
 import type { GenAiObserver } from './types.js';
 
 /** AI SDK usage object — canonical (v5) or legacy (v4) field names. */
@@ -75,9 +76,12 @@ export interface ObserveAiSdkOptions {
   provider?: string;
   /** Request model — used for the span name and as the cost model. */
   model?: string;
+  /**
+   * The telemetry `functionId`, recorded as the agent name. Without it the
+   * `invoke_agent` span is unnamed.
+   */
+  functionId?: string;
 }
-
-const AI_SDK_AGENT_NAME = 'ai-sdk';
 
 export function observeAiSdkResult(
   observe: GenAiObserver,
@@ -108,7 +112,7 @@ export function observeAiSdkResult(
     id: options.id,
     parentId: options.parentId,
     provider,
-    agent: { name: options.model ?? AI_SDK_AGENT_NAME },
+    agent: { name: options.functionId },
   });
   steps.forEach((step, index) => {
     emitChat(observe, step, {
@@ -183,5 +187,5 @@ function emitTools(
 }
 
 function asTimeInput(value: Date | number | undefined): TimeInput | undefined {
-  return value instanceof Date || typeof value === 'number' ? value : undefined;
+  return value instanceof Date ? value : asNumber(value);
 }

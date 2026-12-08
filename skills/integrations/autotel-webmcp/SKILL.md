@@ -84,7 +84,7 @@ instrumentWebMCP({
 });
 ```
 
-The span gets `error.type` and `webmcp.result.error`, and the agent still receives what the library decided to send. A classifier that throws is recorded and ignored rather than allowed to break the call.
+The span gets `error.type` `_OTHER`, `webmcp.result.error` and, when the span factory has `setStatus`, error status; the agent still receives what the library decided to send. A classifier that throws is recorded and ignored rather than allowed to break the call.
 
 ### Inject a span factory to test without a pipeline
 
@@ -97,6 +97,8 @@ instrumentWebMCP({
     return fn({
       setAttribute: (k, v) => (entry.attributes[k] = v),
       end: () => {},
+      // Optional: lets a failed call set error status.
+      setStatus: (status) => (entry.status = status),
     });
   },
 });
@@ -117,23 +119,23 @@ Repeated calls share one installation and are reference-counted. Each caller uni
 
 Shared concepts use canonical names so WebMCP calls land on the dashboards already built for server-side MCP. WebMCP-specific facts sit under `webmcp.*`.
 
-| Attribute                               | Notes                                             |
-| --------------------------------------- | ------------------------------------------------- |
-| `gen_ai.tool.name` / `webmcp.tool.name` | Tool name                                         |
-| `webmcp.installation.id`                | The `instrumentWebMCP()` call the span belongs to |
-| `gen_ai.operation.name`                 | `execute_tool`                                    |
-| `mcp.tool.arguments.size`               | Argument bytes, recorded with capture off         |
-| `mcp.tool.result.size`                  | Result bytes the agent pays for                   |
-| `gen_ai.tool.call.arguments`            | Arguments, only with capture on                   |
-| `gen_ai.tool.call.result`               | The exact string the agent received, capture on   |
-| `webmcp.result.type`                    | The handler's return type before serialisation    |
-| `webmcp.result.envelope`                | The value is an MCP `{ content: [...] }` wrapper  |
-| `webmcp.result.substituted`             | The browser replaced an empty result              |
-| `webmcp.annotations.sent`               | Annotation keys you passed                        |
-| `webmcp.annotations.dropped`            | Annotation keys the browser discarded             |
-| `error.type` / `webmcp.result.error`    | Set when `isErrorResult` recognises a failure     |
+| Attribute                               | Notes                                                                  |
+| --------------------------------------- | ---------------------------------------------------------------------- |
+| `gen_ai.tool.name` / `webmcp.tool.name` | Tool name                                                              |
+| `webmcp.installation.id`                | The `instrumentWebMCP()` call the span belongs to                      |
+| `gen_ai.operation.name`                 | `execute_tool`                                                         |
+| `mcp.tool.arguments.size`               | Argument bytes, recorded with capture off                              |
+| `mcp.tool.result.size`                  | Result bytes the agent pays for                                        |
+| `gen_ai.tool.call.arguments`            | Arguments, only with capture on                                        |
+| `gen_ai.tool.call.result`               | The exact string the agent received, capture on                        |
+| `webmcp.result.type`                    | The handler's return type before serialisation                         |
+| `webmcp.result.envelope`                | The value is an MCP `{ content: [...] }` wrapper                       |
+| `webmcp.result.substituted`             | The browser replaced an empty result                                   |
+| `webmcp.annotations.sent`               | Annotation keys you passed                                             |
+| `webmcp.annotations.dropped`            | Annotation keys the browser discarded                                  |
+| `error.type` / `webmcp.result.error`    | A throw (its name), or `_OTHER` from `isErrorResult`; error status too |
 
-Spans are named `webmcp.install`, `webmcp.tool.register`, `webmcp.tool.execute` and `webmcp.tool.withdraw`.
+Spans are named `webmcp.install`, `webmcp.tool.register`, `execute_tool {tool}`, `webmcp.consent` and `webmcp.tool.withdraw`.
 
 `webmcp.install` is emitted before the patch goes live, so it exists even when nothing registers afterwards. `webmcp.tool.withdraw` is emitted when the `AbortSignal` passed to `registerTool(tool, { signal })` aborts, which is how the platform takes a tool back. Registrations alone only ever grow: without withdrawals, a tool set gated by page state reads as still offered.
 

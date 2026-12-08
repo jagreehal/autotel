@@ -1,28 +1,54 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  context as otelContext,
+  SpanKind,
+  SpanStatusCode,
+} from '@opentelemetry/api';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { recordGenAiMetrics as RecordGenAiMetrics } from './metrics.js';
+import { genAiMetricsOwned } from './invocation.js';
+import { TestContextManager } from './test-context-manager.js';
 
-const traceCalls: { name: unknown; factory: (ctx: unknown) => unknown }[] = [];
 const fakeCtx = { setAttributes: vi.fn(), setAttribute: vi.fn() };
+type TestResult = string | number | object | undefined;
+/** The handler factory traceGenAI hands to `withTracing`, as these tests drive it. */
+type Factory = (
+  ctx: typeof fakeCtx,
+) => (...args: never[]) => Promise<TestResult>;
+const traceCalls: { name: string; spanKind: SpanKind; factory: Factory }[] = [];
 
 // Capture how traceGenAI invokes the core tracing wrapper.
 vi.mock('autotel', () => ({
   withTracing:
-    (options: { name: unknown }) => (factory: (ctx: unknown) => unknown) => {
-      traceCalls.push({ name: options.name, factory });
-      return (...args: unknown[]) =>
-        (factory(fakeCtx) as (...a: unknown[]) => unknown)(...args);
+    (options: { name: string; spanKind: SpanKind }) => (factory: Factory) => {
+      traceCalls.push({
+        name: options.name,
+        spanKind: options.spanKind,
+        factory,
+      });
+      return (...args: never[]) => factory(fakeCtx)(...args);
     },
 }));
 
-const recordedMetrics: unknown[] = [];
+type MetricsInput = Parameters<typeof RecordGenAiMetrics>[0];
+const recordedMetrics: MetricsInput[] = [];
 vi.mock('./metrics.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./metrics.js')>()),
-  recordGenAiMetrics: (input: unknown) => recordedMetrics.push(input),
+  recordGenAiMetrics: (input: MetricsInput) => recordedMetrics.push(input),
 }));
 
-const { traceGenAI, recordGenAiResponse, recordGenAiUsage } =
-  await import('./trace.js');
+const {
+  traceGenAI,
+  recordGenAiErrorResult,
+  recordGenAiResponse,
+  recordGenAiUsage,
+} = await import('./trace.js');
+
+afterEach(() => {
+  otelContext.disable();
+});
 
 beforeEach(() => {
+  otelContext.setGlobalContextManager(new TestContextManager());
   recordedMetrics.length = 0;
   traceCalls.length = 0;
   fakeCtx.setAttributes.mockClear();
@@ -77,13 +103,13 @@ describe('traceGenAI', () => {
     );
   });
 
-  it('falls back to Error for a thrown non-Error', async () => {
+  it('records _OTHER for a thrown non-Error', async () => {
     const run = traceGenAI({ model: 'gpt-4o' })(() => async () => {
       throw 'string failure';
     });
 
     await expect(run()).rejects.toBe('string failure');
-    expect(fakeCtx.setAttribute).toHaveBeenCalledWith('error.type', 'Error');
+    expect(fakeCtx.setAttribute).toHaveBeenCalledWith('error.type', '_OTHER');
   });
 
   it('records the canonical metrics from what the handler wrote', async () => {
@@ -117,6 +143,59 @@ describe('traceGenAI', () => {
     });
   });
 
+  it('marks an error-shaped result as failed and still returns it', async () => {
+    const setStatus = vi.fn();
+    const ctx = { ...fakeCtx, setStatus };
+    traceGenAI({ operation: 'execute_tool', tool: { name: 'lookup' } })(
+      (ctx) => async () => {
+        const result = { isError: true };
+        if (result.isError) recordGenAiErrorResult(ctx);
+        return result;
+      },
+    );
+    const handler = traceCalls[0]!.factory(ctx);
+
+    await expect(handler()).resolves.toEqual({ isError: true });
+    expect(fakeCtx.setAttribute).toHaveBeenCalledWith('error.type', '_OTHER');
+    expect(setStatus).toHaveBeenCalledWith({ code: SpanStatusCode.ERROR });
+    expect(recordedMetrics[0]).toMatchObject({
+      attributes: { 'error.type': '_OTHER' },
+    });
+  });
+
+  it('runs an inference handler marked as owning its metrics', async () => {
+    let owned: boolean | undefined;
+    const chat = traceGenAI({ model: 'gpt-4o' })(() => async () => {
+      owned = genAiMetricsOwned(otelContext.active(), 'inference');
+    });
+    await chat();
+    expect(owned).toBe(true);
+
+    const quiet = traceGenAI({ model: 'gpt-4o', metrics: false })(
+      () => async () => {
+        owned = genAiMetricsOwned(otelContext.active(), 'inference');
+      },
+    );
+    await quiet();
+    expect(owned).toBe(false);
+  });
+
+  it('passes cache and reasoning token counts to the metrics', async () => {
+    const chat = traceGenAI({ model: 'gpt-4o' })((ctx) => async () => {
+      ctx.setAttributes({
+        'gen_ai.usage.cache_read.input_tokens': 40,
+        'gen_ai.usage.cache_write.input_tokens': 7,
+        'gen_ai.usage.reasoning.output_tokens': 12,
+      });
+    });
+    await chat();
+    expect(recordedMetrics[0]).toMatchObject({
+      cacheReadInputTokens: 40,
+      cacheWriteInputTokens: 7,
+      reasoningOutputTokens: 12,
+    });
+  });
+
   it('carries error.type onto the metrics when the call fails', async () => {
     const chat = traceGenAI({ model: 'gpt-4o' })(() => async () => {
       throw new TypeError('bad tool schema');
@@ -137,9 +216,7 @@ describe('traceGenAI', () => {
           return this.model;
         },
     );
-    const handler = traceCalls[0]!.factory(fakeCtx) as (
-      this: unknown,
-    ) => Promise<string>;
+    const handler = traceCalls[0]!.factory(fakeCtx);
 
     await expect(handler.call({ model: 'gpt-4o' })).resolves.toBe('gpt-4o');
   });
@@ -180,7 +257,7 @@ describe('traceGenAI', () => {
     );
   });
 
-  it('uses data_source.id for retrieval spans', async () => {
+  it('names retrieval spans by the operation alone', async () => {
     const run = traceGenAI({
       operation: 'retrieval',
       dataSourceId: 'vector-store-1',
@@ -188,7 +265,39 @@ describe('traceGenAI', () => {
 
     await run();
 
-    expect(traceCalls[0].name).toBe('retrieval vector-store-1');
+    expect(traceCalls[0].name).toBe('retrieval');
+  });
+
+  it('makes inference and embeddings CLIENT spans, the rest INTERNAL', async () => {
+    for (const operation of ['chat', 'embeddings', 'execute_tool']) {
+      await traceGenAI({ operation, model: 'm' })(() => async () => 1)();
+    }
+    expect(traceCalls.map((call) => call.spanKind)).toEqual([
+      SpanKind.CLIENT,
+      SpanKind.CLIENT,
+      SpanKind.INTERNAL,
+    ]);
+  });
+
+  it('marks only the outermost agent invocation as the root', async () => {
+    const inner = traceGenAI({
+      operation: 'invoke_agent',
+      agent: { name: 'researcher' },
+    })(() => async () => 1);
+    const outer = traceGenAI({
+      operation: 'invoke_workflow',
+      workflow: { workflowName: 'triage' },
+    })(() => async () => inner());
+
+    await outer();
+
+    expect(fakeCtx.setAttributes.mock.calls[0]?.[0]).toMatchObject({
+      'gen_ai.agent.name': 'triage',
+    });
+    const roots = fakeCtx.setAttribute.mock.calls.filter(
+      ([key]) => key === 'gen_ai.agent.invocation.root',
+    );
+    expect(roots).toEqual([['gen_ai.agent.invocation.root', true]]);
   });
 
   it('uses agent and workflow names for agentic spans', async () => {
@@ -208,7 +317,7 @@ describe('traceGenAI', () => {
     expect(traceCalls[1].name).toBe('invoke_workflow support_triage');
   });
 
-  it('drops gen_ai.agent.id on internal invoke_agent/plan spans (#242), even with a provider', async () => {
+  it('drops gen_ai.agent.id on internal invoke_agent/plan spans, even with a provider', async () => {
     const invokeAgent = traceGenAI({
       operation: 'invoke_agent',
       provider: 'openai',

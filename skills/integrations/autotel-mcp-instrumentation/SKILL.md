@@ -178,6 +178,8 @@ instrumentMcpServer(server, {
 
 `redactPayload` and `redact` apply on server and client. A redactor that throws records nothing for that value. Failed spans keep `error.type`, `error.code` and the failure category; the message appears only with `captureErrorMessages`. Callers and the SDK always receive the original error.
 
+`error.type` is `_OTHER` for an `isError` result and the JSON-RPC error code when a request fails with one, and `rpc.status_code` carries that code. A server span answering `-32700`, `-32600`, `-32601`, `-32602` or `-32002` keeps the code with status UNSET and no `error.type`: the caller sent a request the server could not serve.
+
 ## Security observability
 
 The MCP boundary is where untrusted data enters an agent. This package makes the
@@ -273,7 +275,7 @@ Source: packages/autotel-mcp-instrumentation/CLAUDE.md
 
 ## Version
 
-Targets autotel-mcp-instrumentation. Requires autotel or autotel-edge, plus an
+Targets autotel-mcp-instrumentation. Requires autotel 3.0.0+ or autotel-edge 7.2.0+, plus an
 MCP SDK: `@modelcontextprotocol/server` / `@modelcontextprotocol/client` ^2
 (protocol `2026-07-28`) and/or `@modelcontextprotocol/sdk` ^1.30 (2025-era).
 All are optional peers. See packages/autotel-mcp-instrumentation/CLAUDE.md for

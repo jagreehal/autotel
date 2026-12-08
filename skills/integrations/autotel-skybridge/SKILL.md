@@ -57,7 +57,7 @@ and `captureToolResults` stay off by default because payloads can carry PII.
   `instrumentMcpClient` caller and the server share one trace, and spans you
   start inside a tool nest under the tool span.
 - Skybridge returns a thrown tool error as an `isError` result. The span gets
-  `ERROR`, `error.type=tool_error`, `mcp.failure.*`, and the original exception
+  `ERROR`, `error.type=_OTHER`, `mcp.failure.*`, and the original exception
   with `error.message`, `error.stack`, and the `why` / `fix` / `code` fields of a
   `createStructuredError`.
 

@@ -8,6 +8,7 @@
 **/.astro/**
 **/.turbo/**
 **/storybook-static/**
+packages/autotel-mcp/src/modules/skills-catalog.generated.ts
 # Local tool state (the impeccable design hook's cache), git-ignored
 .impeccable/
 

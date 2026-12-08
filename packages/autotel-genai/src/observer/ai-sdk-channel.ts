@@ -32,6 +32,7 @@ import { GEN_AI_OPERATION, GEN_AI_TOOL_TYPE } from '../semconv.js';
 import {
   contentToGenAiMessage,
   promptToGenAiMessages,
+  toolsToGenAiDefinitions,
   type InstructionsView,
   type ContentPartView,
   type ModelMessageView,
@@ -44,20 +45,22 @@ import {
 } from './ai-sdk-fields.js';
 import { createGenAiObserver } from './observer.js';
 import type { GenAiObserver, GenAiObserverEvent } from './types.js';
+import type { UnknownRecord } from '../values.js';
 
 const AI_SDK_TELEMETRY_TRACING_CHANNEL = 'ai:telemetry';
-const AI_SDK_AGENT_NAME = 'ai-sdk';
 
 /** A published tracing-channel message: `{ type, event }` plus the settled result. */
-interface ChannelMessage {
+export interface ChannelMessage {
   type?: string;
   event?: ChannelEvent;
-  result?: unknown;
+  result?: ResultView;
   error?: unknown;
 }
 
 interface ChannelEvent {
   callId?: string;
+  /** Telemetry `functionId`: the agent name, when the caller gave one. */
+  functionId?: string;
   provider?: string;
   modelId?: string;
   temperature?: number;
@@ -75,6 +78,8 @@ interface ChannelEvent {
    * system role unless the caller opted into `allowSystemInMessages`.
    */
   instructions?: InstructionsView;
+  /** Prepared tool definitions offered to the model. */
+  tools?: readonly UnknownRecord[];
   recordInputs?: boolean;
   recordOutputs?: boolean;
 }
@@ -112,29 +117,60 @@ export function subscribeAiTelemetry(
   });
 
   // Pair each `start` with its `asyncEnd`/`error` by message-object identity,
-  // recording the observer span id we assigned at start.
+  // recording the observer span id assigned to it.
   const ids = new WeakMap<ChannelMessage, string>();
+  // The span each operation started inside, when the SDK ran it in a tool.
+  const parents = new WeakMap<ChannelMessage, string>();
   let seq = 0;
+
+  function idFor(message: ChannelMessage): string | undefined {
+    const known = ids.get(message);
+    if (known !== undefined) return known;
+    const event = message.event ?? {};
+    const callId = event.callId ?? `op:${seq}`;
+    let id: string;
+    switch (message.type) {
+      case 'generateText':
+      case 'streamText':
+      case 'embed': {
+        id = callId;
+        break;
+      }
+      case 'languageModelCall': {
+        id = `${callId}:lm:${seq++}`;
+        break;
+      }
+      case 'executeTool': {
+        id = `${callId}:tool:${event.toolCall?.toolCallId ?? seq++}`;
+        break;
+      }
+      default: {
+        return undefined;
+      }
+    }
+    ids.set(message, id);
+    return id;
+  }
 
   const handlers = {
     start(message: ChannelMessage) {
       const event = message.event ?? {};
       const callId = event.callId ?? `op:${seq}`;
+      const id = idFor(message);
+      if (id === undefined) return;
       switch (message.type) {
         case 'generateText':
         case 'streamText': {
-          ids.set(message, callId);
           observe({
             type: 'agent.start',
-            id: callId,
+            id,
+            parentId: parents.get(message),
             provider: normalizeProvider(event.provider),
-            agent: { name: event.modelId ?? AI_SDK_AGENT_NAME },
+            agent: { name: event.functionId },
           });
           return;
         }
         case 'languageModelCall': {
-          const id = `${callId}:lm:${seq++}`;
-          ids.set(message, id);
           const content =
             captureContent && event.recordInputs !== false
               ? promptToGenAiMessages(event.messages, event.instructions)
@@ -146,12 +182,13 @@ export function subscribeAiTelemetry(
             request: toChatRequest(event),
             inputMessages: content?.messages,
             systemInstructions: content?.systemInstructions,
+            toolDefinitions: content
+              ? toolsToGenAiDefinitions(event.tools)
+              : undefined,
           });
           return;
         }
         case 'executeTool': {
-          const id = `${callId}:tool:${event.toolCall?.toolCallId ?? seq++}`;
-          ids.set(message, id);
           observe({
             type: 'tool.start',
             id,
@@ -169,10 +206,10 @@ export function subscribeAiTelemetry(
           return;
         }
         case 'embed': {
-          ids.set(message, callId);
           observe({
             type: 'chat.start',
-            id: callId,
+            id,
+            parentId: parents.get(message),
             request: {
               operation: GEN_AI_OPERATION.EMBEDDINGS,
               provider: normalizeProvider(event.provider),
@@ -199,7 +236,18 @@ export function subscribeAiTelemetry(
     },
   };
 
-  return subscribeTracingChannel(AI_SDK_TELEMETRY_TRACING_CHANNEL, handlers);
+  // The SDK runs each operation through the channel's stores, so a call a
+  // tool makes is told which span it started inside.
+  return subscribeTracingChannel<ChannelMessage, string | undefined>(
+    AI_SDK_TELEMETRY_TRACING_CHANNEL,
+    handlers,
+    {
+      enter(message, parent) {
+        if (parent !== undefined) parents.set(message, parent);
+        return idFor(message) ?? parent;
+      },
+    },
+  );
 }
 
 function closeSpan(
@@ -209,7 +257,7 @@ function closeSpan(
   captureContent: boolean,
 ): void {
   const error = message.error;
-  const result = message.result as ResultView | undefined;
+  const result = message.result;
   const event = message.event;
 
   switch (message.type) {

@@ -123,12 +123,34 @@ describe('MCP semconv compliance', () => {
 
   /** The value the most recent span set for `key`, or undefined. */
   function attributeValue(key: string): AttributeValue | undefined {
-    const calls = hoisted.traceCalls.at(-1)?.ctx.setAttribute.mock.calls ?? [];
-    return calls.findLast((call: unknown[]) => call[0] === key)?.[1];
+    const ctx = hoisted.traceCalls.at(-1)?.ctx;
+    // The last write to `key` through either setter.
+    const writes: { order: number; attributes: Attributes }[] = [
+      ...(ctx?.setAttribute.mock.calls ?? []).map(
+        (call: [string, AttributeValue], index: number) => ({
+          order: ctx.setAttribute.mock.invocationCallOrder[index],
+          attributes: { [call[0]]: call[1] },
+        }),
+      ),
+      ...(ctx?.setAttributes.mock.calls ?? []).map(
+        (call: [Attributes], index: number) => ({
+          order: ctx.setAttributes.mock.invocationCallOrder[index],
+          attributes: call[0],
+        }),
+      ),
+    ];
+    let latest: { order: number; attributes: Attributes } | undefined;
+    for (const write of writes) {
+      if (!Object.hasOwn(write.attributes, key)) continue;
+      if (!latest || write.order > latest.order) latest = write;
+    }
+    return latest?.attributes[key];
   }
 
-  it('uses spec-recommended duration buckets starting at 10ms', () => {
-    expect(MCP_DURATION_BUCKETS[0]).toBe(0.01);
+  it('uses the spec-recommended duration buckets', () => {
+    expect(MCP_DURATION_BUCKETS).toEqual([
+      0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300,
+    ]);
   });
 
   it('records tool name in client operation duration metric attributes', async () => {
@@ -1245,7 +1267,55 @@ describe('MCP semconv compliance', () => {
     expect(ctx.updateName).not.toHaveBeenCalled();
     const metricAttrs = hoisted.serverMetricAttrs.at(-1) ?? {};
     expect(metricAttrs[MCP_SEMCONV.TOOL_NAME]).toBeDefined();
+    // Invalid params is the caller's error: recorded, not counted as a failure.
+    expect(attributeValue(MCP_SEMCONV.RPC_STATUS_CODE)).toBe('-32602');
+    expect(attributeValue(MCP_SEMCONV.ERROR_TYPE)).toBeUndefined();
+    expect(ctx.setStatus).toHaveBeenCalledWith({ code: 0 });
+    expect(ctx.recordError).not.toHaveBeenCalled();
+    expect(metricAttrs[MCP_SEMCONV.RPC_STATUS_CODE]).toBe('-32602');
+    expect(metricAttrs[MCP_SEMCONV.ERROR_TYPE]).toBeUndefined();
   });
+
+  it('records a server JSON-RPC error code as error.type and rpc.status_code', async () => {
+    const wrappedTool = await registerServerTool({}, {}, async () => {
+      throw Object.assign(new Error('internal'), { code: -32_603 });
+    });
+    await expect(wrappedTool?.({ q: 'x' })).rejects.toThrow('internal');
+
+    expect(attributeValue(MCP_SEMCONV.ERROR_TYPE)).toBe('-32603');
+    expect(attributeValue(MCP_SEMCONV.RPC_STATUS_CODE)).toBe('-32603');
+    const metricAttrs = hoisted.serverMetricAttrs.at(-1) ?? {};
+    expect(metricAttrs[MCP_SEMCONV.ERROR_TYPE]).toBe('-32603');
+    expect(metricAttrs[MCP_SEMCONV.RPC_STATUS_CODE]).toBe('-32603');
+  });
+
+  it.each([
+    [{ code: -32_602 }, '-32602', '-32602'],
+    [{ code: 503 }, '503', undefined],
+    [{ code: 'HTTP_ERROR', status: 503 }, '503', undefined],
+    [{ code: 'ECONNREFUSED' }, 'Error', undefined],
+  ])(
+    'records a client failure carrying %o as error.type %s',
+    async (fields, errorType, statusCode) => {
+      const { instrumentMcpClient } = await import('./client');
+      const client = {
+        callTool: vi.fn(async (_params: { name: string }) => {
+          throw Object.assign(new Error('failed'), fields);
+        }),
+      };
+      await expect(
+        instrumentMcpClient(client, { enableMetrics: true }).callTool({
+          name: 'get_weather',
+        }),
+      ).rejects.toThrow('failed');
+
+      expect(attributeValue(MCP_SEMCONV.ERROR_TYPE)).toBe(errorType);
+      expect(attributeValue(MCP_SEMCONV.RPC_STATUS_CODE)).toBe(statusCode);
+      const metricAttrs = hoisted.clientMetricAttrs.at(-1) ?? {};
+      expect(metricAttrs[MCP_SEMCONV.ERROR_TYPE]).toBe(errorType);
+      expect(metricAttrs[MCP_SEMCONV.RPC_STATUS_CODE]).toBe(statusCode);
+    },
+  );
 
   it('leaves failure attributes off a silent failure with no text to group on', async () => {
     // An empty fingerprint would collapse every unrelated textless failure into
@@ -1259,7 +1329,7 @@ describe('MCP semconv compliance', () => {
     expect(attributeValue(MCP_SEMCONV.FAILURE_FINGERPRINT)).toBeUndefined();
     expect(attributeValue(MCP_SEMCONV.FAILURE_CATEGORY)).toBeUndefined();
     // Still marked as an error — grouping is additive, never a downgrade.
-    expect(attributeValue(MCP_SEMCONV.ERROR_TYPE)).toBe('tool_error');
+    expect(attributeValue(MCP_SEMCONV.ERROR_TYPE)).toBe('_OTHER');
   });
 
   it('marks a client callTool span as failed when the tool reports isError', async () => {
@@ -1282,7 +1352,7 @@ describe('MCP semconv compliance', () => {
     });
 
     const ctx = hoisted.traceCalls.at(-1)?.ctx;
-    expect(attributeValue(MCP_SEMCONV.ERROR_TYPE)).toBe('tool_error');
+    expect(attributeValue(MCP_SEMCONV.ERROR_TYPE)).toBe('_OTHER');
     expect(ctx.setStatus).toHaveBeenCalledWith({ code: 2 });
     expect(ctx.setStatus).not.toHaveBeenCalledWith({ code: 1 });
     expect(attributeValue(MCP_SEMCONV.FAILURE_CATEGORY)).toBe(
@@ -1291,7 +1361,7 @@ describe('MCP semconv compliance', () => {
     expect(attributeValue(MCP_SEMCONV.FAILURE_FINGERPRINT)).toBeTruthy();
 
     const metricAttrs = hoisted.clientMetricAttrs.at(-1) ?? {};
-    expect(metricAttrs[MCP_SEMCONV.ERROR_TYPE]).toBe('tool_error');
+    expect(metricAttrs[MCP_SEMCONV.ERROR_TYPE]).toBe('_OTHER');
     expect(metricAttrs[MCP_SEMCONV.FAILURE_CATEGORY]).toBe(
       MCP_FAILURE_CATEGORY.AUTH,
     );

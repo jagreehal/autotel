@@ -28,7 +28,7 @@
     "clean": "rimraf dist"
   },
   "peerDependencies": {
-    "autotel-cli": "*"
+    "autotel-cli": ">=1.2.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

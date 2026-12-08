@@ -92,7 +92,7 @@ export interface AgentStartEvent extends SpanStart {
   systemInstructions?: GenAiMessagePart[] | string;
   /**
    * A remote agent call is a CLIENT span and keeps `gen_ai.agent.id`; an
-   * in-process agent is INTERNAL and drops it per spec breaking change #242.
+   * in-process agent is INTERNAL and drops it, as the spec requires.
    */
   remote?: boolean;
 }
@@ -115,6 +115,11 @@ export interface ChatStartEvent extends SpanStart {
   inputMessages?: GenAiMessage[] | string;
   /** Opt-in content — written only when `exportContent` returns it. */
   systemInstructions?: GenAiMessagePart[] | string;
+  /**
+   * Opt-in content: the tools offered to the model, as
+   * `gen_ai.tool.definitions`. Written only when `exportContent` returns it.
+   */
+  toolDefinitions?: unknown;
 }
 
 export interface ChatEndEvent extends SpanEnd {
@@ -157,6 +162,12 @@ export interface ToolStartEvent extends SpanStart {
 
 export interface ToolEndEvent extends SpanEnd {
   type: 'tool.end';
+  /**
+   * The tool returned a result that reports a failure (an MCP `isError`, a
+   * LangChain `ToolMessage` with status `error`): ERROR status and
+   * `error.type` `_OTHER`, with no exception, since nothing was thrown.
+   */
+  isErrorResult?: boolean;
   /** Opt-in content — written only when `exportContent` returns it. */
   callResult?: unknown;
 }

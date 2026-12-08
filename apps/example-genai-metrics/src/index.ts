@@ -139,14 +139,21 @@ async function main() {
   console.log(`Done. ${CONVERSATIONS - failed} completed, ${failed} failed.\n`);
   console.log('The collector derived these from the spans alone:');
   console.log(
-    '  gen_ai.client.operation.duration   by operation, model, error.type',
+    '  gen_ai.client.inference.duration                 by model, error.type',
   );
   console.log(
-    '  gen_ai.client.token.usage          split by gen_ai.token.type',
+    '  gen_ai.client.inference.operation.*_tokens       input and output',
   );
-  console.log('  gen_ai.client.cost.usd             estimated spend by model');
-  console.log('  gen_ai.client.time_to_first_chunk  streaming latency');
-  console.log('  gen_ai.client.tool.calls           per tool name\n');
+  console.log(
+    '  gen_ai.client.cost.usd                           spend by model',
+  );
+  console.log(
+    '  gen_ai.client.inference.time_to_first_chunk      streaming latency',
+  );
+  console.log('  gen_ai.invoke_agent.duration                     per agent');
+  console.log(
+    '  gen_ai.execute_tool.duration                     per tool name\n',
+  );
   console.log('Grafana:     http://localhost:3000');
   console.log('Prometheus:  http://localhost:9090\n');
 }

@@ -75,26 +75,55 @@ export interface TracingChannelHandlers<TMessage = unknown> {
 }
 
 /**
+ * Scope carried through a traced operation's async context. `enter` runs as
+ * each operation starts, with the scope of the operation it started inside
+ * (`undefined` at the top), and returns the scope its own nested operations
+ * see. Takes effect for publishers that run stores (`tracePromise`,
+ * `traceSync`, `traceCallback`).
+ */
+export interface TracingChannelScope<TMessage, TScope> {
+  enter(message: TMessage, parent: TScope | undefined): TScope;
+}
+
+type AsyncHooksModule = typeof import('node:async_hooks');
+
+/**
  * Subscribe to a `tracingChannel` (the `tracing:${name}:{start,end,…}` set).
  * Returns an idempotent unsubscribe; a no-op on runtimes without
- * `tracingChannel` support.
+ * `tracingChannel` support. Pass `scope` to learn which operation each one
+ * started inside.
  */
-export function subscribeTracingChannel<TMessage = unknown>(
+export function subscribeTracingChannel<TMessage = unknown, TScope = never>(
   name: string,
   handlers: TracingChannelHandlers<TMessage>,
+  scope?: TracingChannelScope<TMessage, TScope>,
 ): () => void {
   const dc = loadDiagnosticsChannel();
-  const channel = dc?.tracingChannel?.(name);
+  const channel = dc?.tracingChannel?.<{ scope: TScope }, object>(name);
   if (!channel) return () => {};
   // SAFETY: Node's typings want all five handlers on the object passed in;
   // this passes whichever subset the caller supplied, which is what the
   // channel actually does with it - each is called only if present.
   const subset = handlers as Parameters<typeof channel.subscribe>[0];
   channel.subscribe(subset);
+  const AsyncLocalStorage = scope
+    ? safeRequire<AsyncHooksModule>('node:async_hooks')?.AsyncLocalStorage
+    : undefined;
+  const store = AsyncLocalStorage
+    ? new AsyncLocalStorage<{ scope: TScope }>()
+    : undefined;
+  if (scope && store) {
+    channel.start.bindStore(store, (message) => ({
+      // SAFETY: TMessage is the subscriber's claim about what this channel
+      // publishes, the same claim its handlers make.
+      scope: scope.enter(message as TMessage, store.getStore()?.scope),
+    }));
+  }
   let active = true;
   return () => {
     if (!active) return;
     active = false;
     channel.unsubscribe(subset);
+    if (store) channel.start.unbindStore(store);
   };
 }

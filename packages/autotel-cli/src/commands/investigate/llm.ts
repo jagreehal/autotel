@@ -18,7 +18,7 @@ export interface LlmAnalyticsFlags extends InvestigateFlags {
   startTime?: string;
   endTime?: string;
   serviceName?: string;
-  genAiSystem?: string;
+  genAiProvider?: string;
   genAiRequestModel?: string;
   genAiResponseModel?: string;
   limit?: number;
@@ -37,7 +37,7 @@ async function collectTracesForAnalytics(
   const result = await backend.searchTraces(
     toTraceSearchQuery({
       serviceName: input.serviceName,
-      genAiSystem: input.genAiSystem,
+      genAiProvider: input.genAiProvider,
       genAiRequestModel: input.genAiRequestModel,
       genAiResponseModel: input.genAiResponseModel,
       limit: input.limit ?? 1000,
@@ -71,7 +71,7 @@ export async function runLlmUsage(flags: LlmAnalyticsFlags): Promise<void> {
       },
       filters: {
         serviceName: flags.serviceName ?? null,
-        genAiSystem: flags.genAiSystem ?? null,
+        genAiProvider: flags.genAiProvider ?? null,
         genAiRequestModel: flags.genAiRequestModel ?? null,
         genAiResponseModel: flags.genAiResponseModel ?? null,
       },
@@ -161,7 +161,7 @@ export function registerLlmCommands(program: Command): void {
       .option('--start-time <iso>', 'Start of window (ISO 8601)')
       .option('--end-time <iso>', 'End of window (ISO 8601)')
       .option('--service-name <name>', 'Service filter')
-      .option('--gen-ai-system <name>', 'gen_ai.system filter')
+      .option('--gen-ai-provider <name>', 'gen_ai.provider.name filter')
       .option('--gen-ai-request-model <name>', 'gen_ai.request.model filter')
       .option('--gen-ai-response-model <name>', 'gen_ai.response.model filter')
       .option('--limit <n>', 'Max results', intArg);
@@ -175,7 +175,7 @@ export function registerLlmCommands(program: Command): void {
         startTime: stringOpt(o, 'startTime'),
         endTime: stringOpt(o, 'endTime'),
         serviceName: stringOpt(o, 'serviceName'),
-        genAiSystem: stringOpt(o, 'genAiSystem'),
+        genAiProvider: stringOpt(o, 'genAiProvider'),
         genAiRequestModel: stringOpt(o, 'genAiRequestModel'),
         genAiResponseModel: stringOpt(o, 'genAiResponseModel'),
         limit: numberOpt(o, 'limit'),
@@ -191,7 +191,7 @@ export function registerLlmCommands(program: Command): void {
         startTime: stringOpt(o, 'startTime'),
         endTime: stringOpt(o, 'endTime'),
         serviceName: stringOpt(o, 'serviceName'),
-        genAiSystem: stringOpt(o, 'genAiSystem'),
+        genAiProvider: stringOpt(o, 'genAiProvider'),
         limit: numberOpt(o, 'limit'),
       });
     });
@@ -253,7 +253,7 @@ export function registerLlmCommands(program: Command): void {
         startTime: stringOpt(o, 'startTime'),
         endTime: stringOpt(o, 'endTime'),
         serviceName: stringOpt(o, 'serviceName'),
-        genAiSystem: stringOpt(o, 'genAiSystem'),
+        genAiProvider: stringOpt(o, 'genAiProvider'),
         limit: numberOpt(o, 'limit'),
       });
     });

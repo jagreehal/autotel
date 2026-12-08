@@ -73,6 +73,7 @@ import {
 import {
   contentToGenAiMessage,
   promptToGenAiMessages,
+  toolsToGenAiDefinitions,
   type ContentPartView,
   type InstructionsView,
   type ModelMessageView,
@@ -84,6 +85,7 @@ import {
   type AiSdkUsageFields,
 } from './ai-sdk-fields.js';
 import { createGenAiObserver } from './observer.js';
+import { withActiveAgentInvocation } from '../invocation.js';
 import type { ModelPricingTable } from '../cost.js';
 import type {
   ChatStreamTiming,
@@ -107,13 +109,16 @@ interface OperationStartEvent {
   operationId?: string | undefined;
   provider?: string | undefined;
   modelId?: string | undefined;
-  /** From telemetry settings — used as the agent name. */
+  /**
+   * From telemetry settings: the agent name. Without one the agent is
+   * unnamed, since a model id or SDK name is not the agent's name.
+   */
   functionId?: string | undefined;
   /**
    * Call-level context already filtered by the SDK. Only `userId` and
    * `sessionId` are recorded (`user.id`, `gen_ai.conversation.id`).
    */
-  runtimeContext?: Record<string, unknown> | undefined;
+  runtimeContext?: UnknownRecord | undefined;
   /** The operation's own prompt — stamped on the `invoke_agent` root. */
   messages?: readonly ModelMessageView[] | undefined;
   /**
@@ -142,6 +147,8 @@ interface LanguageModelCallStartEventView {
   messages?: readonly ModelMessageView[] | undefined;
   /** The system content of the standardized prompt; see the note above. */
   instructions?: InstructionsView;
+  /** Prepared tool definitions offered to the model (when content capture is on). */
+  tools?: readonly UnknownRecord[] | undefined;
   /** Whether the SDK call permits recording inputs (default true). */
   recordInputs?: boolean | undefined;
 }
@@ -378,8 +385,6 @@ interface CallState {
   conversationId?: string;
 }
 
-const AI_SDK_AGENT_NAME = 'ai-sdk';
-
 /**
  * Create an AI SDK telemetry integration that streams canonical `gen_ai.*`
  * spans (with cost + streaming timing) for every AI SDK operation.
@@ -441,21 +446,27 @@ export function autotelTelemetry(
     return state?.anonymousToolIds.shift() ?? `${callId}:tool:anon:0`;
   }
 
-  /** Run `execute` within `span`'s OTel context so nested work parents to it. */
+  /**
+   * Run `execute` within `span`'s OTel context so nested work parents to it.
+   * Inside an agent invocation the context carries that too, so a nested AI SDK
+   * call is not counted as a second root.
+   */
   function runInSpan<T>(
     span: Span | undefined,
+    state: CallState | undefined,
     execute: () => PromiseLike<T>,
   ): PromiseLike<T> {
     if (!span) return execute();
+    const context = otelTrace.setSpan(otelContext.active(), span);
     return otelContext.with(
-      otelTrace.setSpan(otelContext.active(), span),
+      state?.hasAgent ? withActiveAgentInvocation(context) : context,
       execute,
     );
   }
 
   function applyRuntimeContext(
     state: CallState,
-    runtimeContext: Record<string, unknown> | undefined,
+    runtimeContext: UnknownRecord | undefined,
   ): void {
     if (!runtimeContext) return;
     const userId = readContextId(runtimeContext.userId);
@@ -570,7 +581,7 @@ export function autotelTelemetry(
         type: 'agent.start',
         id: event.callId,
         provider: normalizeProvider(event.provider),
-        agent: { name: event.functionId ?? event.modelId ?? AI_SDK_AGENT_NAME },
+        agent: { name: event.functionId },
         inputMessages: content?.messages,
         systemInstructions: content?.systemInstructions,
       });
@@ -596,6 +607,9 @@ export function autotelTelemetry(
         },
         inputMessages: content?.messages,
         systemInstructions: content?.systemInstructions,
+        toolDefinitions: content
+          ? toolsToGenAiDefinitions(event.tools)
+          : undefined,
       });
       stampIdentity(id, state);
     },
@@ -665,14 +679,16 @@ export function autotelTelemetry(
       const state = calls.get(event.callId);
       const id = endToolSpanId(event.callId, state, event.toolCall);
       const isError = event.toolOutput.type === 'tool-error';
+      const { error, output } = event.toolOutput;
+      // A failed tool's error is its result: it is what the model is told.
+      let result = output;
+      if (isError) result = error instanceof Error ? error.message : error;
       observe({
         type: 'tool.end',
         id,
-        error: isError ? event.toolOutput.error : undefined,
+        error: isError ? error : undefined,
         callResult:
-          !isError && captureContent && event.recordOutputs !== false
-            ? event.toolOutput.output
-            : undefined,
+          captureContent && event.recordOutputs !== false ? result : undefined,
       });
       spans.delete(id);
     },
@@ -806,15 +822,19 @@ export function autotelTelemetry(
     onAbort(event) {
       const state = calls.get(event.callId);
       if (!state) return;
+      // The caller stopped the call before a finish reason arrived: the spec
+      // reports that as `interrupted`, not as an error.
+      for (const id of state.openLm) {
+        observe({
+          type: 'chat.end',
+          id,
+          response: { finishReasons: ['interrupted'] },
+        });
+      }
       release(event.callId, state);
-      const error = event.reason ?? 'aborted';
-      closeOpenEmbeds(state, error);
+      closeOpenEmbeds(state, event.reason ?? 'aborted');
       if (!state.hasAgent) return;
-      observe({
-        type: 'agent.end',
-        id: event.callId,
-        error,
-      });
+      observe({ type: 'agent.end', id: event.callId });
       spans.delete(event.callId);
     },
 
@@ -822,12 +842,12 @@ export function autotelTelemetry(
       // The dispatcher invokes `onError` with `{ callId, error }`. Close the
       // matching `invoke_agent` root when we can correlate it; otherwise leave
       // it for `onEnd`/`onAbort` (the observer reaps any open children on close).
-      const callId = errorCallId(event);
+      const callId = asString(readProperty(event, 'callId'));
       if (callId === undefined) return;
       const state = calls.get(callId);
       if (!state) return;
       release(callId, state);
-      const error = errorValue(event) ?? event;
+      const error = readProperty(event, 'error') ?? event;
       closeOpenEmbeds(state, error);
       if (!state.hasAgent) return;
       observe({
@@ -847,7 +867,11 @@ export function autotelTelemetry(
       // auto-instrumented HTTP spans become its children.
       const state = calls.get(options.callId);
       const id = state?.openLm.at(-1);
-      const run = runInSpan(id ? spans.get(id) : undefined, options.execute);
+      const run = runInSpan(
+        id ? spans.get(id) : undefined,
+        state,
+        options.execute,
+      );
       if (!id || !providerAttributes) return run;
       const remember = (response: UnknownRecord | undefined): void => {
         // The call may have ended (error, abort) while this was in flight;
@@ -893,13 +917,19 @@ export function autotelTelemetry(
       // `onToolExecutionStart` already opened the tool span; run the tool's
       // `execute` inside it so a nested `generateText` nests under the tool.
       const id = `${options.callId}:tool:${options.toolCallId}`;
-      return runInSpan(spans.get(id), options.execute);
+      return runInSpan(
+        spans.get(id),
+        calls.get(options.callId),
+        options.execute,
+      );
     },
   };
 }
 
 function readContextId(value: unknown): string | undefined {
-  if (typeof value === 'string' && value.length > 0) return value;
+  const text = asString(value);
+  if (text) return text;
+  // User ids are often numeric, bigint included, and are recorded as their digits.
   if (typeof value === 'number' || typeof value === 'bigint') {
     return String(value);
   }
@@ -932,12 +962,4 @@ function mapStreaming(
 
 function msToSeconds(ms: number | undefined): number | undefined {
   return ms === undefined ? undefined : ms / 1000;
-}
-
-function errorCallId(event: unknown): string | undefined {
-  return asString(readProperty(event, 'callId'));
-}
-
-function errorValue(event: unknown): unknown {
-  return readProperty(event, 'error');
 }

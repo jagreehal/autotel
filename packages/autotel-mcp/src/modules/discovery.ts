@@ -310,6 +310,7 @@ function sumTraceTokens(trace: TraceRecord): number {
 
 function isLLMSpan(span: SpanRecord): boolean {
   return Boolean(
+    span.tags['gen_ai.provider.name'] ??
     span.tags['gen_ai.system'] ??
     span.tags['gen_ai.request.model'] ??
     span.tags['gen_ai.response.model'] ??

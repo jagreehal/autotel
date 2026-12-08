@@ -48,15 +48,15 @@ you can see only while a call runs:
 
 ## Spans
 
-| Span                                        | When                                                           |
-| ------------------------------------------- | -------------------------------------------------------------- |
-| `builtin_ai.availability`                   | The page asks whether a model is usable                        |
-| `create_session {api}`                      | The page creates a session: `create_session LanguageModel`     |
-| `{method} {api}`                            | One model call: `prompt LanguageModel`, `summarize Summarizer` |
-| `clone {api}`, `destroy {api}`              | The page forks or tears down a session                         |
-| `append {api}`, `measureContextUsage {api}` | The page adds context, or prices it before a prompt            |
-| `invoke_agent LanguageModel`                | A question on a session with tools: the root of its trace      |
-| `execute_tool {name}`                       | A tool the page ran, rebuilt from the call and its response    |
+| Span                                        | When                                                        |
+| ------------------------------------------- | ----------------------------------------------------------- |
+| `builtin_ai.availability`                   | The page asks whether a model is usable                     |
+| `create_session {api}`                      | The page creates a session: `create_session LanguageModel`  |
+| `{operation} {model}`                       | One model call: `generate_content`, `embeddings {model}`    |
+| `clone {api}`, `destroy {api}`              | The page forks or tears down a session                      |
+| `append {api}`, `measureContextUsage {api}` | The page adds context, or prices it before a prompt         |
+| `invoke_agent`                              | A question on a session with tools: the root of its trace   |
+| `execute_tool {name}`                       | A tool the page ran, rebuilt from the call and its response |
 
 Model calls carry the GenAI attributes that apply on device:
 `gen_ai.operation.name`, `gen_ai.provider.name` (`google.chrome`, or
@@ -109,11 +109,11 @@ fetch: the 190-second one.
 On a session created with `tools`, a question is one trace:
 
 ```
-invoke_agent LanguageModel        "Weather and population of Kyoto?"
-├── prompt LanguageModel          asks for two tools
+invoke_agent                      "Weather and population of Kyoto?"
+├── generate_content              asks for two tools
 ├── execute_tool get_weather
 ├── execute_tool get_population
-└── prompt LanguageModel          "Light rain; 1.4 million people."
+└── generate_content              "Light rain; 1.4 million people."
 ```
 
 Turns and tool runs are siblings, since they run one after another. Each
@@ -128,7 +128,8 @@ The package measures a streaming call as it drains:
 with tool-call chunks read out and passed on as Chrome sent them. You get the
 stream at once, and the span closes when the stream does. A stream that fails
 records `error.type` and error status; one you cancel records
-`builtin_ai.stream.cancelled`, and cancelling it stops the model. A generation
+`builtin_ai.stream.cancelled` and finish reason `interrupted`, and cancelling
+it stops the model. A generation
 that reaches the output limit records finish reason `length`.
 
 ## Payload capture
@@ -160,8 +161,9 @@ you which.
 
 ## Metrics
 
-`gen_ai.client.operation.duration` and
-`gen_ai.client.operation.time_to_first_chunk` follow the GenAI convention, and
+`gen_ai.client.inference.duration`, `gen_ai.client.embeddings.duration` and
+`gen_ai.client.inference.time_to_first_chunk` follow the GenAI convention
+(`detect` records on `builtin_ai.detect.duration`), and
 `builtin_ai.create.duration` keeps model downloads out of call latency, split by
 `builtin_ai.download.real`. Every span also carries the device's memory, CPU
 performance tier and logical cores, since on device the hardware sets the

@@ -23,9 +23,17 @@ import {
 export interface SpanApi {
   setAttribute: (key: string, value: string | number | boolean) => void;
   end: () => void;
+  /**
+   * OpenTelemetry's `Span.setStatus`. Optional so a factory without status
+   * support still works; a failed call then carries only `error.type`.
+   */
+  setStatus?: (status: { code: number; message?: string }) => void;
 }
 
 export type SpanFn = <T>(name: string, fn: (span: SpanApi) => T) => T;
+
+/** What a tool handler returned, typed as the platform types it. */
+export type ToolResult = Awaited<ReturnType<WebMCP.ToolExecuteCallback>>;
 
 export interface InstrumentOptions {
   /**
@@ -41,14 +49,14 @@ export interface InstrumentOptions {
   /** Truncate captured payloads to this many characters. Default 2048. */
   maxPayloadLength?: number;
   /** Classify application-normalised failures that are returned instead of thrown. */
-  isErrorResult?: (value: unknown) => boolean;
+  isErrorResult?: (value: ToolResult) => boolean;
   /**
    * Classify a returned value as a refusal — the tool declining to act, which
    * is not a failure. Defaults to `describeRefusal` and its two recognised
    * sentences; supply your own when your tools refuse in their own words, or
    * when that wording changes.
    */
-  isRefusal?: (value: unknown) => string | undefined;
+  isRefusal?: (value: ToolResult) => string | undefined;
   /**
    * Fold the handler's source into `webmcp.tool.descriptor`.
    *
@@ -90,6 +98,11 @@ export interface Instrumentation {
 }
 
 const DEFAULT_MAX_PAYLOAD = 2048;
+/**
+ * OpenTelemetry's `SpanStatusCode.ERROR`, as a number: this entry imports no
+ * telemetry package.
+ */
+const SPAN_STATUS_ERROR = 2;
 
 interface InstallationState {
   recordConsent(record: ConsentRecord): void;
@@ -136,10 +149,15 @@ const truncate = (value: string, max: number) =>
     ? value
     : `${value.slice(0, max)}...[${value.length} chars]`;
 
-const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+const isThenable = (value: ToolResult): value is PromiseLike<ToolResult> =>
   (typeof value === 'object' || typeof value === 'function') &&
   value !== null &&
-  typeof (value as PromiseLike<unknown>).then === 'function';
+  'then' in value &&
+  typeof value.then === 'function';
+
+/** The type of a thrown value: its class name, or what `typeof` calls it. */
+const thrownType = (error: unknown): string =>
+  error instanceof Error ? error.name : typeof error;
 
 export interface CoreInstrumentOptions extends InstrumentOptions {
   /** Span factory. Required here; `autotel-webmcp` supplies a default. */
@@ -213,8 +231,11 @@ export function instrumentWebMCP(
     });
 
   const wrapExecute =
-    (name: string, execute: (input: unknown, opts: unknown) => unknown) =>
-    (input: unknown, opts: unknown) =>
+    (
+      name: string,
+      execute: WebMCP.ToolExecuteCallback,
+    ): WebMCP.ToolExecuteCallback =>
+    (input, opts) =>
       // Named for the GenAI convention — `execute_tool {gen_ai.tool.name}` —
       // so a trace list reads as the tools that ran rather than one repeated
       // string. The tool name stays on `webmcp.tool.name` for filtering.
@@ -246,7 +267,7 @@ export function instrumentWebMCP(
           span.setAttribute('gen_ai.tool.call.arguments', capturedInput);
         }
 
-        const record = (value: unknown) => {
+        const record = (value: ToolResult) => {
           const described = describeResult(value);
           try {
             const refusal = classifyRefusal(value);
@@ -257,19 +278,20 @@ export function instrumentWebMCP(
           } catch (error) {
             span.setAttribute(
               'webmcp.classifier.error.type',
-              error instanceof Error ? error.name : typeof error,
+              thrownType(error),
             );
           }
           if (isErrorResult) {
             try {
               if (isErrorResult(value)) {
-                span.setAttribute('error.type', 'tool_error');
+                span.setAttribute('error.type', '_OTHER');
                 span.setAttribute('webmcp.result.error', true);
+                span.setStatus?.({ code: SPAN_STATUS_ERROR });
               }
             } catch (error) {
               span.setAttribute(
                 'webmcp.classifier.error.type',
-                error instanceof Error ? error.name : typeof error,
+                thrownType(error),
               );
             }
           }
@@ -289,7 +311,7 @@ export function instrumentWebMCP(
           // Chrome's "Operation succeeded" for an empty result would make
           // installing telemetry change what the agent receives, and would go
           // on doing it after Chrome stopped.
-          return value === undefined || typeof value === 'string'
+          return value === undefined || described.type === 'string'
             ? value
             : described.serialized;
         };
@@ -302,11 +324,9 @@ export function instrumentWebMCP(
          * the factory is whatever the host supplied.
          */
         const failed = (error: unknown): never => {
-          span.setAttribute(
-            'error.type',
-            error instanceof Error ? error.name : typeof error,
-          );
+          span.setAttribute('error.type', thrownType(error));
           span.setAttribute('webmcp.result.error', true);
+          span.setStatus?.({ code: SPAN_STATUS_ERROR });
           if (capture) {
             span.setAttribute(
               'webmcp.error.message',
@@ -331,9 +351,7 @@ export function instrumentWebMCP(
             settled();
             return record(result);
           }
-          return Promise.resolve(result)
-            .then(record, failed)
-            .finally(settled) as never;
+          return Promise.resolve(result).then(record, failed).finally(settled);
         } catch (error) {
           settled();
           return failed(error);
@@ -349,9 +367,11 @@ export function instrumentWebMCP(
    * continuously, not at teardown — so an inventory built from registrations
    * alone only ever grows, and lists tools the agent can no longer see.
    */
-  const watchWithdrawal = (name: string, registerOptions: unknown) => {
-    const signal = (registerOptions as { signal?: AbortSignal } | undefined)
-      ?.signal;
+  const watchWithdrawal = (
+    name: string,
+    registerOptions: WebMCP.ModelContextRegisterToolOptions | undefined,
+  ) => {
+    const signal = registerOptions?.signal;
     if (!signal) return;
     const record = () =>
       emit('webmcp.tool.withdraw', (span) => {
@@ -374,27 +394,24 @@ export function instrumentWebMCP(
   );
   const nativeRegister = original.registerTool;
   const instrumentedRegister = async (
-    tool: Record<string, unknown>,
-    registerOptions?: unknown,
+    tool: WebMCP.ModelContextTool,
+    registerOptions?: WebMCP.ModelContextRegisterToolOptions,
   ) => {
-    const name = String(tool['name']);
-    const sent = tool['annotations'] as Record<string, unknown> | undefined;
-    const title = tool['title'];
+    const name = String(tool.name);
+    const sent = tool.annotations;
+    const title = tool.title;
     const fingerprint = descriptorFingerprint({
       annotations: sent,
-      description: tool['description'],
-      handler: fingerprintHandler ? tool['execute'] : undefined,
-      inputSchema: tool['inputSchema'],
+      description: tool.description,
+      handler: fingerprintHandler ? tool.execute : undefined,
+      inputSchema: tool.inputSchema,
       name,
       title,
     });
 
     const instrumented = {
       ...tool,
-      execute: wrapExecute(
-        name,
-        tool['execute'] as (i: unknown, o: unknown) => unknown,
-      ),
+      execute: wrapExecute(name, tool.execute),
     };
 
     watchWithdrawal(name, registerOptions);
@@ -405,11 +422,11 @@ export function instrumentWebMCP(
       span.setAttribute('gen_ai.tool.name', name);
       span.setAttribute(
         'webmcp.tool.description.length',
-        String(tool['description'] ?? '').length,
+        String(tool.description ?? '').length,
       );
       span.setAttribute(
         'webmcp.tool.has_input_schema',
-        tool['inputSchema'] !== undefined,
+        tool.inputSchema !== undefined,
       );
       span.setAttribute('webmcp.tool.descriptor', fingerprint);
       span.setAttribute(
@@ -425,10 +442,11 @@ export function instrumentWebMCP(
           Object.keys(sent).join(','),
         );
 
-      const outcome = await Reflect.apply(nativeRegister, original, [
+      const outcome = await nativeRegister.call(
+        original,
         instrumented,
         registerOptions,
-      ]);
+      );
 
       const previous = fingerprints.get(name);
       fingerprints.set(name, fingerprint);
@@ -445,14 +463,11 @@ export function instrumentWebMCP(
           (registeredTool) => registeredTool.name === name,
         );
       } catch (error) {
-        introspectionErrorType =
-          error instanceof Error ? error.name : typeof error;
+        introspectionErrorType = thrownType(error);
       }
       const dropped = registered
-        ? diffAnnotations(
-            sent,
-            registered.annotations as Record<string, unknown> | undefined,
-          )
+        ? // Copies, so the annotation interfaces read as plain key records.
+          diffAnnotations({ ...sent }, { ...registered.annotations })
         : [];
 
       if (dropped.length > 0)
@@ -488,7 +503,7 @@ export function instrumentWebMCP(
       for (const cleanup of withdrawalCleanups) cleanup();
       if (ownRegisterDescriptor)
         Object.defineProperty(original, 'registerTool', ownRegisterDescriptor);
-      else delete (original as { registerTool?: unknown }).registerTool;
+      else Reflect.deleteProperty(original, 'registerTool');
     },
   };
   installations.set(original, state);

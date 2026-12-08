@@ -244,7 +244,14 @@ interface McpInstrumentationConfig {
 - `mcp.client.name` / `mcp.client.version` - the client software as it names
   itself: per request on 2026-07-28 (the `clientInfo` envelope), from
   `initialize` on a 2025-era connection. Not a user and not a credential
-- `error.type` - `tool_error` when the result carries `isError`
+- `error.type` - `_OTHER` when the result carries `isError`, the JSON-RPC
+  error code (`-32603`) when a request fails with one, on the client the HTTP
+  status when an HTTP response ends the call without one, otherwise the error's
+  class name
+- `rpc.status_code` - the JSON-RPC error code of a failed request. A server
+  answering `-32700`, `-32600`, `-32601`, `-32602` or `-32002` served a
+  request the caller sent malformed, so its span keeps the code with status UNSET
+  and no `error.type`, and its duration metric carries no `error.type`
 - `mcp.input_required` - the call paused for input instead of completing (span
   status is left UNSET, since a pause is neither success nor failure)
 - `gen_ai.tool.call.arguments` / `gen_ai.tool.call.result` - opt-in only
@@ -737,7 +744,7 @@ export default wrapModule(
 );
 ```
 
-Install `autotel-edge` (or `autotel-cloudflare`, which depends on it). Enable
+Install `autotel-edge` 7.2.0 or later (or `autotel-cloudflare`, which depends on it). Enable
 `nodejs_compat` for AsyncLocalStorage span context. `spanKind` applies on the
 OTel SDK path; Cloudflare native tracing sets its own span kinds.
 

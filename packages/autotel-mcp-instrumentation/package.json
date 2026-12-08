@@ -100,8 +100,8 @@
     "@modelcontextprotocol/client": "^2.3.1",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@modelcontextprotocol/server": "^2.3.1",
-    "autotel": "*",
-    "autotel-edge": "*"
+    "autotel": ">=3.0.0",
+    "autotel-edge": ">=7.2.0"
   },
   "peerDependenciesMeta": {
     "@modelcontextprotocol/client": {
