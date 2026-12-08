@@ -27,7 +27,8 @@ import {
   type TokenUsage,
 } from './cost.js';
 import { GEN_AI, GEN_AI_PROVIDER, type GenAiProviderName } from './semconv.js';
-import type { Attributes } from '@opentelemetry/api';
+import type { AttributeValue, Attributes } from '@opentelemetry/api';
+import { asString, type UnknownRecord } from './values.js';
 
 /** Legacy AI SDK (`LegacyOpenTelemetry`) attribute keys we understand. */
 export const AI_SDK_ATTR = {
@@ -46,7 +47,7 @@ export const AI_SDK_ATTR = {
   TELEMETRY_FUNCTION_ID: 'ai.telemetry.functionId',
 } as const;
 
-const PROVIDER_PREFIX_MAP: Record<string, GenAiProviderName> = {
+const PROVIDER_PREFIX_MAP = {
   openai: GEN_AI_PROVIDER.OPENAI,
   azure: GEN_AI_PROVIDER.AZURE_AI_OPENAI,
   anthropic: GEN_AI_PROVIDER.ANTHROPIC,
@@ -56,12 +57,13 @@ const PROVIDER_PREFIX_MAP: Record<string, GenAiProviderName> = {
   'amazon-bedrock': GEN_AI_PROVIDER.AWS_BEDROCK,
   bedrock: GEN_AI_PROVIDER.AWS_BEDROCK,
   cohere: GEN_AI_PROVIDER.COHERE,
-  mistral: GEN_AI_PROVIDER.MISTRAL_AI,
+  mistral: GEN_AI_PROVIDER.MISTRAL,
   groq: GEN_AI_PROVIDER.GROQ,
+  ollama: GEN_AI_PROVIDER.OLLAMA,
   deepseek: GEN_AI_PROVIDER.DEEPSEEK,
   perplexity: GEN_AI_PROVIDER.PERPLEXITY,
   xai: GEN_AI_PROVIDER.X_AI,
-};
+} satisfies Record<string, GenAiProviderName>;
 
 /**
  * Normalize an AI SDK provider id (e.g. `openai.chat`, `amazon-bedrock`,
@@ -70,17 +72,22 @@ const PROVIDER_PREFIX_MAP: Record<string, GenAiProviderName> = {
  */
 export function normalizeAiSdkProvider(provider: string): GenAiProviderName {
   const head = provider.split('.')[0]?.toLowerCase() ?? provider;
-  return PROVIDER_PREFIX_MAP[head] ?? provider;
+  // Own entries only, so an id such as `constructor` stays itself.
+  const known = Object.entries(PROVIDER_PREFIX_MAP).find(
+    ([prefix]) => prefix === head,
+  );
+  return known?.[1] ?? provider;
 }
 
-function num(value: unknown): number | undefined {
+function num(value: AttributeValue | undefined): number | undefined {
+  // An attribute value is a string, number, boolean or array; tokens are the number arm.
   return typeof value === 'number' && Number.isFinite(value)
     ? value
     : undefined;
 }
 
-function str(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
+function str(value: AttributeValue | undefined): string | undefined {
+  return asString(value) || undefined;
 }
 
 /**
@@ -220,7 +227,7 @@ export interface AiSdkEnrichContext {
   spanType: AiSdkSpanType;
   operationId: string;
   callId: string;
-  runtimeContext?: Record<string, unknown>;
+  runtimeContext?: UnknownRecord;
 }
 
 export interface AutotelEnrichOptions {

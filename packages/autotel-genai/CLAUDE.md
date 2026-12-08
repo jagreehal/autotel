@@ -79,7 +79,14 @@ exactly aligned with them.
   from flat `*.start`/`*.end` events, force-closes abandoned children, gates
   sensitive content behind an `exportContent` privacy callback, and keeps token
   usage on leaf `chat` spans only so aggregate `agent`/`workflow` spans never
-  double-count `gen_ai.usage.*`. Ships framework glue: `createLangChainObserver`
+  double-count `gen_ai.usage.*`. It records the per-operation metrics through
+  `recordGenAiMetrics` on every span end (durations, token histograms, usage
+  counters, `remote` agents on the client duration) and sets `error.type` from
+  `errorTypeOf` in `values.ts`. A model call inside a `traceGenAI` wrapper of
+  the same family is left to the wrapper (`withGenAiMetricsOwner` in
+  `invocation.ts`), so one call is never measured twice. `gen_ai.agent.name` is
+  only ever the agent's own name (AI SDK `functionId`, LangChain `runName`):
+  never a model id, class name or SDK name; without one it is unset. Ships framework glue: `createLangChainObserver`
   (LangChain/LangGraph callback handler), `createMastraObserver` (a Mastra
   `ObservabilityExporter`; maps `agent_run`/`model_generation`/`rag_embedding`/
   tool calls/`workflow_*`, drops `model_step`+`model_inference` so usage is not
@@ -121,7 +128,8 @@ exactly aligned with them.
     value. `subscribeAiTelemetry`
     (`ai-sdk-channel.ts`) is the zero-config path: it subscribes to the `ai:telemetry`
     Node tracing channel (loaded edge-safely via `process.getBuiltinModule`, no
-    static `node:` import), pairs `start`↔`asyncEnd` by message-object identity, and
+    static `node:` import), pairs `start`↔`asyncEnd` by message-object identity,
+    nests a call a tool makes under the tool through the channel's `scope`, and
     emits the same tree with usage+cost but no streaming timing. `autotelEnrich`
     (in `ai-sdk-bridge.ts`) is an `@ai-sdk/otel` `enrichSpan` helper. Provenance +
     runtimeContext mapping only; it **cannot** add cost (the SDK gives `enrichSpan`
@@ -166,10 +174,16 @@ exactly aligned with them.
 - **Spec fidelity.** Match `scripts/semconv-genai-registry.json`, regenerated from a
   checkout of `open-telemetry/semantic-conventions-genai` with
   `node scripts/check-semconv-drift.mjs --update-genai <checkout>`.
-  `gen_ai.request.top_k` and `gen_ai.retrieval.top_k` are ints. Honor breaking
-  change #242: drop `gen_ai.agent.id` on _internal_ `invoke_agent` spans
+  `gen_ai.request.top_k` and `gen_ai.retrieval.top_k` are ints. Drop
+  `gen_ai.agent.id` on _internal_ `invoke_agent` spans
   (`genAiAgentAttributes(…, { internal: true })`). Include `server.address` /
-  `server.port` and the `gen_ai.client.operation.exception` event surface.
+  `server.port`. Exception events are named per operation
+  (`gen_ai.client.inference.exception`, `gen_ai.client.embeddings.exception`,
+  `gen_ai.invoke_agent.exception`, `gen_ai.client.invoke_agent.exception`,
+  `gen_ai.execute_tool.exception`), with `gen_ai.client.operation.exception`
+  for any other operation. Metrics are per operation too: inference,
+  embeddings, agent, tool and retrieval durations, and per-operation token
+  histograms.
 - **Tree-shaking.** Keep subpath exports (`./cost`, `./metrics`, …) and explicit
   named exports in `index.ts`. No barrel `export *`.
 - **Core stays generic.** AI/LLM/GenAI code lives here, never back in `autotel`.

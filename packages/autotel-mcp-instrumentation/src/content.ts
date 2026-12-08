@@ -10,6 +10,7 @@ import type {
   PayloadInfo,
   TextInfo,
 } from './types.js';
+import { asNumber, asRecord, asString, readProperty } from './values.js';
 
 type ContentConfig = Pick<
   McpInstrumentationConfig,
@@ -97,18 +98,15 @@ function sanitized(config: ContentConfig, error: unknown, name: string): Error {
   const type = errorName(error);
   const message = failureMessage(
     config,
-    error instanceof Error
-      ? error.message
-      : typeof error === 'string'
-        ? error
-        : undefined,
+    error instanceof Error ? error.message : asString(error),
     name,
   );
   const copy: Error & { code?: unknown } = new Error(message ?? '');
   copy.name = type;
   // A code is an identifier; a structured error's why/fix/details are text.
-  const code = (error as { code?: unknown } | null)?.code;
-  if (typeof code === 'string' || typeof code === 'number') copy.code = code;
+  const code = readProperty(error, 'code');
+  const kept = asString(code) ?? asNumber(code);
+  if (kept !== undefined) copy.code = kept;
   return copy;
 }
 
@@ -123,14 +121,33 @@ const ORIGINAL = new WeakMap<object, unknown>();
  * callers get the real error.
  */
 export function thrownInSpan(error: unknown, recorded: unknown): unknown {
-  if (recorded !== error && typeof recorded === 'object' && recorded !== null)
-    ORIGINAL.set(recorded, error);
+  const copy = asRecord(recorded);
+  if (recorded !== error && copy) ORIGINAL.set(copy, error);
   return recorded;
+}
+
+/** A request the caller could not have served, returned out of its span so the span does not record a failure. */
+class CallerRejection {
+  constructor(readonly cause: unknown) {}
+}
+
+/**
+ * End a server span on a caller error without marking it failed: the span
+ * records what is thrown through it, so the error leaves as a value. Pair with
+ * {@link settleCallerRejection} outside the span.
+ */
+export function callerRejection(cause: unknown): CallerRejection {
+  return new CallerRejection(cause);
+}
+
+/** Outside the span: throw a caller error again, pass any result through. */
+export function settleCallerRejection<T>(value: T | CallerRejection): T {
+  if (value instanceof CallerRejection) throw value.cause;
+  return value;
 }
 
 /** Rethrow what the traced code threw, never the recordable copy. */
 export function rethrowOriginal(thrown: unknown): never {
-  throw typeof thrown === 'object' && thrown !== null && ORIGINAL.has(thrown)
-    ? ORIGINAL.get(thrown)
-    : thrown;
+  const key = asRecord(thrown);
+  throw key && ORIGINAL.has(key) ? ORIGINAL.get(key) : thrown;
 }

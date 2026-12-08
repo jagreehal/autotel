@@ -32,4 +32,4 @@ pnpm build && vercel deploy --prebuilt
 ## What to look for
 
 - `tools/call search-flights` on the server has the client's span as its parent, and `db.query flights` nests under it.
-- `tools/call book-flight` records `ERROR` with `error.type=tool_error`, `mcp.failure.fingerprint`, and an `exception` event holding `Unknown flight XX999`.
+- `tools/call book-flight` records `ERROR` with `error.type=_OTHER`, `mcp.failure.fingerprint`, and an `exception` event holding `Unknown flight XX999`.

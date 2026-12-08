@@ -296,7 +296,7 @@ describe('Tasks', () => {
     await send(client, 'tasks/get', { taskId: 'task_7' });
     for (const span of [serverSpan('tasks/get'), clientSpan('tasks/get')]) {
       expect(span?.status.code).toBe(SpanStatusCode.ERROR);
-      expect(span?.attributes['error.type']).toBe('tool_error');
+      expect(span?.attributes['error.type']).toBe('_OTHER');
       // Grouped like any other tool error, so two occurrences share a fingerprint.
       expect(span?.attributes['mcp.failure.category']).toBeDefined();
       expect(span?.attributes['mcp.failure.fingerprint']).toBeDefined();
@@ -329,7 +329,7 @@ describe('Tasks', () => {
     await send(client, 'tasks/result', { taskId: 'task_42' });
     const span = serverSpan('tasks/result');
     expect(span?.status.code).toBe(SpanStatusCode.ERROR);
-    expect(span?.attributes['error.type']).toBe('tool_error');
+    expect(span?.attributes['error.type']).toBe('_OTHER');
   });
 
   it('counts the tasks a tasks/list returned', async () => {
@@ -403,7 +403,10 @@ describe('Skills over MCP', () => {
       send(client, 'skills/get', { uri: 'skill://made-up/SKILL.md' }),
     ).rejects.toThrow();
     const span = serverSpan('skills/get');
-    expect(span?.status.code).toBe(SpanStatusCode.ERROR);
+    // A URI the server does not serve is the caller's error, not the server's.
+    expect(span?.status.code).toBe(SpanStatusCode.UNSET);
+    expect(span?.attributes['rpc.status_code']).toBeDefined();
+    expect(span?.attributes['error.type']).toBeUndefined();
     expect(span?.attributes['mcp.skill.uri']).toBe('skill://made-up/SKILL.md');
     expect(durations(/server/, 'skills/get')[0]?.[2]).not.toHaveProperty(
       'mcp.skill.name',

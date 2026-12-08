@@ -65,7 +65,7 @@ instrumentBuiltInAI({ apis: ['LanguageModel', 'Summarizer'] });
 instrumentBuiltInAI({ capturePayloads: true, maxPayloadLength: 8192 });
 ```
 
-Off by default. What people put into an on-device model is often why they wanted it on-device. With capture off you still get sizes, timings, context usage, tool names and refusal kinds. With it on, messages follow the GenAI convention's shapes, media parts appear by modality only, and every attribute stays valid JSON within `maxPayloadLength`.
+Off by default. What people put into an on-device model is often why they wanted it on-device. With capture off you still get sizes, timings, context usage, tool names and refusal kinds. With it on, messages follow the GenAI convention's shapes with the role the API supplies (none on the writing-assistance APIs), media parts appear by modality only, and every attribute stays valid JSON within `maxPayloadLength`.
 
 ### Uninstall what you installed
 
@@ -91,15 +91,16 @@ for (const call of turn.toolCalls) {
 
 ## What the spans answer
 
-| Span                                        | One per                                                    |
-| ------------------------------------------- | ---------------------------------------------------------- |
-| `builtin_ai.availability`                   | `availability()` call                                      |
-| `create_session {api}`                      | `create()` call: `create_session LanguageModel`            |
-| `{method} {api}`                            | model call: `prompt LanguageModel`, `summarize Summarizer` |
-| `clone {api}`, `destroy {api}`              | session forked or torn down                                |
-| `append {api}`, `measureContextUsage {api}` | context added, or priced before a prompt                   |
-| `invoke_agent LanguageModel`                | question on a session with tools: the root of its trace    |
-| `execute_tool {name}`                       | tool the page ran, matched to the call by `callId`         |
+| Span                                        | One per                                                   |
+| ------------------------------------------- | --------------------------------------------------------- |
+| `builtin_ai.availability`                   | `availability()` call                                     |
+| `create_session {api}`                      | `create()` call: `create_session LanguageModel`           |
+| `generate_content`, `embeddings {model}`    | model call, named `{operation} {model}` by the convention |
+| `detect LanguageDetector`                   | language detection, which is no GenAI operation           |
+| `clone {api}`, `destroy {api}`              | session forked or torn down                               |
+| `append {api}`, `measureContextUsage {api}` | context added, or priced before a prompt                  |
+| `invoke_agent`                              | question on a session with tools: the root of its trace   |
+| `execute_tool {name}`                       | tool the page ran, matched to the call by `callId`        |
 
 Only GenAI operations (model calls, `create_session`, `invoke_agent`, `execute_tool`) carry `gen_ai.provider.name`, so GenAI views count model calls and nothing else. The provider is `google.chrome`, or `microsoft.edge` on Edge.
 
@@ -128,14 +129,14 @@ On Canary 154, behind a speculative-decoding flag, a bare `availability()` said 
 ## Context, streaming and tools
 
 - **Context:** `builtin_ai.context.usage_before` / `_after`, `_delta`, `remaining`, `utilization`. A `contextoverflow` event, or usage that drops, adds a `builtin_ai.context.overflow` event and marks later calls `builtin_ai.context.compacted`. `measureContextUsage()` spans add `builtin_ai.context.would_overflow`.
-- **Streaming:** `gen_ai.response.time_to_first_chunk`, `builtin_ai.stream.chunks` / `.chars`. The span closes with the stream; cancelling it records `builtin_ai.stream.cancelled` and stops the model. A generation that reaches the output limit records finish reason `length`.
-- **Tools:** turns and tool runs are siblings under `invoke_agent`, and `execute_tool` spans the gap between the turn that asked and the turn that answered. A clone shares the open exchange, so the page can answer on either session. A question the page never answers closes as `builtin_ai.exchange.abandoned`.
+- **Streaming:** `gen_ai.response.time_to_first_chunk`, `builtin_ai.stream.chunks` / `.chars`. The span closes with the stream; cancelling it records `builtin_ai.stream.cancelled` with finish reason `interrupted` and stops the model. A generation that reaches the output limit records finish reason `length`.
+- **Tools:** turns and tool runs are siblings under `invoke_agent`, and `execute_tool` spans the gap between the turn that asked and the turn that answered. `execute_tool` carries `gen_ai.tool.description` always; with capture on, `invoke_agent` and each turn carry `gen_ai.tool.definitions`. A response with `errorMessage` sets error status and `error.type` `_OTHER`. A clone shares the open exchange, so the page can answer on either session. A question the page never answers closes as `builtin_ai.exchange.abandoned`.
 - **Embeddings:** `SemanticEmbedder` spans carry the embedding space (`embeddinggemma-300m` on Canary 159) as `gen_ai.request.model`.
 - **Device:** every span carries `builtin_ai.runtime.device_memory_gib`, `.cpu_performance_tier` and `.logical_cores`.
 
 ## Metrics
 
-`gen_ai.client.operation.duration` and `gen_ai.client.operation.time_to_first_chunk` per call, and `builtin_ai.create.duration` split by `builtin_ai.download.real`, so model downloads stay out of call latency.
+`gen_ai.client.inference.duration` (`gen_ai.client.embeddings.duration` for `embed`, `builtin_ai.detect.duration` for `detect`, which is no GenAI operation) and `gen_ai.client.inference.time_to_first_chunk` per call, and `builtin_ai.create.duration` split by `builtin_ai.download.real`, so model downloads stay out of call latency.
 
 ## Review checklist
 

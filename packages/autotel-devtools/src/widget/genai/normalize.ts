@@ -26,18 +26,17 @@ import type { JsonObject as Attrs } from '../utils/json-fields.js';
 
 // Safe JSON parse — many instrumentations stringify their structured attrs.
 function parseJson<T = unknown>(v: unknown): T | undefined {
-  if (v == null) return undefined;
-  if (typeof v === 'object') {
+  const text = str(v);
+  if (text === undefined) {
     // SAFETY: T names the shape the caller expects of this attribute. An
     // attribute that already arrived structured is handed back as it is, and
     // a stringified one is parsed - neither can be checked here, which is why
     // every caller reads the result field by field rather than trusting it.
-    return v as T;
+    return asObject(v) || Array.isArray(v) ? (v as T) : undefined;
   }
-  if (typeof v !== 'string') return undefined;
   try {
     // SAFETY: see above.
-    return JSON.parse(v) as T;
+    return JSON.parse(text) as T;
   } catch {
     return undefined;
   }
@@ -165,8 +164,9 @@ export function unwrapMcpToolResult(result: unknown): unknown {
   const texts: unknown[] = [];
   for (const part of r.content) {
     const p = asObject(part);
-    if (p?.type !== 'text' || typeof p.text !== 'string') return result;
-    texts.push(jsonOrRaw(p.text));
+    const text = str(p?.text);
+    if (p?.type !== 'text' || text === undefined) return result;
+    texts.push(jsonOrRaw(text));
   }
   const value = r.structuredContent ?? (texts.length === 1 ? texts[0] : texts);
   return r.isError === true ? { error: value } : value;
@@ -548,9 +548,25 @@ function readGuardAndWarnings(
   return { guard, warnings: warnings.length > 0 ? warnings : undefined };
 }
 
+// `openai.*` and `gen_ai.openai.*` are the OpenAI-only names the spec
+// replaced with `gen_ai.{request,response}.service_tier`.
+function readServiceTier(
+  attrs: Attrs,
+): { request?: string; response?: string } | undefined {
+  const tier = (side: string) =>
+    str(attrs[`gen_ai.${side}.service_tier`]) ??
+    str(attrs[`openai.${side}.service_tier`]) ??
+    str(attrs[`gen_ai.openai.${side}.service_tier`]);
+  const request = tier('request');
+  const response = tier('response');
+  return request || response ? { request, response } : undefined;
+}
+
 function normalizeProviderName(raw: string): string {
   const p = raw.toLowerCase();
   if (p === 'az.ai.openai' || p === 'azure_openai') return 'openai';
+  // Spec value before the rename to `mistral`; older instrumentations send it.
+  if (p === 'mistral_ai') return 'mistral';
   if (
     p === 'gcp.vertex_ai' ||
     p === 'vertex_ai' ||
@@ -635,6 +651,8 @@ const KNOWN_TOP_LEVEL_KEYS = new Set([
   'gen_ai.speech.input_text',
   'gen_ai.transcription.text',
   'gen_ai.embeddings.dimension.count',
+  'gen_ai.request.service_tier',
+  'gen_ai.response.service_tier',
   'gen_ai.openai.request.service_tier',
   'gen_ai.openai.response.service_tier',
   'gen_ai.openai.response.system_fingerprint',
@@ -1000,8 +1018,8 @@ export function toGenAiSpan(span: SpanData): GenAiSpan {
         }
       : undefined;
 
-  const raw: Attrs = {};
-  for (const [k, v] of Object.entries(attrs)) {
+  const raw: SpanAttributes = {};
+  for (const [k, v] of Object.entries(span.attributes ?? {})) {
     if (KNOWN_TOP_LEVEL_KEYS.has(k)) continue;
     if (k.startsWith('gen_ai.prompt.') || k.startsWith('gen_ai.completion.'))
       continue;
@@ -1111,20 +1129,7 @@ export function toGenAiSpan(span: SpanData): GenAiSpan {
         : undefined,
 
     extras: {
-      openaiServiceTier:
-        str(attrs['gen_ai.openai.request.service_tier']) ||
-        str(attrs['gen_ai.openai.response.service_tier']) ||
-        str(attrs['openai.request.service_tier']) ||
-        str(attrs['openai.response.service_tier'])
-          ? {
-              request:
-                str(attrs['gen_ai.openai.request.service_tier']) ??
-                str(attrs['openai.request.service_tier']),
-              response:
-                str(attrs['gen_ai.openai.response.service_tier']) ??
-                str(attrs['openai.response.service_tier']),
-            }
-          : undefined,
+      serviceTier: readServiceTier(attrs),
       openaiSystemFingerprint:
         str(attrs['gen_ai.openai.response.system_fingerprint']) ??
         str(attrs['openai.response.system_fingerprint']),

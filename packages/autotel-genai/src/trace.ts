@@ -34,7 +34,10 @@
  */
 
 import {
+  context as otelContext,
   trace as otelTrace,
+  SpanKind,
+  SpanStatusCode,
   type AttributeValue,
   type Attributes,
   type Span,
@@ -61,15 +64,27 @@ import {
   type EstimateCostOptions,
   type TokenUsage,
 } from './cost.js';
+import {
+  hasActiveAgentInvocation,
+  withActiveAgentInvocation,
+  withGenAiMetricsOwner,
+} from './invocation.js';
 import { recordGenAiMetrics } from './metrics.js';
 import {
   GEN_AI,
   GEN_AI_OPERATION,
+  genAiOperationFamily,
   genAiSpanName,
   type GenAiOperationName,
 } from './semconv.js';
 import type { UnknownRecord } from './values.js';
-import { asNumber, asString, isFunction } from './values.js';
+import {
+  asBoolean,
+  asNumber,
+  asString,
+  errorTypeOf,
+  isFunction,
+} from './values.js';
 
 /** Configuration for {@link traceGenAI}. */
 export interface TraceGenAIConfig extends GenAiRequestInput {
@@ -79,7 +94,10 @@ export interface TraceGenAIConfig extends GenAiRequestInput {
   agent?: GenAiAgentInput;
   /** Tool metadata used for tool span names and attributes. */
   tool?: GenAiToolInput;
-  /** Workflow metadata used for workflow span names and attributes. */
+  /**
+   * Workflow metadata for `invoke_workflow`: its name becomes
+   * `gen_ai.agent.name` and the span name.
+   */
   workflow?: GenAiWorkflowInput;
   /** Override the computed canonical span name. */
   spanName?: string;
@@ -147,20 +165,14 @@ function watchAttributes(ctx: TraceContext, seen: UnknownRecord): () => void {
 
 function defaultSpanIdentifier(config: TraceGenAIConfig): string | undefined {
   switch (config.operation) {
-    case GEN_AI_OPERATION.RETRIEVAL: {
-      return config.dataSourceId;
-    }
     case GEN_AI_OPERATION.EXECUTE_TOOL: {
       return config.tool?.name;
     }
     case GEN_AI_OPERATION.CREATE_AGENT:
-    case GEN_AI_OPERATION.INVOKE_AGENT:
     case GEN_AI_OPERATION.PLAN: {
       return config.agent?.name;
     }
-    case GEN_AI_OPERATION.INVOKE_WORKFLOW: {
-      return config.workflow?.workflowName;
-    }
+    case GEN_AI_OPERATION.RETRIEVAL:
     case GEN_AI_OPERATION.CREATE_MEMORY:
     case GEN_AI_OPERATION.UPDATE_MEMORY:
     case GEN_AI_OPERATION.UPSERT_MEMORY:
@@ -170,10 +182,21 @@ function defaultSpanIdentifier(config: TraceGenAIConfig): string | undefined {
     case GEN_AI_OPERATION.DELETE_MEMORY_STORE: {
       return undefined;
     }
-    default: {
-      return config.model;
-    }
   }
+  if (genAiOperationFamily(config.operation) === 'invoke_agent') {
+    return config.workflow?.workflowName ?? config.agent?.name;
+  }
+  return config.model;
+}
+
+/** The primitive values of `seen`: the only ones a metric attribute takes. */
+function metricAttributes(seen: UnknownRecord): Attributes {
+  const attributes: Attributes = {};
+  for (const [key, value] of Object.entries(seen)) {
+    const primitive = asString(value) ?? asNumber(value) ?? asBoolean(value);
+    if (primitive !== undefined) attributes[key] = primitive;
+  }
+  return attributes;
 }
 
 /**
@@ -187,13 +210,24 @@ export function traceGenAI(config: TraceGenAIConfig) {
     config.spanName ??
     genAiSpanName(operation, defaultSpanIdentifier({ ...config, operation }));
   const requestAttributes = genAiRequestAttributes({ ...config, operation });
-  // autotel `trace()` emits INTERNAL spans. Per spec breaking change #242,
-  // internal agent spans (`invoke_agent`, `plan`) MUST NOT carry
-  // `gen_ai.agent.id` — only `create_agent` (the created agent's stable id) and
-  // remote CLIENT spans keep it. Key off the operation, not provider presence.
+  const family = genAiOperationFamily(operation);
+  // Inference and embeddings are client calls to a model; every other
+  // operation runs in process.
+  const spanKind =
+    family === 'inference' || family === 'embeddings'
+      ? SpanKind.CLIENT
+      : SpanKind.INTERNAL;
+  const invokesAgent = family === 'invoke_agent';
+  // A model call this wrapper measures may also reach an observer (the AI SDK
+  // integration, say); the marker lets the observer leave the metrics here.
+  const ownsLeafMetrics =
+    config.metrics !== false &&
+    (family === 'inference' || family === 'embeddings');
+  // The spec says internal agent spans (`invoke_agent`,
+  // `invoke_workflow`, `plan`) MUST NOT carry `gen_ai.agent.id`; only
+  // `create_agent` (the created agent's stable id) keeps it.
   const agentSpanIsInternal =
-    operation === GEN_AI_OPERATION.INVOKE_AGENT ||
-    operation === GEN_AI_OPERATION.PLAN;
+    invokesAgent || operation === GEN_AI_OPERATION.PLAN;
   const agentAttributes = config.agent
     ? genAiAgentAttributes(config.agent, { internal: agentSpanIsInternal })
     : {};
@@ -206,21 +240,20 @@ export function traceGenAI(config: TraceGenAIConfig) {
     if (config.metrics === false) return;
 
     const seen = observed(watched);
-    const attributes: Attributes = { [GEN_AI.OPERATION_NAME]: operation };
-    if (config.provider) attributes[GEN_AI.PROVIDER_NAME] = config.provider;
-    if (config.model) attributes[GEN_AI.REQUEST_MODEL] = config.model;
-    const responseModel = asString(seen[GEN_AI.RESPONSE_MODEL]);
-    if (responseModel !== undefined) {
-      attributes[GEN_AI.RESPONSE_MODEL] = responseModel;
-    }
-    const errorType = asString(seen['error.type']);
-    if (errorType !== undefined) attributes['error.type'] = errorType;
-
     recordGenAiMetrics({
       durationSeconds: (Date.now() - startedAt) / 1000,
-      attributes,
+      attributes: metricAttributes(seen),
       inputTokens: asNumber(seen[GEN_AI.USAGE_INPUT_TOKENS]),
       outputTokens: asNumber(seen[GEN_AI.USAGE_OUTPUT_TOKENS]),
+      cacheReadInputTokens: asNumber(
+        seen[GEN_AI.USAGE_CACHE_READ_INPUT_TOKENS],
+      ),
+      cacheWriteInputTokens: asNumber(
+        seen[GEN_AI.USAGE_CACHE_WRITE_INPUT_TOKENS],
+      ),
+      reasoningOutputTokens: asNumber(
+        seen[GEN_AI.USAGE_REASONING_OUTPUT_TOKENS],
+      ),
       costUsd: asNumber(seen[GEN_AI.USAGE_COST_USD]),
       timeToFirstChunk: asNumber(seen[GEN_AI.RESPONSE_TIME_TO_FIRST_CHUNK]),
     });
@@ -234,7 +267,9 @@ export function traceGenAI(config: TraceGenAIConfig) {
         'traceGenAI: expected a factory (ctx) => (...args) => result',
       );
     }
-    return withTracing<TArgs, TReturn>({ name: spanName })(
+    // SAFETY: `withTracing` returns the handler it wraps with the same
+    // arguments and result, which is the shape the factory declared.
+    return withTracing<TArgs, TReturn>({ name: spanName, spanKind })(
       (ctx: TraceContext) => {
         // Watch what the handler writes so the metrics can carry the token
         // counts, cost and streaming timings the helpers put on the span. The
@@ -248,6 +283,10 @@ export function traceGenAI(config: TraceGenAIConfig) {
         const unwatch =
           config.metrics === false ? () => {} : watchAttributes(ctx, seen);
 
+        // Only the outermost in-process invocation is the root; the spec asks
+        // nested ones to leave the attribute unset rather than `false`.
+        const isRootInvocation =
+          invokesAgent && !hasActiveAgentInvocation(otelContext.active());
         ctx.setAttributes({
           ...requestAttributes,
           ...agentAttributes,
@@ -255,6 +294,9 @@ export function traceGenAI(config: TraceGenAIConfig) {
           ...workflowAttributes,
           ...config.attributes,
         });
+        if (isRootInvocation) {
+          ctx.setAttribute(GEN_AI.AGENT_INVOCATION_ROOT, true);
+        }
         const handler = factory(ctx);
         if (!isFunction(handler)) {
           throw new TypeError(
@@ -263,19 +305,28 @@ export function traceGenAI(config: TraceGenAIConfig) {
         }
         // A real function, not an arrow: `withTracing` forwards the receiver
         // with `fn.call(this, ...)` so a traced method still sees its object.
-        return async function (this: unknown, ...args: TArgs) {
+        return async function (
+          this: ThisParameterType<typeof handler>,
+          ...args: TArgs
+        ) {
           const startedAt = Date.now();
           try {
-            const result = await handler.call(this, ...args);
+            let runContext = otelContext.active();
+            if (invokesAgent) {
+              runContext = withActiveAgentInvocation(runContext);
+            }
+            if (ownsLeafMetrics) {
+              runContext = withGenAiMetricsOwner(runContext, family);
+            }
+            const result = await otelContext.with(runContext, () =>
+              handler.call(this, ...args),
+            );
             emitMetrics(seen, startedAt);
             return result;
           } catch (error) {
             // The spec requires `error.type` on a failed GenAI operation, and
-            // `gen_ai.client.operation.duration` splits on it. Same shape as
-            // the rest of autotel: the error's name, or `Error` without one.
-            const errorType =
-              error instanceof Error ? error.name || 'Error' : 'Error';
-            ctx.setAttribute('error.type', errorType);
+            // every duration metric splits on it.
+            ctx.setAttribute('error.type', errorTypeOf(error));
             emitMetrics(seen, startedAt);
             throw error;
           } finally {
@@ -289,6 +340,19 @@ export function traceGenAI(config: TraceGenAIConfig) {
 
 /** Alias for {@link traceGenAI}, kept for LLM-call ergonomics. */
 export const traceLLM = traceGenAI;
+
+/**
+ * Mark the operation failed because its result says so, with nothing thrown: a
+ * tool result flagged as an error, such as an MCP `isError`. Sets
+ * `error.type` to `_OTHER` and ERROR status; call it from the handler of a
+ * `traceGenAI` wrapper so the metrics carry the same `error.type`.
+ */
+export function recordGenAiErrorResult(
+  ctx: Pick<TraceContext, 'setAttribute' | 'setStatus'>,
+): void {
+  ctx.setAttribute('error.type', '_OTHER');
+  ctx.setStatus({ code: SpanStatusCode.ERROR });
+}
 
 /** Record canonical `gen_ai.response.*` attributes on the active span. */
 export function recordGenAiResponse(

@@ -61,25 +61,25 @@ Named for the GenAI convention, so a trace list reads as the tools that ran —
 `execute_tool checkout` — rather than one repeated string. Filter on
 `gen_ai.tool.name` or `webmcp.tool.name`, which carry the name as an attribute.
 
-| Attribute                                         | Meaning                                                                  |
-| ------------------------------------------------- | ------------------------------------------------------------------------ |
-| `gen_ai.tool.name` / `webmcp.tool.name`           | Tool name                                                                |
-| `gen_ai.operation.name`                           | `execute_tool`                                                           |
-| `mcp.tool.arguments.size`                         | UTF-8 input size, recorded without capturing content                     |
-| `mcp.tool.result.size`                            | UTF-8 result size, recorded without capturing content                    |
-| `gen_ai.tool.call.arguments` / `webmcp.input`     | Arguments the agent sent, when payload capture is enabled                |
-| `gen_ai.tool.call.result` / `webmcp.result`       | **The exact string the agent received**, when payload capture is enabled |
-| `webmcp.result.type`                              | The handler's return type before serialisation                           |
-| `webmcp.result.bytes`                             | What the result costs in the agent's context                             |
-| `webmcp.result.envelope`                          | The result is an MCP `{ content: [...] }` wrapper                        |
-| `webmcp.result.substituted`                       | The browser replaced an empty result                                     |
-| `webmcp.execute.seq`                              | Order of this call in the installation (1, 2, 3…)                        |
-| `webmcp.execute.depth`                            | How many executions were already in flight when this one began           |
-| `webmcp.execute.parent`                           | The innermost of them, when there was one                                |
-| `webmcp.tool.descriptor`                          | Fingerprint from the last register of this name                          |
-| `webmcp.result.refused` / `webmcp.result.refusal` | Known library refusal (`confirm` or `unavailable`), not a handler error  |
-| `error.type`                                      | The handler threw or rejected: the error's name                          |
-| `webmcp.error.message`                            | **Why it failed**, when payload capture is enabled                       |
+| Attribute                                         | Meaning                                                                       |
+| ------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `gen_ai.tool.name` / `webmcp.tool.name`           | Tool name                                                                     |
+| `gen_ai.operation.name`                           | `execute_tool`                                                                |
+| `mcp.tool.arguments.size`                         | UTF-8 input size, recorded without capturing content                          |
+| `mcp.tool.result.size`                            | UTF-8 result size, recorded without capturing content                         |
+| `gen_ai.tool.call.arguments` / `webmcp.input`     | Arguments the agent sent, when payload capture is enabled                     |
+| `gen_ai.tool.call.result` / `webmcp.result`       | **The exact string the agent received**, when payload capture is enabled      |
+| `webmcp.result.type`                              | The handler's return type before serialisation                                |
+| `webmcp.result.bytes`                             | What the result costs in the agent's context                                  |
+| `webmcp.result.envelope`                          | The result is an MCP `{ content: [...] }` wrapper                             |
+| `webmcp.result.substituted`                       | The browser replaced an empty result                                          |
+| `webmcp.execute.seq`                              | Order of this call in the installation (1, 2, 3…)                             |
+| `webmcp.execute.depth`                            | How many executions were already in flight when this one began                |
+| `webmcp.execute.parent`                           | The innermost of them, when there was one                                     |
+| `webmcp.tool.descriptor`                          | Fingerprint from the last register of this name                               |
+| `webmcp.result.refused` / `webmcp.result.refusal` | Known library refusal (`confirm` or `unavailable`), not a handler error       |
+| `error.type`                                      | The handler threw or rejected: the error's name; `_OTHER` for an error result |
+| `webmcp.error.message`                            | **Why it failed**, when payload capture is enabled                            |
 
 The last two are the counterpart of `annotations.dropped`. Chrome replaces a
 thrown error with a generic `UnknownError` before the agent sees it, so the
@@ -168,7 +168,8 @@ instrumentWebMCP({
   capturePayloads: true, // opt in only when your data policy allows it
   maxPayloadLength: 512, // truncate captured payloads (default 2048)
   // Useful for libraries that return readable error text because Chrome drops
-  // thrown messages. The response is unchanged; the span gets error.type.
+  // thrown messages. The response is unchanged; the span gets error.type
+  // _OTHER and, when the span factory supports setStatus, error status.
   isErrorResult: (value) =>
     typeof value === 'string' && value.startsWith('Error: '),
   // A refusal is a tool declining to act, which is not a failure. The default
@@ -194,7 +195,9 @@ OpenTelemetry browser SDK through it. That needs a bundler, like any app
 dependency.
 
 `autotel-webmcp/core` is the same instrumentation with no telemetry dependency
-at all. You pass `span` yourself. It imports nothing beyond itself, so it loads
+at all. You pass `span` yourself. Give its handle a `setStatus` (an
+OpenTelemetry span's own works) and a failed call, thrown or flagged by
+`isErrorResult`, also gets error status. It imports nothing beyond itself, so it loads
 straight into a browser with no build step, and it keeps the browser SDK out of
 your bundle when your spans already have somewhere to go.
 

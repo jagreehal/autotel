@@ -20,14 +20,47 @@ describe('createLangChainObserver', () => {
       { id: ['langgraph', 'graph'], name: 'agent' },
       {},
       'chain-1',
+      undefined,
+      [],
+      {},
+      'chain',
+      'planner',
     );
     handler.handleChainEnd({}, 'chain-1');
 
     // `toEqual` ignores the undefined-valued `parentId` the adapter emits.
     expect(events).toEqual([
-      { type: 'agent.start', id: 'chain-1', agent: { name: 'agent' } },
+      { type: 'agent.start', id: 'chain-1', agent: { name: 'planner' } },
       { type: 'agent.end', id: 'chain-1' },
     ]);
+  });
+
+  it('leaves the agent unnamed when the run has no name of its own', () => {
+    const { events, handler } = collect();
+    handler.handleChainStart(
+      { id: ['langchain', 'agents', 'AgentExecutor'], name: 'AgentExecutor' },
+      {},
+      'chain-2',
+    );
+    expect(events[0]).toEqual({
+      type: 'agent.start',
+      id: 'chain-2',
+      agent: { name: undefined },
+    });
+  });
+
+  it('treats a ToolMessage with status error as a failed tool', () => {
+    const { events, handler } = collect();
+    const output = { status: 'error', content: 'city not found' };
+    handler.handleToolEnd(output, 'tool-1');
+    handler.handleToolEnd({ status: 'success', content: 'ok' }, 'tool-2');
+    expect(events[0]).toEqual({
+      type: 'tool.end',
+      id: 'tool-1',
+      callResult: output,
+      isErrorResult: true,
+    });
+    expect(events[1]).not.toHaveProperty('isErrorResult', true);
   });
 
   it('maps an LLM run to a chat span with provider, model, usage and cost model', () => {

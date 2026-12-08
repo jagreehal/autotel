@@ -10,13 +10,18 @@ import {
   hydrateToolResults,
   mergeServerToolSpan,
 } from './stitch';
+import { asString } from '../attrs';
 import type { SpanData } from '../types';
 
 const here = dirname(fileURLToPath(import.meta.url));
+const readFixture = (name: string): string =>
+  readFileSync(join(here, '__fixtures__', `${name}.json`), 'utf8');
+// SAFETY: each fixture is one span the devtools received, saved as JSON.
 const loadFixture = (name: string): SpanData =>
-  JSON.parse(
-    readFileSync(join(here, '__fixtures__', `${name}.json`), 'utf8'),
-  ) as SpanData;
+  JSON.parse(readFixture(name)) as SpanData;
+// SAFETY: each capture file is the span list of one real trace, saved as JSON.
+const loadFixtures = (name: string): SpanData[] =>
+  JSON.parse(readFixture(name)) as SpanData[];
 
 describe('isGenAiSpan', () => {
   it('returns true for spans carrying gen_ai.* markers', () => {
@@ -76,8 +81,46 @@ describe('toGenAiSpan — openai-v2 chat', () => {
   });
 
   it('pulls openai-specific extras into structured slots', () => {
-    expect(span.extras.openaiServiceTier?.response).toBe('default');
+    expect(span.extras.serviceTier?.response).toBe('default');
     expect(span.extras.openaiSystemFingerprint).toBe('fp_a1b2c3d4e5');
+  });
+});
+
+describe('toGenAiSpan: current GenAI convention names', () => {
+  const span = toGenAiSpan({
+    traceId: 't',
+    spanId: 's',
+    name: 'chat mistral-large',
+    kind: 'CLIENT',
+    startTime: 0,
+    endTime: 0,
+    duration: 0,
+    attributes: {
+      'gen_ai.provider.name': 'mistral_ai',
+      'gen_ai.operation.name': 'chat',
+      'gen_ai.request.model': 'mistral-large',
+      'gen_ai.request.service_tier': 'auto',
+      'gen_ai.response.service_tier': 'default',
+      'gen_ai.usage.input_tokens': 100,
+      'gen_ai.usage.cache_write.input_tokens': 40,
+    },
+    status: { code: 'OK' },
+  });
+
+  it('reads service tier from gen_ai.{request,response}.service_tier', () => {
+    expect(span.extras.serviceTier).toEqual({
+      request: 'auto',
+      response: 'default',
+    });
+    expect(span.extras.raw['gen_ai.request.service_tier']).toBeUndefined();
+  });
+
+  it('maps the mistral_ai provider value to mistral', () => {
+    expect(span.provider).toBe('mistral');
+  });
+
+  it('reads cache writes from gen_ai.usage.cache_write.input_tokens', () => {
+    expect(span.usage.cacheCreationInputTokens).toBe(40);
   });
 });
 
@@ -489,9 +532,7 @@ describe('toGenAiSpan — real Vercel AI SDK v6 + Ollama capture', () => {
   // generateText({ experimental_telemetry: { isEnabled: true, ... } }).
   // The AI SDK emits gen_ai.* for model/usage but keeps conversation
   // payload in its own ai.* namespace (`ai.prompt.messages`, `ai.response.text`).
-  const all = JSON.parse(
-    readFileSync(join(here, '__fixtures__', 'aisdk-ollama-real.json'), 'utf8'),
-  ) as SpanData[];
+  const all = loadFixtures('aisdk-ollama-real');
   const doGenerate = all.find((s) => s.name === 'ai.generateText.doGenerate');
 
   it('detects the provider-level span as GenAI', () => {
@@ -641,16 +682,11 @@ describe('toGenAiSpan + stitching — real Vercel AI SDK tools capture', () => {
   // Captured from vercel-ai-sdk c03_agentic with qwen2:latest. The trace
   // contains: 2× ai.generateText.doGenerate (one with tool calls, one final),
   // 2× ai.toolCall (lookupTraveler + getWeather executions), 1× ai.generateText.
-  const all = JSON.parse(
-    readFileSync(
-      join(here, '__fixtures__', 'aisdk-ollama-tools-real.json'),
-      'utf8',
-    ),
-  ) as SpanData[];
+  const all = loadFixtures('aisdk-ollama-tools-real');
   const firstDoGenerate = all.find(
     (s) =>
       s.name === 'ai.generateText.doGenerate' &&
-      typeof s.attributes?.['ai.response.toolCalls'] === 'string',
+      asString(s.attributes?.['ai.response.toolCalls']) !== undefined,
   );
 
   it('promotes ai.response.toolCalls onto the assistant message', () => {
@@ -676,12 +712,7 @@ describe('toGenAiSpan + stitching — real Vercel AI SDK tools capture', () => {
 });
 
 describe('stitch — back-fill tool results from sibling ai.toolCall spans', () => {
-  const all = JSON.parse(
-    readFileSync(
-      join(here, '__fixtures__', 'aisdk-ollama-tools-real.json'),
-      'utf8',
-    ),
-  ) as SpanData[];
+  const all = loadFixtures('aisdk-ollama-tools-real');
 
   it('builds a {toolCallId → result} index from ai.toolCall spans', () => {
     const index = buildToolResultIndex(all);
@@ -698,7 +729,7 @@ describe('stitch — back-fill tool results from sibling ai.toolCall spans', () 
     const firstDoGenerate = all.find(
       (s) =>
         s.name === 'ai.generateText.doGenerate' &&
-        typeof s.attributes?.['ai.response.toolCalls'] === 'string',
+        asString(s.attributes?.['ai.response.toolCalls']) !== undefined,
     )!;
     const span = toGenAiSpan(firstDoGenerate);
     const before = span.toolCalls.map((c) => c.result);
@@ -719,12 +750,7 @@ describe('toGenAiSpan — real LangChain + opentelemetry-instrumentation-langcha
   // Captured via `scripts/capture_langchain_fixture.py` using ChatOllama.
   // The contrib instrumentation emits textbook gen_ai semconv with canonical
   // parts-based input/output messages.
-  const spans = JSON.parse(
-    readFileSync(
-      join(here, '__fixtures__', 'langchain-ollama-real.json'),
-      'utf8',
-    ),
-  ) as SpanData[];
+  const spans = loadFixtures('langchain-ollama-real');
   const chat = spans[0];
 
   it('detects, normalizes, and hydrates a LangChain chat span', () => {
@@ -753,12 +779,7 @@ describe('toGenAiSpan — real Pydantic AI + Logfire + Gemini capture', () => {
   // Captured via `scripts/capture_gemini_fixture.py` against gemini-2.5-flash.
   // Logfire emits the provider as `google-gla` (Google GenAI library); the
   // normalizer must alias this back to `google` so it joins the price table.
-  const all = JSON.parse(
-    readFileSync(
-      join(here, '__fixtures__', 'gemini-pydantic-real.json'),
-      'utf8',
-    ),
-  ) as SpanData[];
+  const all = loadFixtures('gemini-pydantic-real');
   const chat = all.find((s) => s.name.startsWith('chat gemini-'));
 
   it('detects, normalizes provider alias, and hydrates transcript', () => {
@@ -778,12 +799,7 @@ describe('toGenAiSpan — real Pydantic AI + Logfire + Ollama capture', () => {
   // logfire.instrument_pydantic_ai() + agent.run_sync(...). Logfire emits
   // textbook gen_ai semconv: attribute-based input/output messages plus the
   // agent metadata (gen_ai.agent.name, gen_ai.conversation.id, etc.).
-  const all = JSON.parse(
-    readFileSync(
-      join(here, '__fixtures__', 'pydantic-ai-ollama-real.json'),
-      'utf8',
-    ),
-  ) as SpanData[];
+  const all = loadFixtures('pydantic-ai-ollama-real');
   const chat = all.find((s) => s.name.startsWith('chat '));
 
   it('detects the chat span as GenAI', () => {
@@ -1032,24 +1048,27 @@ describe('findMcpServerToolHalves + mergeServerToolSpan', () => {
       mcp?: boolean;
       attrs?: SpanData['attributes'];
     } = {},
-  ): SpanData => ({
-    traceId: 't',
-    spanId,
-    parentSpanId: opts.parent,
-    name,
-    kind: opts.kind ?? 'INTERNAL',
-    startTime: 0,
-    endTime: 0,
-    duration: 0,
-    status: { code: 'UNSET' },
-    attributes: {
+  ): SpanData => {
+    const attributes: SpanData['attributes'] = {
       'gen_ai.operation.name': 'execute_tool',
       'gen_ai.tool.name': name,
-      ...(opts.callId ? { 'gen_ai.tool.call.id': opts.callId } : {}),
-      ...(opts.mcp ? { 'mcp.method.name': 'tools/call' } : {}),
-      ...opts.attrs,
-    },
-  });
+    };
+    if (opts.callId) attributes['gen_ai.tool.call.id'] = opts.callId;
+    if (opts.mcp) attributes['mcp.method.name'] = 'tools/call';
+    Object.assign(attributes, opts.attrs);
+    return {
+      traceId: 't',
+      spanId,
+      parentSpanId: opts.parent,
+      name,
+      kind: opts.kind ?? 'INTERNAL',
+      startTime: 0,
+      endTime: 0,
+      duration: 0,
+      status: { code: 'UNSET' },
+      attributes,
+    };
+  };
   const server = (spanId: string, parent: string, extra = {}) =>
     tool(spanId, 'aggregate', { parent, kind: 'SERVER', mcp: true, ...extra });
 

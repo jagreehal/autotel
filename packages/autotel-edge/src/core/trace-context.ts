@@ -2,14 +2,15 @@
  * Trace context types and utilities
  */
 
-import type {
-  AttributeValue,
-  Link,
-  Span,
+import {
   SpanStatusCode,
-  TimeInput,
+  type AttributeValue,
+  type Link,
+  type Span,
+  type TimeInput,
 } from '@opentelemetry/api';
 import { inheritNativeExceptions } from './native-bridge';
+import { errorTypeOf, toError } from '../values';
 
 /**
  * WeakMap to store span names for active spans.
@@ -45,6 +46,11 @@ export interface SpanMethods {
   setStatus(status: { code: SpanStatusCode; message?: string }): void;
   /** Record an exception on the span */
   recordException(exception: Error, time?: TimeInput): void;
+  /**
+   * Record a failure: ERROR status, `error.type` and the exception. Takes
+   * whatever a `catch` caught, like autotel's `ctx.recordError`. Never throws.
+   */
+  recordError(cause: unknown): void;
   /** Add an event to the span (for logging milestones/checkpoints) */
   addEvent(
     name: string,
@@ -68,6 +74,35 @@ export interface SpanMethods {
  * It provides access to trace IDs and span manipulation methods.
  */
 export type TraceContext = TraceContextBase & SpanMethods;
+
+function messageOf(error: Error): string | undefined {
+  try {
+    return String(error.message);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The one `recordError` behind every edge TraceContext. Never throws. */
+export function recordErrorOn(
+  ctx: Pick<SpanMethods, 'setStatus' | 'setAttribute' | 'recordException'>,
+  cause: unknown,
+): void {
+  const error = toError(cause);
+  // Each step on its own, so one that throws cannot drop the others.
+  for (const step of [
+    () =>
+      ctx.setStatus({ code: SpanStatusCode.ERROR, message: messageOf(error) }),
+    () => ctx.setAttribute('error.type', errorTypeOf(error)),
+    () => ctx.recordException(error),
+  ]) {
+    try {
+      step();
+    } catch {
+      // Recording an error never fails the traced code.
+    }
+  }
+}
 
 /**
  * Create a TraceContext from an OpenTelemetry Span
@@ -94,6 +129,7 @@ export function createTraceContext(span: Span): TraceContext {
     addLinks: span.addLinks.bind(span),
     updateName: span.updateName.bind(span),
     isRecording: span.isRecording.bind(span),
+    recordError: (cause) => recordErrorOn(ctx, cause),
   };
   // A span backed by a native one keeps its exceptions on the platform.
   inheritNativeExceptions(span, ctx);

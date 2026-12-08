@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GEN_AI } from '../semconv.js';
 import {
   autotelTelemetry,
+  type JsonValue,
   type ProviderResponseView,
 } from './ai-sdk-telemetry.js';
 
@@ -36,9 +37,7 @@ class AlsContextManager implements ContextManager {
     thisArg?: ThisParameterType<F>,
     ...args: A
   ): ReturnType<F> {
-    return this.als.run(context, () =>
-      fn.apply(thisArg as ThisParameterType<F>, args),
-    );
+    return this.als.run(context, () => fn.apply(thisArg, args));
   }
   bind<T>(_context: Context, target: T): T {
     return target;
@@ -185,7 +184,9 @@ describe('autotelTelemetry — tool loop', () => {
     });
     t.onEnd({ callId: 'c2' });
 
-    const agent = one('invoke_agent claude-sonnet-4-5');
+    // No functionId: the span is unnamed rather than named after the model.
+    const agent = one('invoke_agent');
+    expect(agent.attributes[GEN_AI.AGENT_NAME]).toBeUndefined();
     const chats = byName('chat claude-sonnet-4-5');
     const tool = one('execute_tool getWeather');
 
@@ -220,6 +221,60 @@ describe('autotelTelemetry — tool loop', () => {
     const tool = one('execute_tool flaky');
     expect(tool.status.code).toBe(SpanStatusCode.ERROR);
     expect(tool.status.message).toBe('boom');
+    expect(tool.attributes['error.type']).toBe('Error');
+    // Content capture is off, so the error is not recorded as the result.
+    expect(tool.attributes[GEN_AI.TOOL_CALL_RESULT]).toBeUndefined();
+  });
+
+  it('records a failed tool error as its result when content capture is on', () => {
+    const t = autotelTelemetry({ tracer, captureContent: true });
+    t.onStart({ callId: 'c3b', operationId: 'ai.generateText' });
+    t.onToolExecutionStart({
+      callId: 'c3b',
+      toolCall: { toolCallId: 'tc9', toolName: 'flaky' },
+    });
+    t.onToolExecutionEnd({
+      callId: 'c3b',
+      toolCall: { toolCallId: 'tc9', toolName: 'flaky' },
+      toolOutput: { type: 'tool-error', error: new Error('city not found') },
+    });
+    t.onEnd({ callId: 'c3b' });
+
+    const tool = one('execute_tool flaky');
+    expect(tool.status.code).toBe(SpanStatusCode.ERROR);
+    expect(tool.attributes[GEN_AI.TOOL_CALL_RESULT]).toBe('city not found');
+  });
+
+  it('records the offered tools on the chat span only when content capture is on', () => {
+    const tools = [
+      {
+        type: 'function',
+        name: 'weather',
+        description: 'Current weather',
+        inputSchema: { type: 'object' },
+      },
+    ];
+    for (const captureContent of [false, true]) {
+      const t = autotelTelemetry({ tracer, captureContent });
+      const callId = `defs-${captureContent}`;
+      t.onStart({ callId, operationId: 'ai.generateText' });
+      t.onLanguageModelCallStart({ callId, modelId: 'gpt-4o', tools });
+      t.onLanguageModelCallEnd({ callId, modelId: 'gpt-4o' });
+      t.onEnd({ callId });
+    }
+
+    const [off, on] = byName('chat gpt-4o');
+    expect(off!.attributes[GEN_AI.TOOL_DEFINITIONS]).toBeUndefined();
+    expect(JSON.parse(String(on!.attributes[GEN_AI.TOOL_DEFINITIONS]))).toEqual(
+      [
+        {
+          type: 'function',
+          name: 'weather',
+          description: 'Current weather',
+          parameters: { type: 'object' },
+        },
+      ],
+    );
   });
 
   it('assigns distinct spans to anonymous tool executions', () => {
@@ -310,7 +365,7 @@ describe('autotelTelemetry — concurrency', () => {
 });
 
 describe('autotelTelemetry — abort & embeddings', () => {
-  it('force-closes an aborted run and marks the root errored', () => {
+  it('closes an aborted run as interrupted, not errored', () => {
     const t = autotelTelemetry({ tracer });
     t.onStart({
       callId: 'c4',
@@ -321,10 +376,13 @@ describe('autotelTelemetry — abort & embeddings', () => {
     // No matching end — the stream is aborted mid-flight.
     t.onAbort({ callId: 'c4', reason: 'user cancelled' });
 
-    const agent = one('invoke_agent gpt-4o');
-    expect(agent.status.code).toBe(SpanStatusCode.ERROR);
-    // The open chat child is reaped, not leaked.
-    expect(byName('chat gpt-4o')).toHaveLength(1);
+    const agent = one('invoke_agent');
+    expect(agent.status.code).not.toBe(SpanStatusCode.ERROR);
+    const chat = one('chat gpt-4o');
+    expect(chat.status.code).not.toBe(SpanStatusCode.ERROR);
+    expect(chat.attributes[GEN_AI.RESPONSE_FINISH_REASONS]).toEqual([
+      'interrupted',
+    ]);
   });
 
   it('records embeddings duration from onEmbedStart through onEmbedEnd', async () => {
@@ -603,6 +661,45 @@ describe('autotelTelemetry — context runners', () => {
     expect(parentIdOf(nested)).toBe(tool.spanContext().spanId);
     expect(nested.spanContext().traceId).toBe(tool.spanContext().traceId);
     void childParent;
+  });
+
+  it('keeps one invocation root when a tool starts another AI SDK call', async () => {
+    const t = autotelTelemetry({ tracer });
+    t.onStart({
+      callId: 'outer',
+      operationId: 'ai.generateText',
+      modelId: 'gpt-4o',
+      functionId: 'planner',
+    });
+    t.onToolExecutionStart({
+      callId: 'outer',
+      toolCall: { toolCallId: 'tc1', toolName: 'research' },
+    });
+    await t.executeTool({
+      callId: 'outer',
+      toolCallId: 'tc1',
+      execute: async () => {
+        t.onStart({
+          callId: 'inner',
+          operationId: 'ai.generateText',
+          modelId: 'gpt-4o',
+          functionId: 'researcher',
+        });
+        t.onEnd({ callId: 'inner' });
+        return 'ok';
+      },
+    });
+    t.onToolExecutionEnd({
+      callId: 'outer',
+      toolCall: { toolCallId: 'tc1', toolName: 'research' },
+      toolOutput: { type: 'tool-result', output: {} },
+    });
+    t.onEnd({ callId: 'outer' });
+
+    const roots = exporter
+      .getFinishedSpans()
+      .filter((s) => s.attributes[GEN_AI.AGENT_INVOCATION_ROOT] === true);
+    expect(roots.map((s) => s.name)).toEqual(['invoke_agent planner']);
   });
 
   it('nests a span created inside executeLanguageModelCall under the chat span', async () => {
@@ -1133,7 +1230,7 @@ describe('autotelTelemetry — instructions as the AI SDK emits them', () => {
     t.onEnd({ callId: 'i1' });
   };
 
-  const systemOf = (span: ReadableSpan): unknown =>
+  const systemOf = (span: ReadableSpan): JsonValue =>
     JSON.parse(String(span.attributes[GEN_AI.SYSTEM_INSTRUCTIONS]));
 
   it('records a plain string instruction on the root and the model span', () => {
@@ -1185,6 +1282,8 @@ describe('autotelTelemetry — instructions as the AI SDK emits them', () => {
     // Untyped JS or a JSON config can hand over `null`. This runs inside a
     // diagnostics_channel subscriber, where a throw takes the process with it.
     const t = autotelTelemetry({ tracer, captureContent: true });
+    // SAFETY: deliberately off-type input; `null` shares no shape with
+    // Instructions, so it takes the unknown hop to reach the runtime guard.
     expect(() => generate(t, null as unknown as Instructions)).not.toThrow();
 
     expect(
@@ -1194,6 +1293,8 @@ describe('autotelTelemetry — instructions as the AI SDK emits them', () => {
 
   it('skips a hole in an array of instructions', () => {
     generate(autotelTelemetry({ tracer, captureContent: true }), [
+      // SAFETY: deliberately off-type input; `null` shares no shape with
+      // SystemMessage, so it takes the unknown hop to reach the runtime guard.
       null as unknown as SystemMessage,
       { role: 'system', content: 'Be terse.' },
     ]);

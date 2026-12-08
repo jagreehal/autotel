@@ -179,9 +179,45 @@ const sdk = new NodeSDK({
 });
 ```
 
-Re-buckets `gen_ai.client.operation.duration`, `…time_to_first_chunk`,
-`…time_per_output_chunk`, `gen_ai.client.token.usage`, and the autotel
-`gen_ai.client.cost.usd` extension for LLM-shaped distributions.
+Re-buckets every GenAI histogram and the autotel `gen_ai.client.cost.usd`
+extension for LLM-shaped distributions, with the spec's boundaries.
+
+`traceGenAI` and the observer paths (`autotelTelemetry`, `subscribeAiTelemetry`,
+`createLangChainObserver`, `createMastraObserver`, `observeAiSdkResult`) record
+one duration metric per operation family:
+
+| Operation                                      | Duration metric                       | Also recorded                                                                                        |
+| ---------------------------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `chat`, `generate_content`, `text_completion`  | `gen_ai.client.inference.duration`    | `gen_ai.client.inference.operation.input_tokens` / `output_tokens`, `…inference.time_to_first_chunk` |
+| `embeddings`                                   | `gen_ai.client.embeddings.duration`   | `gen_ai.client.embeddings.operation.input_tokens`                                                    |
+| `invoke_agent`, `invoke_workflow`, `invoke_*`  | `gen_ai.invoke_agent.duration`        |                                                                                                      |
+| remote agent (`agent.start` with `remote`)     | `gen_ai.client.invoke_agent.duration` |                                                                                                      |
+| `execute_tool`                                 | `gen_ai.execute_tool.duration`        |                                                                                                      |
+| `retrieval`                                    | `gen_ai.retrieval.duration`           |                                                                                                      |
+| anything else (`create_agent`, `plan`, memory) | `gen_ai.client.operation.duration`    |                                                                                                      |
+
+Token histograms cover every operation, failed ones included: a call that
+reported no usage records `0`, and a failure carries `error.type`. Inference
+also adds to the token usage counters
+(`gen_ai.client.inference.usage.input_tokens`, `.output_tokens`,
+`.cache_read.input_tokens`, `.cache_write.input_tokens`,
+`.reasoning.output_tokens`), for strictly positive counts only, with
+`gen_ai.token.modality` `unknown` (no source here splits tokens by modality;
+the reasoning counter carries no modality). `time_to_first_chunk` leaves out the
+end-of-call `gen_ai.response.service_tier`; pass `firstChunkServiceTier` to
+`recordGenAiMetrics` when the tier was known by the first chunk.
+
+`error.type` is the error's own name, else its class, and `_OTHER` for a thrown
+value that is not an Error. A tool whose result reports a failure without
+throwing calls `recordGenAiErrorResult(ctx)` inside `traceGenAI` (`_OTHER`, ERROR
+status); on the observer, `tool.end` takes `isErrorResult: true`, and the
+LangChain handler sets it for a `ToolMessage` with status `error`. The observer
+leaves a model call inside a `traceGenAI` wrapper of the same operation family
+to the wrapper's metrics, so the call is counted once. Each
+metric keeps only the attributes its convention lists. The outermost
+`invoke_agent` / `invoke_workflow` carries `gen_ai.agent.invocation.root`;
+`hasActiveAgentInvocation()` / `withActiveAgentInvocation()` expose the
+context flag behind it to other instrumentations.
 
 ### Guard / budget (kill-switch)
 
@@ -326,8 +362,8 @@ await withScopedTool(
 
 The agent layer records `agent.*`, `delegation.*`, `tool.*`, `policy.*`
 governance attributes **and** canonical `gen_ai.*` when `ai` metadata is present.
-It honours spec breaking change #242 (`gen_ai.agent.id` is dropped on internal
-`invoke_agent` spans via `genAiAgentAttributes(…, { internal: true })`).
+It drops `gen_ai.agent.id` on internal `invoke_agent` spans, as the spec
+requires, via `genAiAgentAttributes(…, { internal: true })`).
 
 **Eval-sandbox incident replay.** When multiple eval agents share a writable
 registry (the OpenAI/HuggingFace pattern), use the agent IR helpers below.
@@ -416,6 +452,9 @@ const agent = new ToolLoopAgent({
 });
 ```
 
+`functionId` is the only source of `gen_ai.agent.name`. Without it the span is
+`invoke_agent` with no agent name; the model id is not the agent's name.
+
 **Sessions need opting in.** `runtimeContext.userId` / `sessionId` become
 `user.id` / `gen_ai.conversation.id` and other keys are dropped — but the SDK
 withholds `runtimeContext` from telemetry entirely unless the call names each
@@ -434,8 +473,13 @@ provider's own auto-instrumented HTTP spans. Nest under the right span
 automatically.
 
 **Content capture (opt-in).** Off by default for privacy. Turn it on to record
-prompts, responses, system instructions, and tool I/O, mapped to the
-[GenAI SemConv message format](#genai-message-format). The SDK's per-call
+prompts, responses, system instructions, tool I/O (a failed tool's error is its
+result) and the tools offered to the model (`gen_ai.tool.definitions` on each
+`chat` span), mapped to the
+[GenAI SemConv message format](#genai-message-format). A message keeps the role
+the SDK supplied and has none when it supplied none; a provider-executed tool
+call or result (`providerExecuted: true`) becomes a `server_tool_call` /
+`server_tool_call_response` part. The SDK's per-call
 `recordInputs` / `recordOutputs` are honored, and `exportContent` lets you redact
 or drop content per event:
 
@@ -573,7 +617,9 @@ import {
 
 const observe = createGenAiObserver();
 
-// LangChain / LangGraph — one handler, runId/parentRunId → span tree:
+// LangChain / LangGraph: one handler, runId/parentRunId → span tree.
+// gen_ai.agent.name is the run's name (a LangGraph node); a chain without one
+// is an unnamed invoke_agent span:
 await graph.invoke(input, { callbacks: [createLangChainObserver(observe)] });
 
 // Mastra — one exporter on the observability pipeline:
@@ -747,12 +793,16 @@ directions — see `autotel-posthog`.
 ## Semantic conventions
 
 Aligned to the `semantic-conventions-genai` snapshot. Span names follow the
-operation-specific upstream rules: inference and embeddings use
-`{operation} {request.model}`, retrieval uses `retrieval {data_source.id}`,
-`execute_tool` uses `execute_tool {tool.name}`, agent spans use
-`... {agent.name}` when available, workflow spans use
-`invoke_workflow {workflow.name}`, and memory spans are just the bare
-operation. Usage is `input_tokens` / `output_tokens` with `cache_read` /
+operation-specific upstream templates: inference and embeddings use
+`{operation} {request.model}` (CLIENT spans), `execute_tool` uses
+`execute_tool {tool.name}`, agent and workflow spans use
+`{operation} {agent.name}` when available (a workflow's name is
+`gen_ai.agent.name`), and retrieval and memory spans are the bare operation.
+`recordOperationException` names its event after the operation
+(`gen_ai.client.inference.exception`, `…embeddings.exception`,
+`gen_ai.invoke_agent.exception`, `gen_ai.execute_tool.exception`, and
+`gen_ai.client.operation.exception` for the rest). An AI SDK call the caller
+aborts closes its open model calls with finish reason `interrupted`. Usage is `input_tokens` / `output_tokens` with `cache_read` /
 `cache_write` / `reasoning.output_tokens`; providers use the
 `gen_ai.provider.name` enum.
 

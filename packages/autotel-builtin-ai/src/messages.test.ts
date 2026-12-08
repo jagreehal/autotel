@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitJson } from './messages';
+import { encodeInput, encodeOutput, fitJson } from './messages';
 import type { Json } from './types';
 
 describe('fitJson', () => {
@@ -46,6 +46,50 @@ describe('fitJson', () => {
     const cycle: Record<string, Json> = {};
     cycle.self = cycle;
     expect(fitJson(cycle, 100)).toBeUndefined();
+  });
+});
+
+describe('message roles', () => {
+  const parse = (text: string | undefined) => JSON.parse(String(text));
+  const turn = { text: 'hi', textOnly: true, toolCalls: [] };
+
+  it('records the role a Prompt API message carries', () => {
+    expect(
+      parse(
+        encodeInput(
+          { role: 'assistant', content: 'earlier' },
+          'LanguageModel',
+          1000,
+        ),
+      )[0].role,
+    ).toBe('assistant');
+  });
+
+  it('leaves the role unset on a message that names none', () => {
+    const [message] = parse(
+      encodeInput([{ content: 'no role here' }], 'LanguageModel', 1000),
+    );
+    expect(message).not.toHaveProperty('role');
+    expect(message.parts).toEqual([{ type: 'text', content: 'no role here' }]);
+  });
+
+  it('reads Prompt API text as the user and its reply as the assistant', () => {
+    expect(parse(encodeInput('hello', 'LanguageModel', 1000))[0].role).toBe(
+      'user',
+    );
+    expect(
+      parse(encodeOutput(turn, 'stop', 'LanguageModel', 1000))[0].role,
+    ).toBe('assistant');
+  });
+
+  it('gives writing-assistance messages no role', () => {
+    expect(
+      parse(encodeInput('long text', 'Summarizer', 1000))[0],
+    ).not.toHaveProperty('role');
+    expect(parse(encodeOutput(turn, 'stop', 'Summarizer', 1000))[0]).toEqual({
+      parts: [{ type: 'text', content: 'hi' }],
+      finish_reason: 'stop',
+    });
   });
 });
 

@@ -12,6 +12,7 @@ import {
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { withActiveAgentInvocation } from '../invocation.js';
 import { TestContextManager } from '../test-context-manager.js';
 import { createGenAiObserver } from './observer.js';
 import type { GenAiObserverEvent } from './types.js';
@@ -86,6 +87,21 @@ describe('createGenAiObserver — hierarchy', () => {
     expect(tool.kind).toBe(SpanKind.INTERNAL);
     expect(chat.attributes['gen_ai.operation.name']).toBe('chat');
     expect(tool.attributes['gen_ai.tool.name']).toBe('search');
+    // The workflow is named by gen_ai.agent.name and is the only root.
+    expect(workflow.attributes['gen_ai.agent.name']).toBe('triage');
+    expect(workflow.attributes['gen_ai.agent.invocation.root']).toBe(true);
+    expect(agent.attributes).not.toHaveProperty('gen_ai.agent.invocation.root');
+  });
+
+  it('leaves the root unset under an ambient agent invocation', () => {
+    const observe = createGenAiObserver({ tracer });
+    otelContext.with(withActiveAgentInvocation(otelContext.active()), () => {
+      observe({ type: 'agent.start', id: 'a', agent: { name: 'planner' } });
+    });
+    observe({ type: 'agent.end', id: 'a' });
+    expect(one('invoke_agent planner').attributes).not.toHaveProperty(
+      'gen_ai.agent.invocation.root',
+    );
   });
 
   it('attaches an otherwise-root span to a resolved parent context', () => {
@@ -370,7 +386,7 @@ describe('createGenAiObserver — lifecycle and errors', () => {
   });
 });
 
-describe('createGenAiObserver — agent id (#242)', () => {
+describe('createGenAiObserver: agent id', () => {
   it('drops gen_ai.agent.id on internal agents and keeps it on remote ones', () => {
     const observe = createGenAiObserver({ tracer });
     observe({

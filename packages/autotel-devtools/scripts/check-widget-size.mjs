@@ -23,7 +23,9 @@ const budgets = [
   // span the app set nothing on: 512,603 / 150,075 measured.
   // +2 KB raw for exact-span feature flag decision logs beside errors and
   // latency. The embedded gzip budget is unchanged: 514,343 / 149,860 measured.
-  { file: 'widget.global.js', raw: 515_000, gzip: 150_500 },
+  // +0.2 KB gzip for the GenAI view reading gen_ai.{request,response}.service_tier
+  // and the `mistral` provider value: 514,295 / 150,517 measured.
+  { file: 'widget.global.js', raw: 515_000, gzip: 150_700 },
   // +15 KB raw for the Issues automations UI (destinations, triggers, runs),
   // which only the full viewer carries: 698,127 → 708,754 bytes measured.
   // +20 KB raw / +5 KB gzip for the Queries tab (statements grouped by hash,

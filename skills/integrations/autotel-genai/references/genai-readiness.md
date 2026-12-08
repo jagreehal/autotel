@@ -27,7 +27,7 @@ HTTP or job span
     invoke_agent planner
       chat gpt-4o
       execute_tool search
-      retrieval docs_index
+      retrieval
       chat gpt-4o
 ```
 
@@ -50,11 +50,16 @@ HTTP or job span
 
 ## Failure classes
 
-`traceGenAI` sets `error.type` to the thrown error's name. Make that name a
-stable class, so `gen_ai.client.operation.duration` splits usefully:
+`traceGenAI` and the observer set `error.type` to the thrown error's name
+(its class when no name was set, `_OTHER` for a thrown non-Error). Make that
+name a stable class, so each duration metric (`gen_ai.client.inference.duration`,
+`gen_ai.invoke_agent.duration`, `gen_ai.execute_tool.duration`, …) splits
+usefully:
 `timeout`, `rate_limit`, `provider_5xx`, `model_not_found`,
-`model_unavailable`, `content_filter`, `tool_error`, `first_chunk_timeout`.
-Map provider errors to these before rethrowing.
+`model_unavailable`, `content_filter`, `first_chunk_timeout`.
+Map provider errors to these before rethrowing. A tool that returns an
+error-shaped result instead of throwing records `_OTHER`
+(`recordGenAiErrorResult(ctx)`), as the spec asks.
 
 ## Streaming
 
@@ -62,14 +67,16 @@ Keep the inference span open until the stream ends or fails. Record
 `createStreamTimer` timing and `finishReasons`. A stream that never produced a
 first chunk is a `first_chunk_timeout` failure on the workflow, not a silent
 long span. Record how a stream closed (completed, client cancel, disconnect,
-timeout) as a low-cardinality reason.
+timeout) as a low-cardinality reason. A caller that closes the stream before a
+finish reason arrives is `interrupted`, not an error.
 
 ## Token and context pressure
 
 One token histogram does not close a context-pressure gap. List each signal the
 code can observe, and call the gap partial until all are present:
 
-- input / output / cache tokens (`recordGenAiUsage`, `gen_ai.client.token.usage`)
+- input / output / cache tokens (`recordGenAiUsage`,
+  `gen_ai.client.inference.operation.input_tokens` / `output_tokens`)
 - context budget used, as a percent (`contextBudget` guard rule)
 - truncation count and token-limit errors (as an `error.type`)
 - prompt / tool-schema size, as a metric bucket (span attributes alone are not
@@ -91,15 +98,15 @@ metric attribute.
 
 ## Incident patterns → signals
 
-| Pattern                       | Signal                                                                               |
-| ----------------------------- | ------------------------------------------------------------------------------------ |
-| Slow or timing-out assistant  | workflow duration, `gen_ai.client.operation.duration` by provider/model/`error.type` |
-| Provider outage or throttling | operation duration and `error.type` by provider, model, region                       |
-| LLM or tool fan-out           | LLM and tool calls per turn, tokens per turn                                         |
-| Broken tool                   | `execute_tool` outcome and duration by `gen_ai.tool.name` and failure class          |
-| Slow first token              | `gen_ai.client.operation.time_to_first_chunk`, finish reason                         |
-| Model or config mismatch      | request vs response model, prompt version (`promptVersion` / `promptHash`)           |
-| Retrieval stale or empty      | empty-result rate, index version, last-ingest age, vector store outcome              |
-| Quality regression            | `gen_ai.evaluation.result` (`recordEvaluationResult`), evaluator errors              |
-| Cost spike                    | `gen_ai.client.cost.usd` and tokens by model/workflow; unpriced models flagged       |
-| Safety or refusal spike       | refusal / content-filter outcome by policy class                                     |
+| Pattern                       | Signal                                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------------- |
+| Slow or timing-out assistant  | `gen_ai.invoke_agent.duration`, `gen_ai.client.inference.duration` by provider/model/`error.type` |
+| Provider outage or throttling | inference duration and `error.type` by provider, model, region                                    |
+| LLM or tool fan-out           | LLM and tool calls per turn, tokens per turn                                                      |
+| Failing tool                  | `execute_tool` outcome and duration by `gen_ai.tool.name` and failure class                       |
+| Slow first token              | `gen_ai.client.inference.time_to_first_chunk`, finish reason                                      |
+| Model or config mismatch      | request vs response model, prompt version (`promptVersion` / `promptHash`)                        |
+| Retrieval stale or empty      | empty-result rate, index version, last-ingest age, vector store outcome                           |
+| Quality regression            | `gen_ai.evaluation.result` (`recordEvaluationResult`), evaluator errors                           |
+| Cost spike                    | `gen_ai.client.cost.usd` and tokens by model/workflow; unpriced models flagged                    |
+| Safety or refusal spike       | refusal / content-filter outcome by policy class                                                  |

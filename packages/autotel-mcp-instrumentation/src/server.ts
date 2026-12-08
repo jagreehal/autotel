@@ -38,7 +38,7 @@ import {
   type ManifestAssessment,
   type McpToolAnnotations,
 } from './security';
-import { errorName } from './error-name.js';
+import { errorType, isCallerError, rpcStatusCode } from './error-name.js';
 import { traceEventsHandlers } from './events';
 import {
   createdTask,
@@ -63,6 +63,8 @@ import {
   rethrowOriginal,
   thrownInSpan,
   redactText,
+  callerRejection,
+  settleCallerRejection,
 } from './content.js';
 import type { McpMetricAttributes } from './types.js';
 import {
@@ -639,7 +641,7 @@ function wrapHandler<T extends (...args: any[]) => any>(
           // Error handling: tool error via isError
           let failureCategory: McpFailureCategory | undefined;
           if (result?.isError) {
-            ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, 'tool_error');
+            ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, '_OTHER');
             const failureText = extractFailureText(result);
             failureCategory = applyFailureGrouping(ctx, failureText);
             ctx.setStatus({
@@ -698,7 +700,7 @@ function wrapHandler<T extends (...args: any[]) => any>(
             }
             if (createdAsTask) metricAttrs[MCP_SEMCONV.TASK_AUGMENTED] = true;
             if (result?.isError) {
-              metricAttrs[MCP_SEMCONV.ERROR_TYPE] = 'tool_error';
+              metricAttrs[MCP_SEMCONV.ERROR_TYPE] = '_OTHER';
             }
             if (failureCategory) {
               metricAttrs[MCP_SEMCONV.FAILURE_CATEGORY] = failureCategory;
@@ -715,26 +717,24 @@ function wrapHandler<T extends (...args: any[]) => any>(
           const rejected =
             requestHook && (code === -32_602 || code === -32_601);
           if (rejected) ctx.updateName(methodName);
+          const statusCode = rpcStatusCode(error);
+          if (statusCode)
+            ctx.setAttribute(MCP_SEMCONV.RPC_STATUS_CODE, statusCode);
+          const callerError = isCallerError(error);
           const thrownText = failureTextFromError(error);
-          const thrownCategory = thrownText
-            ? classifyFailure(thrownText)
-            : undefined;
+          const thrownCategory =
+            thrownText && !callerError
+              ? classifyFailure(thrownText)
+              : undefined;
 
           // What the span may say about it: the text only with
           // captureErrorMessages, through redact.
           const recorded = recordableError(config, error, name);
 
           // Record exception if configured
-          if (config.captureErrors) {
-            if ('recordError' in ctx && isFunction(ctx.recordError)) {
-              callMethod(ctx.recordError, ctx, [recorded]);
-            } else if (
-              'recordException' in ctx &&
-              isFunction(ctx.recordException)
-            ) {
-              callMethod(ctx.recordException, ctx, [recorded]);
-            }
-            ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, errorName(error));
+          if (config.captureErrors && !callerError) {
+            ctx.recordError(recorded);
+            ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, errorType(error));
             applyFailureGrouping(ctx, thrownText);
           }
 
@@ -743,8 +743,11 @@ function wrapHandler<T extends (...args: any[]) => any>(
             const durationS = (performance.now() - startTime) / 1000;
             const metricAttrs: McpMetricAttributes = {
               [MCP_SEMCONV.METHOD_NAME]: methodName,
-              [MCP_SEMCONV.ERROR_TYPE]: errorName(error),
             };
+            if (statusCode)
+              metricAttrs[MCP_SEMCONV.RPC_STATUS_CODE] = statusCode;
+            if (!callerError)
+              metricAttrs[MCP_SEMCONV.ERROR_TYPE] = errorType(error);
             if (!rejected) {
               switch (type) {
                 case 'tool': {
@@ -769,11 +772,18 @@ function wrapHandler<T extends (...args: any[]) => any>(
             recordServerOperationDuration(durationS, metricAttrs);
           }
 
+          // The caller's request could not be served: not a server failure.
+          // Set, not left: an unset status is reported as OK when the span ends.
+          if (callerError) {
+            ctx.setStatus({ code: SpanStatusCode.UNSET });
+            return callerRejection(error);
+          }
+
           // The span records what it throws, so it throws the recordable
           // copy; the SDK gets the original back below.
           throw thrownInSpan(error, recorded);
         }
-      })().catch(rethrowOriginal);
+      })().then(settleCallerRejection, rethrowOriginal);
     });
   }) as T;
 }

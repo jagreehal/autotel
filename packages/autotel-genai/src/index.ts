@@ -1,7 +1,7 @@
 /**
  * autotel-genai — gold-standard OpenTelemetry GenAI instrumentation.
  *
- * Canonical `gen_ai.*` semantic conventions (semconv v1.42.0) for LLM calls,
+ * Canonical `gen_ai.*` semantic conventions for LLM calls,
  * tools, and agents: cost estimation, token usage, metric buckets, content +
  * evaluation events, a `traceGenAI` wrapper, a Vercel AI SDK bridge, and the
  * agent identity / delegation / policy / audit governance layer.
@@ -19,18 +19,20 @@ export {
   GEN_AI_GUARD_EVENT,
   GEN_AI_OPERATION,
   GEN_AI_PROVIDER,
-  GEN_AI_TOKEN_TYPE,
   GEN_AI_OUTPUT_TYPE,
   GEN_AI_TOOL_TYPE,
   GEN_AI_METRIC,
+  GEN_AI_USAGE_METRIC,
+  GEN_AI_TOKEN_MODALITY,
   CONTENT_ORIGINAL_SIZE_SUFFIX,
+  genAiOperationFamily,
   genAiSpanName,
 } from './semconv.js';
 export type {
   GenAiAttributeKey,
   GenAiOperationName,
+  GenAiOperationFamily,
   GenAiProviderName,
-  GenAiTokenType,
   GenAiOutputType,
   GenAiToolType,
 } from './semconv.js';
@@ -55,6 +57,7 @@ export type {
 // --- Metrics ---------------------------------------------------------------
 export {
   GEN_AI_DURATION_BUCKETS_SECONDS,
+  GEN_AI_AGENT_DURATION_BUCKETS_SECONDS,
   GEN_AI_TOKEN_USAGE_BUCKETS,
   GEN_AI_COST_USD_BUCKETS,
   llmHistogramAdvice,
@@ -63,6 +66,12 @@ export {
   resetGenAiInstruments,
 } from './metrics.js';
 export type { GenAiHistogramKind, GenAiMetricInput } from './metrics.js';
+
+// --- Agent invocation context ---------------------------------------------
+export {
+  hasActiveAgentInvocation,
+  withActiveAgentInvocation,
+} from './invocation.js';
 
 // --- Attribute builders ----------------------------------------------------
 export {
@@ -138,6 +147,7 @@ export {
   traceGenAI,
   traceLLM,
   recordGenAiResponse,
+  recordGenAiErrorResult,
   recordGenAiUsage,
 } from './trace.js';
 export type { TraceGenAIConfig } from './trace.js';

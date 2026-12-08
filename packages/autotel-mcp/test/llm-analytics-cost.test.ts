@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   collectUsage,
   getModelStats,
+  listModels,
   rankExpensiveTraces,
 } from '../src/modules/llm-analytics';
 import { resetCostCatalogCache } from '../src/modules/llm-pricing';
@@ -41,6 +42,25 @@ function makeTrace(spans: SpanRecord[]): TraceRecord {
     spans: spans.map((s) => ({ ...s, traceId })),
   };
 }
+
+describe('LLM provider', () => {
+  it('reads gen_ai.provider.name before the older gen_ai.system', () => {
+    const current = makeLlmSpan('gpt-4o', 10, 5);
+    current.tags['gen_ai.provider.name'] = 'openai';
+    const older = makeLlmSpan('claude-sonnet-4-6', 10, 5);
+    older.tags['gen_ai.system'] = 'anthropic';
+    const providers = Object.fromEntries(
+      listModels([makeTrace([current]), makeTrace([older])]).map((m) => [
+        m.model,
+        m.provider,
+      ]),
+    );
+    expect(providers).toEqual({
+      'gpt-4o': 'openai',
+      'claude-sonnet-4-6': 'anthropic',
+    });
+  });
+});
 
 describe('LLM analytics with cost attribution', () => {
   beforeEach(() => {

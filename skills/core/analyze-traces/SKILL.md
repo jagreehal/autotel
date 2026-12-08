@@ -165,15 +165,15 @@ init({ service: 'my-app', debug: 'pretty', spanDumpPath: '.autotel/spans' });
 
 LLM calls produce a parent span (kind `CLIENT`) with children for each tool call:
 
-| Attribute                                                              | Meaning                                  |
-| ---------------------------------------------------------------------- | ---------------------------------------- |
-| `gen_ai.provider.name` (legacy: `gen_ai.system`)                       | Provider (`openai`, `anthropic`, …)      |
-| `gen_ai.request.model`                                                 | Model id                                 |
-| `gen_ai.usage.input_tokens` / `output_tokens`                          | Token count                              |
-| `gen_ai.usage.cache_read.input_tokens` / `cache_creation.input_tokens` | Cache hits                               |
-| `gen_ai.response.finish_reasons`                                       | `stop`, `tool_calls`, `length`, `error`  |
-| `gen_ai.tool.name`                                                     | Tool invoked (on tool-call child spans)  |
-| `gen_ai.usage.cost.usd`                                                | Estimated cost (if pricing map provided) |
+| Attribute                                                           | Meaning                                                |
+| ------------------------------------------------------------------- | ------------------------------------------------------ |
+| `gen_ai.provider.name` (legacy: `gen_ai.system`)                    | Provider (`openai`, `anthropic`, …)                    |
+| `gen_ai.request.model`                                              | Model id                                               |
+| `gen_ai.usage.input_tokens` / `output_tokens`                       | Token count                                            |
+| `gen_ai.usage.cache_read.input_tokens` / `cache_write.input_tokens` | Cache hits and writes                                  |
+| `gen_ai.response.finish_reasons`                                    | `stop`, `tool_calls`, `length`, `error`, `interrupted` |
+| `gen_ai.tool.name`                                                  | Tool invoked (on tool-call child spans)                |
+| `gen_ai.usage.cost.usd`                                             | Estimated cost (if pricing map provided)               |
 
 These canonical `gen_ai.*` attributes are emitted by the `autotel-genai` package (third-party instrumentations may still emit the deprecated `gen_ai.system`).
 

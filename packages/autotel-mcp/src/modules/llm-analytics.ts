@@ -508,7 +508,9 @@ function summarizeTraceTokens(trace: TraceRecord): SummarizeTraceTokensResult {
 
 function getLlmSpan(span: SpanRecord) {
   const provider = tagText(
-    span.tags['gen_ai.system'] ?? span.tags['llm.vendor'],
+    span.tags['gen_ai.provider.name'] ??
+      span.tags['gen_ai.system'] ??
+      span.tags['llm.vendor'],
   );
   const requestModel = tagText(
     span.tags['gen_ai.request.model'] ?? span.tags['llm.request.model'],

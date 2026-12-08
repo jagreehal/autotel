@@ -140,7 +140,7 @@ describe('skybridgeTracing', () => {
       .getFinishedSpans()
       .find((s) => s.name === 'tools/call boom' && s.kind === 1); // SERVER
     expect(span?.status.code).toBe(2); // ERROR
-    expect(span?.attributes['error.type']).toBe('tool_error');
+    expect(span?.attributes['error.type']).toBe('_OTHER');
     expect(JSON.stringify(span?.events)).not.toContain('kaboom');
     expect(span?.status.message).toBeUndefined();
   });
@@ -156,7 +156,7 @@ describe('skybridgeTracing', () => {
       .find((s) => s.name === 'tools/call boom' && s.kind === 1); // SERVER
     expect(server?.status.code).toBe(2); // ERROR
     expect(server?.status.message).toContain('kaboom');
-    expect(server?.attributes['error.type']).toBe('tool_error');
+    expect(server?.attributes['error.type']).toBe('_OTHER');
     const exceptions = server?.events.filter((e) => e.name === 'exception');
     expect(exceptions).toHaveLength(1);
     expect(exceptions?.[0]?.attributes?.['exception.message']).toBe('kaboom');
@@ -175,7 +175,7 @@ describe('skybridgeTracing', () => {
       'error.fix': 'Use another card',
       'error.code': 'CARD_DECLINED',
       // The isError verdict still wins over the thrown error's name.
-      'error.type': 'tool_error',
+      'error.type': '_OTHER',
     });
   });
 

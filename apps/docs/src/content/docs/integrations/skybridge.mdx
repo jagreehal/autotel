@@ -58,7 +58,7 @@ The caller's `traceparent` in `_meta` parents each span, so an
 inside a tool nest under the tool span.
 
 When a tool throws, Skybridge answers with an `isError` result. The span records
-`ERROR` with the failure text as its status message, `error.type=tool_error`,
+`ERROR` with the failure text as its status message, `error.type=_OTHER`,
 `mcp.failure.category` and `mcp.failure.fingerprint`, and the original
 exception. A `createStructuredError` keeps its `why`, `fix` and `code` as
 `error.*` attributes.

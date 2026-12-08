@@ -16,7 +16,7 @@ type AnalyticsInput = {
   startTime?: string;
   endTime?: string;
   serviceName?: string;
-  genAiSystem?: string;
+  genAiProvider?: string;
   genAiRequestModel?: string;
   genAiResponseModel?: string;
   limit?: number;
@@ -29,7 +29,7 @@ async function collectTracesForAnalytics(
   const result = await backend.searchTraces(
     toTraceSearchQuery({
       serviceName: input.serviceName,
-      genAiSystem: input.genAiSystem,
+      genAiProvider: input.genAiProvider,
       genAiRequestModel: input.genAiRequestModel,
       genAiResponseModel: input.genAiResponseModel,
       limit: input.limit ?? 1000,
@@ -71,7 +71,7 @@ export function registerLlmAnalyticsTools(
         startTime: z.string().optional(),
         endTime: z.string().optional(),
         serviceName: z.string().min(1).optional(),
-        genAiSystem: z.string().min(1).optional(),
+        genAiProvider: z.string().min(1).optional(),
         genAiRequestModel: z.string().min(1).optional(),
         genAiResponseModel: z.string().min(1).optional(),
         limit: z.coerce.number().int().positive().max(1000).optional(),
@@ -81,7 +81,7 @@ export function registerLlmAnalyticsTools(
       startTime?: string;
       endTime?: string;
       serviceName?: string;
-      genAiSystem?: string;
+      genAiProvider?: string;
       genAiRequestModel?: string;
       genAiResponseModel?: string;
       limit?: number;
@@ -95,7 +95,7 @@ export function registerLlmAnalyticsTools(
         },
         filters: {
           serviceName: input.serviceName ?? null,
-          genAiSystem: input.genAiSystem ?? null,
+          genAiProvider: input.genAiProvider ?? null,
           genAiRequestModel: input.genAiRequestModel ?? null,
           genAiResponseModel: input.genAiResponseModel ?? null,
         },
@@ -122,7 +122,7 @@ export function registerLlmAnalyticsTools(
         startTime: z.string().optional(),
         endTime: z.string().optional(),
         serviceName: z.string().min(1).optional(),
-        genAiSystem: z.string().min(1).optional(),
+        genAiProvider: z.string().min(1).optional(),
         limit: z.coerce.number().int().positive().max(1000).optional(),
       }),
     },
@@ -130,7 +130,7 @@ export function registerLlmAnalyticsTools(
       startTime?: string;
       endTime?: string;
       serviceName?: string;
-      genAiSystem?: string;
+      genAiProvider?: string;
       limit?: number;
     }) => {
       const traces = await collectTracesForAnalytics(backend, input);
@@ -250,7 +250,7 @@ export function registerLlmAnalyticsTools(
         startTime: z.string().optional(),
         endTime: z.string().optional(),
         serviceName: z.string().min(1).optional(),
-        genAiSystem: z.string().min(1).optional(),
+        genAiProvider: z.string().min(1).optional(),
         limit: z.coerce.number().int().positive().max(1000).optional(),
       }),
     },
@@ -258,7 +258,7 @@ export function registerLlmAnalyticsTools(
       startTime?: string;
       endTime?: string;
       serviceName?: string;
-      genAiSystem?: string;
+      genAiProvider?: string;
       limit?: number;
     }) => {
       const traces = await collectTracesForAnalytics(backend, input);

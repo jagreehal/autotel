@@ -37,6 +37,34 @@ describe('subscribeChannel', () => {
 });
 
 describe('subscribeTracingChannel', () => {
+  it('hands each operation the scope it started inside', async () => {
+    const parents: Array<[string, string | undefined]> = [];
+    const dispose = subscribeTracingChannel<{ name: string }, string>(
+      'autotel.test.scope',
+      {},
+      {
+        enter(message, parent) {
+          parents.push([message.name, parent]);
+          return message.name;
+        },
+      },
+    );
+    const tc = tracingChannel<{ name: string }, string>('autotel.test.scope');
+    await tc.tracePromise(
+      () => tc.tracePromise(async () => 'inner', { name: 'inner' }),
+      { name: 'outer' },
+    );
+    await tc.tracePromise(async () => 'next', { name: 'next' });
+    dispose();
+    await tc.tracePromise(async () => 'after', { name: 'after' });
+
+    expect(parents).toEqual([
+      ['outer', undefined],
+      ['inner', 'outer'],
+      ['next', undefined],
+    ]);
+  });
+
   it('receives start and asyncEnd', () => {
     const start = vi.fn();
     const asyncEnd = vi.fn();

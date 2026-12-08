@@ -5,6 +5,7 @@ import {
   GEN_AI_METRIC,
   GEN_AI_OPERATION,
   GEN_AI_PROVIDER,
+  genAiOperationFamily,
   genAiSpanName,
 } from './semconv.js';
 
@@ -51,16 +52,36 @@ describe('enums', () => {
     expect(GEN_AI_PROVIDER.AWS_BEDROCK).toBe('aws.bedrock');
     expect(GEN_AI_PROVIDER.GCP_GEMINI).toBe('gcp.gemini');
     expect(GEN_AI_PROVIDER.MOONSHOT_AI).toBe('moonshot_ai');
+    expect(GEN_AI_PROVIDER.MISTRAL).toBe('mistral');
+    expect(GEN_AI_PROVIDER.OLLAMA).toBe('ollama');
   });
 
   it('names the canonical client metrics', () => {
-    expect(GEN_AI_METRIC.TOKEN_USAGE).toBe('gen_ai.client.token.usage');
-    expect(GEN_AI_METRIC.OPERATION_DURATION).toBe(
-      'gen_ai.client.operation.duration',
+    expect(GEN_AI_METRIC.INFERENCE_DURATION).toBe(
+      'gen_ai.client.inference.duration',
+    );
+    expect(GEN_AI_METRIC.INFERENCE_INPUT_TOKENS).toBe(
+      'gen_ai.client.inference.operation.input_tokens',
     );
     expect(GEN_AI_METRIC.TIME_TO_FIRST_CHUNK).toBe(
-      'gen_ai.client.operation.time_to_first_chunk',
+      'gen_ai.client.inference.time_to_first_chunk',
     );
+    expect(GEN_AI_METRIC.INVOKE_AGENT_DURATION).toBe(
+      'gen_ai.invoke_agent.duration',
+    );
+  });
+
+  it('sorts operations into their signal family', () => {
+    expect(genAiOperationFamily('chat')).toBe('inference');
+    expect(genAiOperationFamily('embeddings')).toBe('embeddings');
+    expect(genAiOperationFamily('invoke_workflow')).toBe('invoke_agent');
+    expect(genAiOperationFamily('invoke_runner')).toBe('invoke_agent');
+    expect(genAiOperationFamily('invoke_agent', true)).toBe(
+      'client_invoke_agent',
+    );
+    expect(genAiOperationFamily('execute_tool')).toBe('execute_tool');
+    expect(genAiOperationFamily('retrieval')).toBe('retrieval');
+    expect(genAiOperationFamily('create_agent')).toBe('other');
   });
 
   it('names the canonical GenAI events', () => {

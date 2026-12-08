@@ -43,12 +43,14 @@ export const GEN_AI = {
   REQUEST_STREAM: 'gen_ai.request.stream',
   REQUEST_CHOICE_COUNT: 'gen_ai.request.choice.count',
   REQUEST_ENCODING_FORMATS: 'gen_ai.request.encoding_formats',
+  REQUEST_SERVICE_TIER: 'gen_ai.request.service_tier',
 
   // --- Response ------------------------------------------------------------
   RESPONSE_MODEL: 'gen_ai.response.model',
   RESPONSE_ID: 'gen_ai.response.id',
   RESPONSE_FINISH_REASONS: 'gen_ai.response.finish_reasons',
   RESPONSE_TIME_TO_FIRST_CHUNK: 'gen_ai.response.time_to_first_chunk',
+  RESPONSE_SERVICE_TIER: 'gen_ai.response.service_tier',
 
   // --- Usage ---------------------------------------------------------------
   USAGE_INPUT_TOKENS: 'gen_ai.usage.input_tokens',
@@ -56,7 +58,8 @@ export const GEN_AI = {
   USAGE_REASONING_OUTPUT_TOKENS: 'gen_ai.usage.reasoning.output_tokens',
   USAGE_CACHE_READ_INPUT_TOKENS: 'gen_ai.usage.cache_read.input_tokens',
   USAGE_CACHE_WRITE_INPUT_TOKENS: 'gen_ai.usage.cache_write.input_tokens',
-  TOKEN_TYPE: 'gen_ai.token.type',
+  /** Metric attribute: the modality of the tokens a usage counter counts. */
+  TOKEN_MODALITY: 'gen_ai.token.modality',
 
   // --- Content (opt-in, may carry sensitive data) --------------------------
   INPUT_MESSAGES: 'gen_ai.input.messages',
@@ -68,6 +71,7 @@ export const GEN_AI = {
   AGENT_NAME: 'gen_ai.agent.name',
   AGENT_VERSION: 'gen_ai.agent.version',
   AGENT_DESCRIPTION: 'gen_ai.agent.description',
+  AGENT_INVOCATION_ROOT: 'gen_ai.agent.invocation.root',
 
   // --- Tool ----------------------------------------------------------------
   TOOL_NAME: 'gen_ai.tool.name',
@@ -78,8 +82,7 @@ export const GEN_AI = {
   TOOL_CALL_RESULT: 'gen_ai.tool.call.result',
   TOOL_DEFINITIONS: 'gen_ai.tool.definitions',
 
-  // --- Workflow / prompt ---------------------------------------------------
-  WORKFLOW_NAME: 'gen_ai.workflow.name',
+  // --- Prompt --------------------------------------------------------------
   PROMPT_NAME: 'gen_ai.prompt.name',
   /**
    * Version of the named prompt this call ran (autotel extension). Without it a
@@ -239,8 +242,9 @@ export const GEN_AI_PROVIDER = {
   GCP_VERTEX_AI: 'gcp.vertex_ai',
   GROQ: 'groq',
   IBM_WATSONX_AI: 'ibm.watsonx.ai',
-  MISTRAL_AI: 'mistral_ai',
+  MISTRAL: 'mistral',
   MOONSHOT_AI: 'moonshot_ai',
+  OLLAMA: 'ollama',
   PERPLEXITY: 'perplexity',
   X_AI: 'x_ai',
 } as const;
@@ -248,15 +252,6 @@ export const GEN_AI_PROVIDER = {
 /** A well-known provider value, or any other vendor string. */
 export type GenAiProviderName =
   (typeof GEN_AI_PROVIDER)[keyof typeof GEN_AI_PROVIDER] | (string & {});
-
-/** `gen_ai.token.type` values (metric dimension). */
-export const GEN_AI_TOKEN_TYPE = {
-  INPUT: 'input',
-  OUTPUT: 'output',
-} as const;
-
-export type GenAiTokenType =
-  (typeof GEN_AI_TOKEN_TYPE)[keyof typeof GEN_AI_TOKEN_TYPE];
 
 /** `gen_ai.output.type` values. */
 export const GEN_AI_OUTPUT_TYPE = {
@@ -279,23 +274,104 @@ export const GEN_AI_TOOL_TYPE = {
 export type GenAiToolType =
   (typeof GEN_AI_TOOL_TYPE)[keyof typeof GEN_AI_TOOL_TYPE];
 
-/** Canonical client metric instrument names (histograms). */
+/**
+ * Canonical metric instrument names (histograms). Each operation family has its
+ * own duration metric; `OPERATION_DURATION` covers only the operations none of
+ * the others name (create_agent, plan, memory).
+ */
 export const GEN_AI_METRIC = {
-  TOKEN_USAGE: 'gen_ai.client.token.usage',
   OPERATION_DURATION: 'gen_ai.client.operation.duration',
-  TIME_TO_FIRST_CHUNK: 'gen_ai.client.operation.time_to_first_chunk',
-  TIME_PER_OUTPUT_CHUNK: 'gen_ai.client.operation.time_per_output_chunk',
-  INVOKE_WORKFLOW_DURATION: 'gen_ai.invoke_workflow.duration',
+  INFERENCE_DURATION: 'gen_ai.client.inference.duration',
+  EMBEDDINGS_DURATION: 'gen_ai.client.embeddings.duration',
+  CLIENT_INVOKE_AGENT_DURATION: 'gen_ai.client.invoke_agent.duration',
+  INVOKE_AGENT_DURATION: 'gen_ai.invoke_agent.duration',
+  EXECUTE_TOOL_DURATION: 'gen_ai.execute_tool.duration',
+  RETRIEVAL_DURATION: 'gen_ai.retrieval.duration',
+  TIME_TO_FIRST_CHUNK: 'gen_ai.client.inference.time_to_first_chunk',
+  TIME_PER_OUTPUT_CHUNK: 'gen_ai.client.inference.time_per_output_chunk',
+  INFERENCE_INPUT_TOKENS: 'gen_ai.client.inference.operation.input_tokens',
+  INFERENCE_OUTPUT_TOKENS: 'gen_ai.client.inference.operation.output_tokens',
+  EMBEDDINGS_INPUT_TOKENS: 'gen_ai.client.embeddings.operation.input_tokens',
   /** Autotel extension — the spec publishes no cost metric. */
   COST_USD: 'gen_ai.client.cost.usd',
+} as const;
+
+/**
+ * Canonical token usage counters. Each counts the tokens of one category over
+ * time, split by {@link GEN_AI.TOKEN_MODALITY} except the reasoning counter,
+ * which the spec leaves unsplit.
+ */
+export const GEN_AI_USAGE_METRIC = {
+  INPUT_TOKENS: 'gen_ai.client.inference.usage.input_tokens',
+  OUTPUT_TOKENS: 'gen_ai.client.inference.usage.output_tokens',
+  CACHE_READ_INPUT_TOKENS:
+    'gen_ai.client.inference.usage.cache_read.input_tokens',
+  CACHE_WRITE_INPUT_TOKENS:
+    'gen_ai.client.inference.usage.cache_write.input_tokens',
+  REASONING_OUTPUT_TOKENS:
+    'gen_ai.client.inference.usage.reasoning.output_tokens',
+} as const;
+
+/** `gen_ai.token.modality` values. */
+export const GEN_AI_TOKEN_MODALITY = {
+  TEXT: 'text',
+  IMAGE: 'image',
+  AUDIO: 'audio',
+  UNKNOWN: 'unknown',
 } as const;
 
 /** Canonical event names from the GenAI semantic conventions snapshot. */
 export const GEN_AI_EVENT = {
   INFERENCE_OPERATION_DETAILS: 'gen_ai.client.inference.operation.details',
   EVALUATION_RESULT: 'gen_ai.evaluation.result',
+  INFERENCE_EXCEPTION: 'gen_ai.client.inference.exception',
+  EMBEDDINGS_EXCEPTION: 'gen_ai.client.embeddings.exception',
+  CLIENT_INVOKE_AGENT_EXCEPTION: 'gen_ai.client.invoke_agent.exception',
+  INVOKE_AGENT_EXCEPTION: 'gen_ai.invoke_agent.exception',
+  EXECUTE_TOOL_EXCEPTION: 'gen_ai.execute_tool.exception',
   CLIENT_OPERATION_EXCEPTION: 'gen_ai.client.operation.exception',
 } as const;
+
+/**
+ * The signal family an operation reports under: its span type, duration
+ * metric and exception event. `invoke_agent`, `invoke_workflow` and the
+ * `invoke_{framework_entrypoint}` pattern share the in-process agent family;
+ * `remote` moves an agent invocation to the client family.
+ */
+export type GenAiOperationFamily =
+  | 'inference'
+  | 'embeddings'
+  | 'invoke_agent'
+  | 'client_invoke_agent'
+  | 'execute_tool'
+  | 'retrieval'
+  | 'other';
+
+export function genAiOperationFamily(
+  operation: string | undefined,
+  remote = false,
+): GenAiOperationFamily {
+  switch (operation) {
+    case GEN_AI_OPERATION.CHAT:
+    case GEN_AI_OPERATION.GENERATE_CONTENT:
+    case GEN_AI_OPERATION.TEXT_COMPLETION: {
+      return 'inference';
+    }
+    case GEN_AI_OPERATION.EMBEDDINGS: {
+      return 'embeddings';
+    }
+    case GEN_AI_OPERATION.EXECUTE_TOOL: {
+      return 'execute_tool';
+    }
+    case GEN_AI_OPERATION.RETRIEVAL: {
+      return 'retrieval';
+    }
+  }
+  if (operation?.startsWith('invoke_')) {
+    return remote ? 'client_invoke_agent' : 'invoke_agent';
+  }
+  return 'other';
+}
 
 /**
  * Guard / budget event names (autotel extension — not part of the published
@@ -323,10 +399,10 @@ export const GEN_AI_EXT_EVENT = {
 
 /**
  * Compute the span name once you've already picked the canonical identifier for
- * the operation. Upstream rules vary by operation: inference uses
- * `request.model`, retrieval uses `data_source.id`, tools use `tool.name`,
- * agents use `agent.name`, workflows use `workflow.name`, and memory spans
- * often have no trailing identifier at all.
+ * the operation. Upstream templates vary by operation: inference and
+ * embeddings use `request.model`, tools use `tool.name`, agents and
+ * workflows use `agent.name`, and retrieval and memory spans use the
+ * operation name alone.
  *
  * @example
  * ```ts

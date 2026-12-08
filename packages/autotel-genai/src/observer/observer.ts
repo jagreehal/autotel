@@ -8,7 +8,10 @@
  * hierarchy, estimates cost, force-closes abandoned children, and keeps
  * sensitive content off spans unless you opt in.
  *
- * Scope: this adapter records span attributes only. It deliberately does not
+ * Scope: this adapter records span attributes and the per-operation GenAI
+ * metrics (durations, token histograms and usage counters; tokens from leaf
+ * `chat` spans only). A model call inside a `traceGenAI` wrapper of the same
+ * operation family is left to the wrapper's metrics. It deliberately does not
  * emit the `gen_ai.*` log events (`inference.operation.details`,
  * `operation.exception`) that `recordInferenceDetails` provides — the source
  * event stream already carries that detail.
@@ -30,9 +33,11 @@ import {
   SpanKind,
   SpanStatusCode,
   trace as otelTrace,
+  type Attributes,
   type Context,
   type Span,
   type SpanOptions,
+  type TimeInput,
 } from '@opentelemetry/api';
 import {
   genAiAgentAttributes,
@@ -43,9 +48,16 @@ import {
   genAiWorkflowAttributes,
   type GenAiAttributeMap,
 } from '../attributes.js';
-import { estimateLLMCost, priceAsOf } from '../cost.js';
+import { estimateLLMCost, priceAsOf, type TokenUsage } from '../cost.js';
 import { setGenAiContent, type GenAiContentSink } from '../events.js';
-import { GEN_AI, GEN_AI_OPERATION, genAiSpanName } from '../semconv.js';
+import { genAiMetricsOwned, hasActiveAgentInvocation } from '../invocation.js';
+import { recordGenAiMetrics } from '../metrics.js';
+import {
+  GEN_AI,
+  GEN_AI_OPERATION,
+  genAiOperationFamily,
+  genAiSpanName,
+} from '../semconv.js';
 import {
   recordInputProvenance,
   recordMemoryAccess,
@@ -53,6 +65,7 @@ import {
   recordRenderOutput,
 } from '../agent/agent-security.js';
 import { agentContextFromSpan } from '../agent/context.js';
+import { asString, errorTypeOf } from '../values.js';
 import { SpanRegistry } from './span-registry.js';
 import type {
   ChatEndEvent,
@@ -63,10 +76,6 @@ import type {
   GenAiObserverEvent,
   GenAiObserverOptions,
   SpanEnd,
-  InputProvenanceEvent,
-  MemoryAccessEvent,
-  PlanStepEvent,
-  RenderOutputEvent,
   ToolEndEvent,
   ToolStartEvent,
 } from './types.js';
@@ -76,6 +85,19 @@ const ORPHAN_MESSAGE =
 
 /** The `*.start` half of the event union — the events that open a span. */
 type StartEvent = Extract<GenAiObserverEvent, { type: `${string}.start` }>;
+
+/** What a span's metrics need, gathered as the span is decorated. */
+interface MetricState {
+  /** Every attribute set on the span, read at end by `recordGenAiMetrics`. */
+  attributes: Attributes;
+  startMs: number;
+  remote: boolean;
+  /** An enclosing `traceGenAI` already records this call's metrics. */
+  owned: boolean;
+  usage?: TokenUsage;
+  costUsd?: number;
+  timeToFirstChunk?: number;
+}
 
 export function createGenAiObserver(
   options: GenAiObserverOptions = {},
@@ -109,22 +131,60 @@ export function createGenAiObserver(
     return otelContext.active();
   }
 
-  /** Start a span, register it under its parent, and return it. */
+  /** Spans that run inside an in-process agent invocation, themselves included. */
+  const invoking = new WeakMap<Span, boolean>();
+  const metricState = new WeakMap<Span, MetricState>();
+
+  /**
+   * Set attributes on the span and keep them for its metrics: a span the
+   * sampler dropped records no attributes, and metrics are not sampled.
+   */
+  function track(span: Span, attributes: Attributes): void {
+    span.setAttributes(attributes);
+    const state = metricState.get(span);
+    if (state) Object.assign(state.attributes, attributes);
+  }
+
+  /**
+   * Start a span, register it under its parent, and return it. An in-process
+   * `invocation` with no invocation above it, in this stream or the ambient
+   * context, is the root one.
+   */
   function start(
     event: StartEvent,
     name: string,
     kind: SpanKind,
     attributes: GenAiAttributeMap,
+    invocation = false,
   ): Span {
     const parent = parentContext(event);
+    const parentSpan = event.parentId
+      ? registry.spanFor(event.parentId)
+      : undefined;
+    const inside = parentSpan
+      ? invoking.get(parentSpan) === true
+      : parent !== undefined && hasActiveAgentInvocation(parent);
     const spanOptions: SpanOptions = {
       kind,
-      attributes,
+      attributes:
+        invocation && !inside
+          ? { ...attributes, [GEN_AI.AGENT_INVOCATION_ROOT]: true }
+          : attributes,
       startTime: event.startTime,
       links: event.links,
       root: parent === undefined,
     };
     const span = tracer.startSpan(name, spanOptions, parent);
+    invoking.set(span, invocation || inside);
+    const family = genAiOperationFamily(
+      asString(attributes[GEN_AI.OPERATION_NAME]),
+    );
+    metricState.set(span, {
+      attributes: { ...spanOptions.attributes },
+      startMs: timeMs(event.startTime),
+      remote: event.type === 'agent.start' && event.remote === true,
+      owned: parent !== undefined && genAiMetricsOwned(parent, family),
+    });
     registry.add(event.id, span, event.parentId);
     options.onSpanStart?.(event.id, span);
     return span;
@@ -141,6 +201,7 @@ export function createGenAiObserver(
     decorate?.(span);
     if (event.error !== undefined) {
       const message = errorMessage(event.error);
+      track(span, { 'error.type': errorTypeOf(event.error) });
       span.setStatus({ code: SpanStatusCode.ERROR, message });
       // The SDK normalizes a string or Error; hand it the original Error when
       // we have one, otherwise the message we already derived.
@@ -149,6 +210,29 @@ export function createGenAiObserver(
       );
     }
     span.end(event.endTime);
+    recordMetrics(span, event.endTime);
+  }
+
+  /**
+   * The per-operation metrics for a closed span. Usage arrives only on leaf
+   * `chat` spans, so agent and workflow spans record durations alone.
+   */
+  function recordMetrics(span: Span, endTime: TimeInput | undefined): void {
+    const state = metricState.get(span);
+    metricState.delete(span);
+    if (!state || state.owned) return;
+    recordGenAiMetrics({
+      durationSeconds: Math.max(0, timeMs(endTime) - state.startMs) / 1000,
+      attributes: state.attributes,
+      inputTokens: state.usage?.inputTokens,
+      outputTokens: state.usage?.outputTokens,
+      cacheReadInputTokens: state.usage?.cacheReadInputTokens,
+      cacheWriteInputTokens: state.usage?.cacheCreationInputTokens,
+      reasoningOutputTokens: state.usage?.reasoningOutputTokens,
+      costUsd: state.costUsd,
+      timeToFirstChunk: state.timeToFirstChunk,
+      remote: state.remote,
+    });
   }
 
   /** Run the privacy gate; without it, content is always omitted. */
@@ -187,19 +271,27 @@ export function createGenAiObserver(
     setGenAiContent(spanSink(span), {
       inputMessages: content.inputMessages,
       systemInstructions: content.systemInstructions,
+      toolDefinitions: content.toolDefinitions,
     });
   }
 
   function applyChatEnd(span: Span, event: ChatEndEvent): void {
+    const state = metricState.get(span);
     if (event.response) {
-      span.setAttributes(genAiResponseAttributes(event.response));
+      track(span, genAiResponseAttributes(event.response));
+      if (state) state.timeToFirstChunk = event.response.timeToFirstChunk;
     }
     if (event.usage) {
       const costModel = event.costModel ?? event.response?.model;
       const costUsd = costModel
         ? estimateLLMCost(costModel, event.usage, { pricing: options.pricing })
         : undefined;
-      span.setAttributes(
+      if (state) {
+        state.usage = event.usage;
+        state.costUsd = costUsd;
+      }
+      track(
+        span,
         genAiUsageAttributes({
           ...event.usage,
           costUsd,
@@ -250,6 +342,11 @@ export function createGenAiObserver(
   }
 
   function applyToolEnd(span: Span, event: ToolEndEvent): void {
+    if (event.isErrorResult && event.error === undefined) {
+      // A result that reports a failure carries no exception and no class.
+      track(span, { 'error.type': '_OTHER' });
+      span.setStatus({ code: SpanStatusCode.ERROR });
+    }
     const content = approvedContent(event);
     if (content?.type !== 'tool.end') return;
     span.setAttributes(genAiToolAttributes({ callResult: content.callResult }));
@@ -278,22 +375,26 @@ export function createGenAiObserver(
             [GEN_AI.OPERATION_NAME]: GEN_AI_OPERATION.INVOKE_WORKFLOW,
             ...genAiWorkflowAttributes(event.workflow),
           },
+          true,
         );
         return;
       }
       case 'agent.start': {
         const internal = !event.remote;
+        const attributes: GenAiAttributeMap = {
+          [GEN_AI.OPERATION_NAME]: GEN_AI_OPERATION.INVOKE_AGENT,
+        };
+        if (event.provider) attributes[GEN_AI.PROVIDER_NAME] = event.provider;
+        Object.assign(
+          attributes,
+          genAiAgentAttributes(event.agent, { internal }),
+        );
         const span = start(
           event,
           genAiSpanName(GEN_AI_OPERATION.INVOKE_AGENT, event.agent.name),
           internal ? SpanKind.INTERNAL : SpanKind.CLIENT,
-          {
-            [GEN_AI.OPERATION_NAME]: GEN_AI_OPERATION.INVOKE_AGENT,
-            ...(event.provider
-              ? { [GEN_AI.PROVIDER_NAME]: event.provider }
-              : {}),
-            ...genAiAgentAttributes(event.agent, { internal }),
-          },
+          attributes,
+          internal,
         );
         applyAgentStart(span, event);
         return;
@@ -396,9 +497,17 @@ function spanSink(span: Span): GenAiContentSink {
   };
 }
 
+function timeMs(time: TimeInput | undefined): number {
+  if (time === undefined) return Date.now();
+  if (time instanceof Date) return time.getTime();
+  if (Array.isArray(time)) return time[0] * 1000 + time[1] / 1e6;
+  return time;
+}
+
 function errorMessage(error: unknown): string | undefined {
   if (error === undefined) return undefined;
-  if (typeof error === 'string') return error || undefined;
+  const text = asString(error);
+  if (text !== undefined) return text || undefined;
   if (error instanceof Error) return error.message;
   try {
     return JSON.stringify(error);

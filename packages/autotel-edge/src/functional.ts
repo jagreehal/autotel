@@ -10,7 +10,6 @@ import {
   SpanKind,
   SpanStatusCode,
   type Span,
-  type AttributeValue,
   type SpanOptions as OtelSpanOptions,
 } from '@opentelemetry/api';
 import type { Attributes } from '@opentelemetry/api';
@@ -29,6 +28,7 @@ import {
   createNativeSpanShim,
   type NativeTracer,
 } from './core/native-bridge';
+import { asRecord, isFunction, isString, nonEmptyString } from './values';
 
 // Re-export for convenience
 export type { TraceContext } from './core/trace-context';
@@ -87,19 +87,8 @@ export function getActiveTraceContext(): TraceContext | undefined {
   return span ? createTraceContext(span) : undefined;
 }
 
-/**
- * Attributes a caller's hook produced.
- *
- * SAFETY: the hooks are declared as returning an object of attribute values;
- * this states that shape for setAttributes, which is the only thing done with
- * it. A hook that returns something else records those keys as they are.
- */
-function hookAttributes(attributes: object): Record<string, AttributeValue> {
-  return attributes as Record<string, AttributeValue>;
-}
-
 function createDummyCtx(): TraceContext {
-  // SAFETY: a context for a span that is not recording - every method is a
+  // A context for a span that is not recording - every method is a
   // no-op and every id empty, which is what a caller sees when sampling has
   // decided against the span.
   return {
@@ -110,12 +99,13 @@ function createDummyCtx(): TraceContext {
     setAttributes: () => {},
     setStatus: () => {},
     recordException: () => {},
+    recordError: () => {},
     addEvent: () => {},
     addLink: () => {},
     addLinks: () => {},
     updateName: () => {},
     isRecording: () => false,
-  } as TraceContext;
+  };
 }
 
 function truncateErrorMessage(message: string): string {
@@ -167,19 +157,15 @@ function runFactoryInNativeSpan<TArgs extends any[], TReturn>(
       const actualFn = fnFactory(ctx);
 
       if (options.attributes) {
-        // SAFETY: the options' attributes are the caller's own, already checked
-        // against Attributes where the options type declares them.
-        ctx.setAttributes(hookAttributes(options.attributes));
+        ctx.setAttributes(options.attributes);
       }
       if (options.attributesFromArgs) {
-        ctx.setAttributes(hookAttributes(options.attributesFromArgs(args)));
+        ctx.setAttributes(options.attributesFromArgs(args));
       }
 
       const onSuccess = (result: Awaited<TReturn>): Awaited<TReturn> => {
         if (options.attributesFromResult) {
-          ctx.setAttributes(
-            hookAttributes(options.attributesFromResult(result)),
-          );
+          ctx.setAttributes(options.attributesFromResult(result));
         }
         ctx.setAttribute('code.function', spanName);
         return result;
@@ -215,7 +201,7 @@ type InstrumentableFunction<TArgs extends any[] = any[], TReturn = any> = ((
 function inferFunctionName<TArgs extends any[] = any[], TReturn = any>(
   fn: InstrumentableFunction<TArgs, TReturn>,
 ): string | undefined {
-  const displayName = (fn as { displayName?: string }).displayName;
+  const displayName = fn.displayName;
   if (displayName) {
     return displayName;
   }
@@ -267,7 +253,6 @@ function wrapWithTracingSync<TArgs extends any[], TReturn>(
   const spanName = getSpanName(options, tempFn, variableName);
 
   const wrappedFunction = function wrappedFunction(
-    this: unknown,
     ...args: TArgs
   ): TReturn | Promise<TReturn> {
     const nativeTracer = getActiveNativeTracer();
@@ -278,7 +263,7 @@ function wrapWithTracingSync<TArgs extends any[], TReturn>(
         fnFactory,
         options,
         args,
-      ) as TReturn;
+      );
     }
 
     const tracer = otelTrace.getTracer('autotel-edge');
@@ -286,6 +271,8 @@ function wrapWithTracingSync<TArgs extends any[], TReturn>(
     if (options.sampler) spanOptions.sampler = options.sampler;
     if (options.spanKind !== undefined) spanOptions.kind = options.spanKind;
 
+    // SAFETY: startActiveSpan returns whatever its callback returned, which
+    // is the wrapped function's own result.
     return tracer.startActiveSpan(spanName, spanOptions, (span) => {
       setSpanName(span, spanName);
 
@@ -293,18 +280,18 @@ function wrapWithTracingSync<TArgs extends any[], TReturn>(
         const actualFn = fnFactory(createTraceContext(span));
 
         if (options.attributes) {
-          span.setAttributes(hookAttributes(options.attributes));
+          span.setAttributes(options.attributes);
         }
 
         if (options.attributesFromArgs) {
           const argsAttrs = options.attributesFromArgs(args);
-          span.setAttributes(hookAttributes(argsAttrs));
+          span.setAttributes(argsAttrs);
         }
 
         const onSuccess = (result: Awaited<TReturn>): Awaited<TReturn> => {
           if (options.attributesFromResult) {
             const resultAttrs = options.attributesFromResult(result);
-            span.setAttributes(hookAttributes(resultAttrs));
+            span.setAttributes(resultAttrs);
           }
 
           span.setAttribute('code.function', spanName);
@@ -350,8 +337,6 @@ function wrapWithTracingSync<TArgs extends any[], TReturn>(
         span.end();
         throw error;
       }
-      // SAFETY: startActiveSpan returns whatever its callback returned, which
-      // is the wrapped function's own result.
     }) as TReturn | Promise<TReturn>;
   };
 
@@ -440,27 +425,22 @@ function traceImpl<TArgs extends any[] = any[], TReturn = any>(
     | traceOptions<TArgs, TReturn>,
   maybeFn?:
     ((...args: TArgs) => TReturn) | ((...args: TArgs) => Promise<TReturn>),
-): WrappedFunction<TArgs, TReturn> {
+):
+  | WrappedFunction<TArgs, TReturn>
+  | ((fn: (...args: TArgs) => TReturn) => WrappedFunction<TArgs, TReturn>) {
   // trace(fn) - no name given, so the wrapper infers one.
-  if (typeof fnOrNameOrOptions === 'function') {
-    return wrapPlainWithTracing(
-      fnOrNameOrOptions as (...args: TArgs) => TReturn,
-      {} as traceOptions<TArgs, TReturn>,
-    );
+  if (isFunction(fnOrNameOrOptions)) {
+    return wrapPlainWithTracing(fnOrNameOrOptions, {});
   }
 
-  const options: traceOptions<TArgs, TReturn> =
-    typeof fnOrNameOrOptions === 'string'
-      ? ({ name: fnOrNameOrOptions } as traceOptions<TArgs, TReturn>)
-      : fnOrNameOrOptions;
+  const options: traceOptions<TArgs, TReturn> = isString(fnOrNameOrOptions)
+    ? { name: fnOrNameOrOptions }
+    : fnOrNameOrOptions;
 
   // trace(name) / trace(options) - the function is still to come.
   if (maybeFn === undefined) {
-    return ((fn: (...args: TArgs) => TReturn) =>
-      wrapPlainWithTracing(fn, options)) as unknown as WrappedFunction<
-      TArgs,
-      TReturn
-    >;
+    return (fn: (...args: TArgs) => TReturn) =>
+      wrapPlainWithTracing(fn, options);
   }
 
   return wrapPlainWithTracing(maybeFn, options);
@@ -491,14 +471,15 @@ function run<TReturn = any>(
   nameOrOptions: string | traceOptions<[], TReturn>,
   operation: (ctx: TraceContext) => TReturn | Promise<TReturn>,
 ): TReturn | Promise<TReturn> {
-  if (typeof operation !== 'function') {
+  if (!isFunction(operation)) {
     throw new TypeError(
       'trace.run(name, operation): operation must be a function',
     );
   }
 
-  const options: traceOptions<[], TReturn> =
-    typeof nameOrOptions === 'string' ? { name: nameOrOptions } : nameOrOptions;
+  const options: traceOptions<[], TReturn> = isString(nameOrOptions)
+    ? { name: nameOrOptions }
+    : nameOrOptions;
 
   return runWithTraceContext(operation, options);
 }
@@ -534,13 +515,13 @@ function shouldSkip(
   }
 
   for (const pattern of skip) {
-    if (typeof pattern === 'string' && key === pattern) {
+    if (isString(pattern) && key === pattern) {
       return true;
     }
     if (pattern instanceof RegExp && pattern.test(key)) {
       return true;
     }
-    if (typeof pattern === 'function' && pattern(key, fn)) {
+    if (isFunction(pattern) && pattern(key, fn)) {
       return true;
     }
   }
@@ -580,30 +561,33 @@ export function instrument<
 >(
   options: InstrumentOptions<T> | SingleInstrumentOptions<TFunction>,
 ): T | TFunction {
-  if (!options || typeof options !== 'object') {
+  if (!asRecord(options)) {
     throw new TypeError(
       'instrument: expected { key, fn } or { functions: { name: fn } }',
     );
   }
 
   if ('key' in options || 'fn' in options) {
+    // SAFETY: a `key` or `fn` field is what marks the single-function form,
+    // and the checks below reject one that is missing either.
     const { key, fn, ...tracingOptions } =
       options as SingleInstrumentOptions<TFunction>;
-    if (typeof key !== 'string' || key.trim() === '') {
+    if (nonEmptyString(key) === undefined) {
       throw new TypeError(
         'instrument: "key" must be a non-empty string in the { key, fn } form',
       );
     }
-    if (typeof fn !== 'function') {
+    if (!isFunction(fn)) {
       throw new TypeError(
         'instrument: "fn" must be a function in the { key, fn } form',
       );
     }
+    // SAFETY: the wrapper takes and returns what `fn` does, so it has fn's type.
     return wrapPlainWithTracing(fn, tracingOptions, key) as TFunction;
   }
 
   const { functions, ...tracingOptions } = options;
-  if (!functions || typeof functions !== 'object') {
+  if (!asRecord(functions)) {
     throw new TypeError(
       'instrument: expected { key, fn } or { functions: { name: fn } }',
     );
@@ -613,7 +597,7 @@ export function instrument<
   for (const key of Object.keys(functions)) {
     const fn = functions[key];
 
-    if (typeof fn !== 'function') {
+    if (!isFunction(fn)) {
       instrumented[key] = fn;
       continue;
     }
@@ -629,11 +613,13 @@ export function instrument<
       name: tracingOptions.overrides?.[key]?.name ?? tracingOptions.name,
     };
 
-    const boundFn = fn.bind(functions) as AnyFn;
+    const boundFn: AnyFn = fn.bind(functions);
 
     instrumented[key] = wrapPlainWithTracing(boundFn, fnOptions, key);
   }
 
+  // SAFETY: `instrumented` has every key of `functions`, each either the
+  // original value or a wrapper with that function's own signature.
   return instrumented as T;
 }
 
@@ -661,8 +647,9 @@ export function span<T = unknown>(
   nameOrOptions: string | SpanOptions,
   fn: (span: Span) => T | Promise<T>,
 ): T | Promise<T> {
-  const options: SpanOptions =
-    typeof nameOrOptions === 'string' ? { name: nameOrOptions } : nameOrOptions;
+  const options: SpanOptions = isString(nameOrOptions)
+    ? { name: nameOrOptions }
+    : nameOrOptions;
   const tracer = otelTrace.getTracer('autotel-edge');
 
   const execute = (span: Span) => {
@@ -723,7 +710,7 @@ export function span<T = unknown>(
 
   const nativeTracer = getActiveNativeTracer();
   if (nativeTracer) {
-    const nativeResult = nativeTracer.enterSpan(options.name, (nativeSpan) => {
+    return nativeTracer.enterSpan(options.name, (nativeSpan) => {
       const traceContext = createNativeTraceContext(
         nativeSpan,
         options.name,
@@ -733,19 +720,9 @@ export function span<T = unknown>(
         execute(createNativeSpanShim(nativeSpan, nativeTracer.correlationId)),
       );
     });
-    if (nativeResult instanceof Promise) {
-      return nativeResult;
-    }
-    return nativeResult as T;
   }
 
-  const result = tracer.startActiveSpan(options.name, execute);
-
-  if (result instanceof Promise) {
-    return result;
-  }
-
-  return result as T;
+  return tracer.startActiveSpan(options.name, execute);
 }
 
 /**
@@ -767,5 +744,5 @@ export function enterSpan<T = unknown>(
   name: string,
   fn: (span: Span) => T | Promise<T>,
 ): T | Promise<T> {
-  return span(name, fn as (span: Span) => T);
+  return span(name, fn);
 }

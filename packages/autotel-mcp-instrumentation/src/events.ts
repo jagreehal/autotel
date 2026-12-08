@@ -27,15 +27,31 @@
  * clients send them with `request()`, and both are wrapped by shape.
  */
 
-import { context, trace, type Attributes, type Link } from '@opentelemetry/api';
+import {
+  context,
+  SpanStatusCode,
+  trace,
+  type Attributes,
+  type Link,
+} from '@opentelemetry/api';
 import { SpanKind, withTracing, type TraceContext } from '#runtime';
 import {
   extractOtelContextFromMeta,
   injectOtelContextToMeta,
   serverParentContext,
 } from './context';
-import { recordableError, rethrowOriginal, thrownInSpan } from './content.js';
-import { errorName } from './error-name.js';
+import {
+  callerRejection,
+  recordableError,
+  rethrowOriginal,
+  settleCallerRejection,
+  thrownInSpan,
+} from './content.js';
+import {
+  clientFailureAttributes,
+  isCallerError,
+  serverFailureAttributes,
+} from './error-name.js';
 import {
   recordEventGap,
   recordEventReceived,
@@ -166,15 +182,26 @@ function traced<R>(
         return await work(ctx);
       } catch (error) {
         onError?.(ctx);
+        const server = kind === SpanKind.SERVER;
+        const failure = server
+          ? serverFailureAttributes(error)
+          : clientFailureAttributes(error);
+        // A caller error (bad request, unknown method) is not a server failure. Set, not
+        // left: an unset status is reported as OK when the span ends.
+        if (server && isCallerError(error)) {
+          ctx.setAttributes(failure);
+          ctx.setStatus({ code: SpanStatusCode.UNSET });
+          return callerRejection(error);
+        }
         const recorded = recordableError(config, error, label);
         if (config.captureErrors) {
           ctx.recordError(recorded);
-          ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, errorName(error));
+          ctx.setAttributes(failure);
         }
         throw thrownInSpan(error, recorded);
       }
     },
-  )().catch(rethrowOriginal);
+  )().then(settleCallerRejection, rethrowOriginal);
 }
 
 /**

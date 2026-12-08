@@ -22,7 +22,7 @@ import {
   runClassifier,
   safeStringify,
 } from './security';
-import { errorName } from './error-name.js';
+import { clientFailureAttributes } from './error-name.js';
 import {
   traceEventsClientRequest,
   traceEventsNotificationHandler,
@@ -239,7 +239,7 @@ function wrapDiscoveryMethod(
 
         if (config.captureErrors) {
           ctx.recordError(recorded);
-          ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, errorName(error));
+          ctx.setAttributes(clientFailureAttributes(error));
           applyFailureGrouping(ctx, failure.text);
         }
 
@@ -247,7 +247,7 @@ function wrapDiscoveryMethod(
           const durationS = (performance.now() - startTime) / 1000;
           const metricAttrs: McpMetricAttributes = {
             [MCP_SEMCONV.METHOD_NAME]: methodName,
-            [MCP_SEMCONV.ERROR_TYPE]: errorName(error),
+            ...clientFailureAttributes(error),
           };
           if (failure.category) {
             metricAttrs[MCP_SEMCONV.FAILURE_CATEGORY] = failure.category;
@@ -473,7 +473,7 @@ export function instrumentMcpClient<T extends Record<string, any>>(
               // the server's own span already says ERROR.
               let failureCategory: McpFailureCategory | undefined;
               if (failed) {
-                ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, 'tool_error');
+                ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, '_OTHER');
                 const failureText = extractFailureText(result);
                 failureCategory = applyFailureGrouping(ctx, failureText);
                 ctx.setStatus({
@@ -499,7 +499,7 @@ export function instrumentMcpClient<T extends Record<string, any>>(
                   [MCP_SEMCONV.TOOL_NAME]: name,
                 };
                 if (failed) {
-                  metricAttrs[MCP_SEMCONV.ERROR_TYPE] = 'tool_error';
+                  metricAttrs[MCP_SEMCONV.ERROR_TYPE] = '_OTHER';
                 }
                 if (createdAsTask) {
                   metricAttrs[MCP_SEMCONV.TASK_AUGMENTED] = true;
@@ -517,7 +517,7 @@ export function instrumentMcpClient<T extends Record<string, any>>(
 
               if (mergedConfig.captureErrors) {
                 ctx.recordError(recorded);
-                ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, errorName(error));
+                ctx.setAttributes(clientFailureAttributes(error));
                 applyFailureGrouping(ctx, failure.text);
               }
 
@@ -526,7 +526,7 @@ export function instrumentMcpClient<T extends Record<string, any>>(
                 const metricAttrs: McpMetricAttributes = {
                   [MCP_SEMCONV.METHOD_NAME]: methodName,
                   [MCP_SEMCONV.TOOL_NAME]: name,
-                  [MCP_SEMCONV.ERROR_TYPE]: errorName(error),
+                  ...clientFailureAttributes(error),
                 };
                 if (failure.category) {
                   metricAttrs[MCP_SEMCONV.FAILURE_CATEGORY] = failure.category;
@@ -659,7 +659,7 @@ export function instrumentMcpClient<T extends Record<string, any>>(
 
               if (mergedConfig.captureErrors) {
                 ctx.recordError(recorded);
-                ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, errorName(error));
+                ctx.setAttributes(clientFailureAttributes(error));
                 applyFailureGrouping(ctx, failure.text);
               }
 
@@ -668,7 +668,7 @@ export function instrumentMcpClient<T extends Record<string, any>>(
                 const metricAttrs: McpMetricAttributes = {
                   [MCP_SEMCONV.METHOD_NAME]: methodName,
                   [MCP_SEMCONV.RESOURCE_URI]: uri,
-                  [MCP_SEMCONV.ERROR_TYPE]: errorName(error),
+                  ...clientFailureAttributes(error),
                 };
                 if (failure.category) {
                   metricAttrs[MCP_SEMCONV.FAILURE_CATEGORY] = failure.category;
@@ -791,7 +791,7 @@ export function instrumentMcpClient<T extends Record<string, any>>(
 
               if (mergedConfig.captureErrors) {
                 ctx.recordError(recorded);
-                ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, errorName(error));
+                ctx.setAttributes(clientFailureAttributes(error));
                 applyFailureGrouping(ctx, failure.text);
               }
 
@@ -800,7 +800,7 @@ export function instrumentMcpClient<T extends Record<string, any>>(
                 const metricAttrs: McpMetricAttributes = {
                   [MCP_SEMCONV.METHOD_NAME]: methodName,
                   [MCP_SEMCONV.PROMPT_NAME]: name,
-                  [MCP_SEMCONV.ERROR_TYPE]: errorName(error),
+                  ...clientFailureAttributes(error),
                 };
                 if (failure.category) {
                   metricAttrs[MCP_SEMCONV.FAILURE_CATEGORY] = failure.category;

@@ -2193,6 +2193,25 @@ const off = subscribeChannel('my-lib:event', (message) => {
 });
 ```
 
+`subscribeTracingChannel` takes an optional third argument, `scope`. Its
+`enter(message, parent)` runs as each traced operation starts, with the scope
+of the operation it started inside, and returns the scope its own nested
+operations see. That is how the `ai:telemetry` subscriber nests a call a tool
+makes under the tool span. It applies when the publisher runs stores
+(`tracePromise`, `traceSync`, `traceCallback`, `start.runStores`).
+
+```ts
+const off = subscribeTracingChannel<{ id: string }, string>(
+  'my-lib:op',
+  {
+    start(message) {
+      /* open a span */
+    },
+  },
+  { enter: (message, parent) => message.id },
+);
+```
+
 ## Auto Instrumentation & Advanced Configuration
 
 - `autoInstrumentations` : Enable OpenTelemetry auto-instrumentations (HTTP, Express, Fastify, Pino…). Requires `@opentelemetry/auto-instrumentations-node`. Prisma is not one of them: pass `new PrismaInstrumentation()` from `@prisma/instrumentation` in `instrumentations` (see [Prisma](#prisma)).

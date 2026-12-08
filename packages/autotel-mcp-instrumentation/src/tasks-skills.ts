@@ -19,8 +19,18 @@
 import { context, SpanStatusCode, type Attributes } from '@opentelemetry/api';
 import { SpanKind, withTracing, type TraceContext } from '#runtime';
 import { injectOtelContextToMeta, serverParentContext } from './context';
-import { recordableError, rethrowOriginal, thrownInSpan } from './content.js';
-import { errorName } from './error-name.js';
+import {
+  callerRejection,
+  recordableError,
+  rethrowOriginal,
+  settleCallerRejection,
+  thrownInSpan,
+} from './content.js';
+import {
+  clientFailureAttributes,
+  isCallerError,
+  serverFailureAttributes,
+} from './error-name.js';
 import {
   applyFailureGrouping,
   classifyFailure,
@@ -313,7 +323,7 @@ function traceRequest(
           errorType =
             readProperty(result, 'status') === 'failed'
               ? 'task_failed'
-              : 'tool_error';
+              : '_OTHER';
           ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, errorType);
           category = applyFailureGrouping(ctx, outcomeFailureText(result));
           ctx.setStatus({ code: SpanStatusCode.ERROR });
@@ -335,24 +345,38 @@ function traceRequest(
         }
         return result;
       } catch (error) {
+        const server = kind === SpanKind.SERVER;
+        const callerError = server && isCallerError(error);
+        const failure = server
+          ? serverFailureAttributes(error)
+          : clientFailureAttributes(error);
         const recorded = recordableError(config, error, method);
         const text = failureTextFromError(error);
-        if (config.captureErrors) {
+        if (callerError) ctx.setAttributes(failure);
+        else if (config.captureErrors) {
           ctx.recordError(recorded);
-          ctx.setAttribute(MCP_SEMCONV.ERROR_TYPE, errorName(error));
+          ctx.setAttributes(failure);
           applyFailureGrouping(ctx, text);
         }
         if (config.enableMetrics) {
-          const labels = metricAttributes(method, params, {});
-          labels[MCP_SEMCONV.ERROR_TYPE] = errorName(error);
-          if (text)
+          const labels: McpMetricAttributes = {
+            ...metricAttributes(method, params, {}),
+            ...failure,
+          };
+          if (text && !callerError)
             labels[MCP_SEMCONV.FAILURE_CATEGORY] = classifyFailure(text);
           record((performance.now() - startTime) / 1000, labels);
+        }
+        // A caller error (bad request, unknown method) is not a server failure. Set, not
+        // left: an unset status is reported as OK when the span ends.
+        if (callerError) {
+          ctx.setStatus({ code: SpanStatusCode.UNSET });
+          return callerRejection(error);
         }
         throw thrownInSpan(error, recorded);
       }
     },
-  )().catch(rethrowOriginal);
+  )().then(settleCallerRejection, rethrowOriginal);
 }
 
 // ── Server ─────────────────────────────────────────────────────────────────

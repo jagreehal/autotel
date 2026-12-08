@@ -22,6 +22,7 @@ import {
   type GenAiProviderName,
   type GenAiToolType,
 } from './semconv.js';
+import { asString } from './values.js';
 
 /**
  * OpenTelemetry span attribute value — primitives and homogeneous arrays.
@@ -71,7 +72,7 @@ function setInt(
 /** Set `key` to the JSON-serialised `value` (spec types these as `any`), unless absent. */
 function setJson(target: AttributeBuilder, key: string, value: unknown): void {
   if (value === undefined) return;
-  target.set(key, typeof value === 'string' ? value : JSON.stringify(value));
+  target.set(key, asString(value) ?? JSON.stringify(value));
 }
 
 /** Request-side inputs for a GenAI operation. */
@@ -96,6 +97,8 @@ export interface GenAiRequestInput {
   outputType?: GenAiOutputType;
   serverAddress?: string;
   serverPort?: number;
+  /** Service tier requested, e.g. `auto`, `default`, `flex`, `priority`. */
+  serviceTier?: string;
 }
 
 export function genAiRequestAttributes(
@@ -121,6 +124,7 @@ export function genAiRequestAttributes(
   set(attrs, GEN_AI.OUTPUT_TYPE, input.outputType);
   set(attrs, GEN_AI.SERVER_ADDRESS, input.serverAddress);
   setInt(attrs, GEN_AI.SERVER_PORT, input.serverPort);
+  set(attrs, GEN_AI.REQUEST_SERVICE_TIER, input.serviceTier);
   return built(attrs);
 }
 
@@ -130,6 +134,8 @@ export interface GenAiResponseInput {
   id?: string;
   finishReasons?: string[];
   timeToFirstChunk?: number;
+  /** Service tier the provider served the request on. */
+  serviceTier?: string;
 }
 
 export function genAiResponseAttributes(
@@ -140,6 +146,7 @@ export function genAiResponseAttributes(
   set(attrs, GEN_AI.RESPONSE_ID, input.id);
   set(attrs, GEN_AI.RESPONSE_FINISH_REASONS, input.finishReasons);
   set(attrs, GEN_AI.RESPONSE_TIME_TO_FIRST_CHUNK, input.timeToFirstChunk);
+  set(attrs, GEN_AI.RESPONSE_SERVICE_TIER, input.serviceTier);
   return built(attrs);
 }
 
@@ -203,7 +210,7 @@ export interface GenAiAgentInput {
 /**
  * Build `gen_ai.agent.*` attributes.
  *
- * Per spec breaking change #242, `gen_ai.agent.id` MUST NOT be recorded on
+ * The spec says `gen_ai.agent.id` MUST NOT be recorded on
  * *internal* `invoke_agent` spans (in-memory instance ids are transient). Pass
  * `{ internal: true }` for in-process agent spans to drop the id; keep it for
  * `create_agent` and remote (CLIENT) `invoke_agent` spans.
@@ -278,6 +285,7 @@ export function genAiMemoryAttributes(
 }
 
 export interface GenAiWorkflowInput {
+  /** Recorded as `gen_ai.agent.name`, which names workflows too. */
   workflowName?: string;
   promptName?: string;
   /** Which version of the named prompt ran — number, or a registry's own id. */
@@ -292,7 +300,7 @@ export function genAiWorkflowAttributes(
   input: GenAiWorkflowInput,
 ): GenAiAttributeMap {
   const attrs: AttributeBuilder = new Map();
-  set(attrs, GEN_AI.WORKFLOW_NAME, input.workflowName);
+  set(attrs, GEN_AI.AGENT_NAME, input.workflowName);
   set(attrs, GEN_AI.PROMPT_NAME, input.promptName);
   set(attrs, GEN_AI.PROMPT_VERSION, input.promptVersion);
   set(attrs, GEN_AI.PROMPT_LABEL, input.promptLabel);

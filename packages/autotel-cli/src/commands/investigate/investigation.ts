@@ -63,7 +63,7 @@ export function registerQueryCommands(program: Command): void {
     )
     .option('--min-duration-ms <n>', 'Minimum duration', intArg)
     .option('--max-duration-ms <n>', 'Maximum duration', intArg)
-    .option('--gen-ai-system <name>', 'gen_ai.system')
+    .option('--gen-ai-provider <name>', 'gen_ai.provider.name')
     .option('--gen-ai-request-model <name>', 'gen_ai.request.model')
     .option('--gen-ai-response-model <name>', 'gen_ai.response.model')
     .action(async function (this: Command) {
@@ -80,7 +80,7 @@ export function registerQueryCommands(program: Command): void {
         statusCode: enumOpt(o, 'statusCode', STATUS_CODES),
         minDurationMs: numberOpt(o, 'minDurationMs'),
         maxDurationMs: numberOpt(o, 'maxDurationMs'),
-        genAiSystem: stringOpt(o, 'genAiSystem'),
+        genAiProvider: stringOpt(o, 'genAiProvider'),
         genAiRequestModel: stringOpt(o, 'genAiRequestModel'),
         genAiResponseModel: stringOpt(o, 'genAiResponseModel'),
       });

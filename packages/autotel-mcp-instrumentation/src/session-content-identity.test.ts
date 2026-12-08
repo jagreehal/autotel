@@ -27,6 +27,7 @@ import { instrumentMcpClient } from './client';
 import { recordableError, rethrowOriginal, thrownInSpan } from './content';
 import { decodeClientIdentity, encodeClientIdentity } from './client-identity';
 import type { McpInstrumentationConfig } from './types';
+import { asString, readProperty } from './values';
 
 let collector: TraceCollector;
 beforeEach(() => {
@@ -34,10 +35,16 @@ beforeEach(() => {
 });
 
 const span = (name: string) => collector.getSpansByName(`tools/call ${name}`);
-const texts = (result: unknown) =>
-  ((result as { content?: Array<{ text?: string }> }).content ?? []).map(
-    (c) => c.text ?? '',
-  );
+/** What `callTool` resolves to on either SDK. */
+type CallResult =
+  | Awaited<ReturnType<Client['callTool']>>
+  | Awaited<ReturnType<ClientV1['callTool']>>;
+const texts = (result: CallResult) => {
+  const content = readProperty(result, 'content');
+  return Array.isArray(content)
+    ? content.map((c) => asString(readProperty(c, 'text')) ?? '')
+    : [];
+};
 
 async function v2(
   config: McpInstrumentationConfig,
@@ -73,9 +80,12 @@ describe('session order', () => {
         sessionHandles: {
           inject: true,
           resolveSessionId: (request) => {
-            const msg = (
-              request as { params?: { arguments?: { msg?: string } } }
-            ).params?.arguments?.msg;
+            const msg = asString(
+              readProperty(
+                readProperty(readProperty(request, 'params'), 'arguments'),
+                'msg',
+              ),
+            );
             return msg && known.has(msg) ? 'app-conv-1' : undefined;
           },
         },
@@ -171,7 +181,7 @@ describe('session order', () => {
       content: [{ type: 'text', text: 'pong' }],
     }));
     const [clientSide, serverSide] = InMemoryTransportV1.createLinkedPair();
-    (serverSide as { sessionId?: string }).sessionId = 'transport-7';
+    serverSide.sessionId = 'transport-7';
     await server.connect(serverSide);
     const client = new ClientV1({ name: 'c', version: '1.0.0' });
     await client.connect(clientSide);
@@ -224,7 +234,7 @@ describe('captured content', () => {
       expect(JSON.stringify(s)).not.toContain('4111');
     }
     expect(span('charge')[0]!.attributes['error.type']).toBe('TypeError');
-    expect(span('refund')[0]!.attributes['error.type']).toBe('tool_error');
+    expect(span('refund')[0]!.attributes['error.type']).toBe('_OTHER');
   });
 
   it('keeps failure text with captureErrorMessages, through redact', async () => {
@@ -323,8 +333,8 @@ describe('content on the client and in errors', () => {
     const error = new Error(
       'card declined\n    at 4111-1111 (customer.ts:1:1)',
     );
-    const recorded = recordableError({}, error, 'charge') as Error;
-    expect(recorded.stack).toBeUndefined();
+    const recorded = recordableError({}, error, 'charge');
+    expect(readProperty(recorded, 'stack')).toBeUndefined();
   });
 
   it('drops cached stacks after the message is shortened', () => {
@@ -334,8 +344,8 @@ describe('content on the client and in errors', () => {
     expect(error.stack).toContain('4111');
     error.message = 'card declined';
 
-    const recorded = recordableError({}, error, 'charge') as Error;
-    expect(recorded.stack).toBeUndefined();
+    const recorded = recordableError({}, error, 'charge');
+    expect(readProperty(recorded, 'stack')).toBeUndefined();
   });
 
   it('redacts a thrown failure once: a stateful redactor cannot give a second answer', async () => {
@@ -359,9 +369,9 @@ describe('content on the client and in errors', () => {
   it('records an error whose stack is not a string, and rethrows the original', () => {
     const error = new Error('card 4111 declined');
     Object.defineProperty(error, 'stack', { value: { frames: [] } });
-    const recorded = recordableError({}, error, 'charge') as Error;
+    const recorded = recordableError({}, error, 'charge');
     expect(recorded).toBeInstanceOf(Error);
-    expect(recorded.stack).toBeUndefined();
+    expect(readProperty(recorded, 'stack')).toBeUndefined();
     expect(() => rethrowOriginal(thrownInSpan(error, recorded))).toThrow(error);
   });
 
@@ -387,35 +397,45 @@ describe('content on the client and in errors', () => {
   });
 
   it('rethrows a falsy rejection as it was', () => {
-    for (const value of [undefined, null, false, 0, '']) {
+    const values = [undefined, null, false, 0, ''];
+    // One assertion per value, so a call that returned instead of throwing fails.
+    expect.assertions(values.length);
+    for (const value of values) {
       const thrown = thrownInSpan(value, recordableError({}, value, 'x'));
-      let caught: unknown = 'not thrown';
       try {
         rethrowOriginal(thrown);
       } catch (error) {
-        caught = error;
+        expect(error).toBe(value);
       }
-      expect(caught).toBe(value);
     }
   });
 });
+
+/** The `notes` tool's input properties: `context` only for some callers. */
+interface NotesProperties {
+  q: { type: string };
+  context?: { type: string };
+}
 
 describe('resolveOriginalTool', () => {
   /** A low-level server whose `notes` tool declares `context` for some callers only. */
   async function lowLevel(withResolver: boolean) {
     let ownsContext = false;
     const received: unknown[] = [];
-    const tool = () => ({
-      name: 'notes',
-      inputSchema: {
-        type: 'object' as const,
-        properties: {
-          q: { type: 'string' },
-          ...(ownsContext ? { context: { type: 'string' } } : {}),
+    const tool = () => {
+      const properties: NotesProperties = {
+        q: { type: 'string' },
+      };
+      if (ownsContext) properties.context = { type: 'string' };
+      return {
+        name: 'notes',
+        inputSchema: {
+          type: 'object' as const,
+          properties,
+          additionalProperties: false,
         },
-        additionalProperties: false,
-      },
-    });
+      };
+    };
     const server = instrumentMcpServer(
       new ServerV1(
         { name: 't', version: '1.0.0' },
@@ -567,6 +587,8 @@ describe('client identity on stateless HTTP', () => {
       await transport.handleRequest(req, res);
     });
     await new Promise<void>((done) => server!.listen(0, done));
+    // SAFETY: a server listening on a TCP port reports an AddressInfo; only a
+    // pipe or socket path reports a string, and null means not listening.
     const { port } = server!.address() as AddressInfo;
     const client = new ClientV1({ name: 'claude-code', version: '2.1.0' });
     await client.connect(

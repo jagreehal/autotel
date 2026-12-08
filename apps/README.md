@@ -337,7 +337,7 @@ open http://localhost:3000   # import packages/autotel-mcp/src/resources/dashboa
 
 - Emits `gen_ai.*` spans with token usage, estimated cost and streaming timings
 - Derives duration, token usage, cost, time to first chunk and tool calls in the collector
-- Splits `gen_ai.client.token.usage` by `gen_ai.token.type`, matching the spec
+- Records inference, agent and tool durations on their own metrics, and input and output tokens on `gen_ai.client.inference.operation.input_tokens` / `output_tokens`, matching the spec
 - Converts delta to cumulative, without which Prometheus rejects every write
 
 **See:** [example-genai-metrics/README.md](./example-genai-metrics/README.md) for the annotated connector config.

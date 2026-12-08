@@ -6,13 +6,15 @@ import {
 import { runInternal } from './core/console-signals';
 import {
   asFunction,
+  asPlainObject,
   asRecord,
   asPlainRecordOrMap,
   asString,
+  errorTypeOf,
   nonEmptyString,
   readProperty,
-  toAttributeValue,
   toError,
+  toLogAttribute,
 } from './values';
 import { trace as otelTrace, SpanStatusCode } from '@opentelemetry/api';
 import type { AttributeValue } from '@opentelemetry/api';
@@ -26,12 +28,6 @@ function warnPostEmit(method: string, detail: string): void {
   console.warn(
     `[autotel-edge] ${method} called after the execution event was emitted - ${detail} This data will not appear in observability. ${POST_EMIT_FORK_HINT}`,
   );
-}
-
-function isPlainObject(value: unknown): value is UnknownRecord {
-  if (typeof value !== 'object' || value === null) return false;
-  const proto: unknown = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
 
 // Plain objects are copied into the context, so a later set() cannot write
@@ -50,11 +46,12 @@ function mergeInto(
     const sourceVal = source[key];
     if (sourceVal === undefined) continue;
     const targetVal = target[key];
-    if (isPlainObject(sourceVal)) {
-      if (ancestors.has(sourceVal)) continue;
-      const into: UnknownRecord = isPlainObject(targetVal) ? targetVal : {};
+    const sourceRecord = asPlainObject(sourceVal);
+    if (sourceRecord) {
+      if (ancestors.has(sourceRecord)) continue;
+      const into: UnknownRecord = asPlainObject(targetVal) ?? {};
       target[key] = into;
-      mergeInto(into, sourceVal, ancestors);
+      mergeInto(into, sourceRecord, ancestors);
     } else if (Array.isArray(targetVal) && Array.isArray(sourceVal)) {
       target[key] = [...targetVal, ...sourceVal];
     } else {
@@ -115,23 +112,6 @@ export interface ExecutionLoggerOptions {
   onEmit?: (snapshot: ExecutionLogSnapshot) => void | Promise<void>;
 }
 
-/**
- * A field of an execution log line, as an OTel attribute. Dates and Errors get
- * a readable form of their own; everything else goes through the shared rule,
- * except that a plain object is left for the flattener below to walk.
- */
-function toLogAttribute(value: unknown): AttributeValue | undefined {
-  if (value instanceof Date) return value.toISOString();
-  if (value instanceof Error) return value.message;
-  if (value instanceof Set) return toAttributeValue([...value]);
-  if (asRecord(value)) return undefined;
-  try {
-    return toAttributeValue(value);
-  } catch {
-    return '<serialization-failed>';
-  }
-}
-
 function flattenToAttributes(fields: UnknownRecord, prefix = '') {
   const out: Record<string, AttributeValue> = {};
   const seen = new WeakSet<object>();
@@ -152,12 +132,13 @@ function flattenToAttributes(fields: UnknownRecord, prefix = '') {
       if (nested !== undefined) {
         // Keyed on the value itself: a Map flattens to a fresh object each
         // time, which a WeakSet would never recognise.
-        if (seen.has(value as object)) {
+        const ref = asRecord(value) ?? nested;
+        if (seen.has(ref)) {
           out[nextKey] = '<circular-reference>';
           continue;
         }
 
-        seen.add(value as object);
+        seen.add(ref);
         flatten(nested, nextKey);
         continue;
       }
@@ -182,7 +163,7 @@ function getErrorAttributes(error: Error) {
   // no-known-value-widening); fields are added below, some conditionally.
   const attributes: ErrorAttributes = {};
   // oxlint-disable-next-line unicorn/no-immediate-mutation -- see above
-  attributes['error.type'] = error.name || 'Error';
+  attributes['error.type'] = errorTypeOf(error);
   attributes['error.message'] = error.message;
 
   if (error.stack) {
@@ -406,7 +387,7 @@ export function getExecutionLogger(
           .then(() => {
             childLog.emitNow();
           })
-          .catch((error: unknown) => {
+          .catch((error) => {
             childLog.error(toError(error));
             childLog.emitNow();
           })

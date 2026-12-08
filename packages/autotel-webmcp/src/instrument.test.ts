@@ -1,9 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { describeResult } from './describe';
 import { instrumentWebMCP } from './instrument';
+
+/** The input the platform hands a tool. */
+type ToolInput = Parameters<WebMCP.ToolExecuteCallback>[0];
 
 interface RecordedSpan {
   name: string;
   attributes: Record<string, string | number | boolean>;
+  status?: { code: number; message?: string };
 }
 
 let spans: RecordedSpan[];
@@ -14,6 +19,7 @@ const recordingSpan = <T>(
   fn: (s: {
     setAttribute: (k: string, v: string | number | boolean) => void;
     end: () => void;
+    setStatus: (status: { code: number; message?: string }) => void;
   }) => T,
 ): T => {
   const entry: RecordedSpan = { name, attributes: {} };
@@ -23,40 +29,49 @@ const recordingSpan = <T>(
       entry.attributes[k] = v;
     },
     end: () => {},
+    setStatus: (status) => {
+      entry.status = status;
+    },
   });
 };
 
+const registeredTool = (
+  tool: Pick<WebMCP.ModelContextTool, 'name' | 'description'>,
+): WebMCP.RegisteredTool => ({
+  name: tool.name,
+  title: tool.name,
+  description: tool.description,
+  window,
+  origin: location.origin,
+});
+
 // Minimal fake of Chrome's behaviour: JSON-string input, serialised output.
 function installFakeModelContext() {
-  const registry = new Map<string, { tool: Record<string, unknown> }>();
+  const registry = new Map<string, WebMCP.ModelContextTool>();
   const mc = {
-    async registerTool(tool: Record<string, unknown>) {
-      registry.set(tool['name'] as string, { tool });
+    async registerTool(tool: WebMCP.ModelContextTool) {
+      registry.set(tool.name, tool);
     },
     async getTools() {
-      return [...registry.values()].map(({ tool }) => ({
-        name: tool['name'],
-        description: tool['description'],
+      return [...registry.values()].map((tool) => {
+        const registered = registeredTool(tool);
         // Chrome keeps only these two.
-        ...(tool['annotations']
-          ? {
-              annotations: { readOnlyHint: false, untrustedContentHint: false },
-            }
-          : {}),
-      }));
+        if (tool.annotations) {
+          registered.annotations = {
+            readOnlyHint: false,
+            untrustedContentHint: false,
+          };
+        }
+        return registered;
+      });
     },
-    async executeTool(tool: { name: string }, input: object = {}) {
+    async executeTool(tool: WebMCP.RegisteredTool, input: ToolInput = {}) {
       const entry = registry.get(tool.name)!;
-      const execute = entry.tool['execute'] as (
-        i: unknown,
-        o: unknown,
-      ) => unknown;
-      const value = await execute(structuredClone(input), {
+      const value = await entry.execute(structuredClone(input), {
         signal: new AbortController().signal,
       });
-      const raw =
-        typeof value === 'string' ? value : String(JSON.stringify(value));
-      return raw === '' ? 'Operation succeeded' : raw;
+      // describeResult is the package's record of Chrome's serialisation.
+      return describeResult(value).serialized;
     },
   };
   Object.defineProperty(document, 'modelContext', {
@@ -73,14 +88,20 @@ describe('instrumentWebMCP', () => {
     installFakeModelContext();
   });
 
-  const register = (over: Record<string, unknown> = {}) =>
+  const register = (over: Partial<WebMCP.ModelContextTool> = {}) =>
     document.modelContext!.registerTool({
       name: 'search',
       description: 'Search the catalogue',
       inputSchema: { type: 'object', properties: {} },
       execute: () => 'ok',
       ...over,
-    } as never);
+    });
+
+  const firstTool = async () => {
+    const [tool] = await document.modelContext!.getTools();
+    if (!tool) throw new Error('no tool registered');
+    return tool;
+  };
 
   it('emits a span when a tool is registered', async () => {
     instrumentWebMCP({ span: recordingSpan });
@@ -117,9 +138,9 @@ describe('instrumentWebMCP', () => {
 
   it('records annotations the browser dropped', async () => {
     instrumentWebMCP({ span: recordingSpan });
-    await register({
-      annotations: { readOnlyHint: true, destructiveHint: true },
-    });
+    // destructiveHint is outside WebMCP's annotations, which is the point.
+    const annotations = { readOnlyHint: true, destructiveHint: true };
+    await register({ annotations });
 
     const span = spans.find((s) => s.name === 'webmcp.tool.register');
     expect(span?.attributes['webmcp.annotations.dropped']).toBe(
@@ -130,8 +151,8 @@ describe('instrumentWebMCP', () => {
   it('emits a span for each execution with what the agent received', async () => {
     instrumentWebMCP({ span: recordingSpan, capturePayloads: true });
     await register({ execute: () => 'found 3 items' });
-    const [tool] = await document.modelContext!.getTools();
-    await document.modelContext!.executeTool(tool as never, { q: 'x' });
+    const tool = await firstTool();
+    await document.modelContext!.executeTool(tool, { q: 'x' });
 
     const span = spans.find((s) => s.name.startsWith('execute_tool '));
     expect(span?.attributes).toMatchObject({
@@ -150,10 +171,10 @@ describe('instrumentWebMCP', () => {
   it('omits tool payloads unless capture is explicitly enabled', async () => {
     instrumentWebMCP({ span: recordingSpan });
     await register({
-      execute: ({ address }: { address: string }) => `shipping to ${address}`,
+      execute: ({ address }) => `shipping to ${address}`,
     });
-    const [tool] = await document.modelContext!.getTools();
-    await document.modelContext!.executeTool(tool as never, {
+    const tool = await firstTool();
+    await document.modelContext!.executeTool(tool, {
       address: '10 Private Lane',
     });
 
@@ -168,8 +189,8 @@ describe('instrumentWebMCP', () => {
     await register({
       execute: () => ({ content: [{ type: 'text', text: 'hi' }] }),
     });
-    const [tool] = await document.modelContext!.getTools();
-    await document.modelContext!.executeTool(tool as never, {});
+    const tool = await firstTool();
+    await document.modelContext!.executeTool(tool, {});
 
     const span = spans.find((s) => s.name.startsWith('execute_tool '));
     expect(span?.attributes['webmcp.result.envelope']).toBe(true);
@@ -178,8 +199,8 @@ describe('instrumentWebMCP', () => {
   it('records the substitution Chrome makes for an empty result', async () => {
     instrumentWebMCP({ span: recordingSpan });
     await register({ execute: () => '' });
-    const [tool] = await document.modelContext!.getTools();
-    await document.modelContext!.executeTool(tool as never, {});
+    const tool = await firstTool();
+    await document.modelContext!.executeTool(tool, {});
 
     const span = spans.find((s) => s.name.startsWith('execute_tool '));
     expect(span?.attributes['webmcp.result.substituted']).toBe(true);
@@ -196,12 +217,9 @@ describe('instrumentWebMCP', () => {
         },
       }),
     });
-    const [tool] = await document.modelContext!.getTools();
+    const tool = await firstTool();
 
-    const received = await document.modelContext!.executeTool(
-      tool as never,
-      {},
-    );
+    const received = await document.modelContext!.executeTool(tool, {});
     const span = spans.find((entry) => entry.name.startsWith('execute_tool '));
 
     expect(received).toBe('{"value":1}');
@@ -216,11 +234,11 @@ describe('instrumentWebMCP', () => {
         then: (resolve: (value: string) => void) => resolve('later'),
       }),
     });
-    const [tool] = await document.modelContext!.getTools();
+    const tool = await firstTool();
 
-    await expect(
-      document.modelContext!.executeTool(tool as never, {}),
-    ).resolves.toBe('later');
+    await expect(document.modelContext!.executeTool(tool, {})).resolves.toBe(
+      'later',
+    );
     const span = spans.find((entry) => entry.name.startsWith('execute_tool '));
     expect(span?.attributes['webmcp.result']).toBe('later');
   });
@@ -228,18 +246,47 @@ describe('instrumentWebMCP', () => {
   it('marks application-normalised error results without breaking the agent response', async () => {
     instrumentWebMCP({
       span: recordingSpan,
-      isErrorResult: (value) =>
-        typeof value === 'string' && value.startsWith('Error: '),
+      isErrorResult: (value) => String(value).startsWith('Error: '),
     });
     await register({ execute: () => 'Error: inventory service unavailable' });
-    const [tool] = await document.modelContext!.getTools();
+    const tool = await firstTool();
 
-    await expect(
-      document.modelContext!.executeTool(tool as never, {}),
-    ).resolves.toBe('Error: inventory service unavailable');
+    await expect(document.modelContext!.executeTool(tool, {})).resolves.toBe(
+      'Error: inventory service unavailable',
+    );
     const span = spans.find((entry) => entry.name.startsWith('execute_tool '));
-    expect(span?.attributes['error.type']).toBe('tool_error');
+    expect(span?.attributes['error.type']).toBe('_OTHER');
     expect(span?.attributes['webmcp.result.error']).toBe(true);
+    // OpenTelemetry's SpanStatusCode.ERROR.
+    expect(span?.status).toEqual({ code: 2 });
+  });
+
+  it('sets error status on a tool that throws, under any span factory', async () => {
+    instrumentWebMCP({ span: recordingSpan });
+    await register({
+      execute: () => {
+        throw new TypeError('no stock');
+      },
+    });
+    const tool = await firstTool();
+
+    await expect(document.modelContext!.executeTool(tool, {})).rejects.toThrow(
+      'no stock',
+    );
+    const span = spans.find((entry) => entry.name.startsWith('execute_tool '));
+    expect(span?.attributes['error.type']).toBe('TypeError');
+    expect(span?.status).toEqual({ code: 2 });
+  });
+
+  it('leaves the status unset on a successful result', async () => {
+    instrumentWebMCP({
+      span: recordingSpan,
+      isErrorResult: (value) => String(value).startsWith('Error: '),
+    });
+    await register({ execute: () => 'fine' });
+    await document.modelContext!.executeTool(await firstTool(), {});
+    const span = spans.find((entry) => entry.name.startsWith('execute_tool '));
+    expect(span?.status).toBeUndefined();
   });
 
   it('does not let a result classifier change a successful tool response', async () => {
@@ -250,21 +297,21 @@ describe('instrumentWebMCP', () => {
       },
     });
     await register({ execute: () => 'ok' });
-    const [tool] = await document.modelContext!.getTools();
+    const tool = await firstTool();
 
-    await expect(
-      document.modelContext!.executeTool(tool as never, {}),
-    ).resolves.toBe('ok');
+    await expect(document.modelContext!.executeTool(tool, {})).resolves.toBe(
+      'ok',
+    );
     const span = spans.find((entry) => entry.name.startsWith('execute_tool '));
     expect(span?.attributes['webmcp.classifier.error.type']).toBe('Error');
   });
 
   it('leaves the tool working exactly as before', async () => {
     instrumentWebMCP({ span: recordingSpan });
-    await register({ execute: ({ q }: { q: string }) => `searched ${q}` });
-    const [tool] = await document.modelContext!.getTools();
+    await register({ execute: ({ q }) => `searched ${q}` });
+    const tool = await firstTool();
     await expect(
-      document.modelContext!.executeTool(tool as never, { q: 'hats' }),
+      document.modelContext!.executeTool(tool, { q: 'hats' }),
     ).resolves.toBe('searched hats');
   });
 
@@ -284,8 +331,8 @@ describe('instrumentWebMCP', () => {
         name: 'checkout',
         description: 'Check out',
         execute: () => 'ok',
-      } as never,
-      { signal: controller.signal } as never,
+      },
+      { signal: controller.signal },
     );
 
     handle.uninstall();
@@ -334,7 +381,7 @@ describe('instrumentWebMCP', () => {
   });
 
   it('does nothing when WebMCP is unavailable', () => {
-    delete (document as { modelContext?: unknown }).modelContext;
+    Reflect.deleteProperty(document, 'modelContext');
     expect(() => instrumentWebMCP({ span: recordingSpan })).not.toThrow();
   });
 
@@ -365,8 +412,8 @@ describe('instrumentWebMCP', () => {
         name: 'checkout',
         description: 'Check out',
         execute: () => 'ok',
-      } as never,
-      { signal: controller.signal } as never,
+      },
+      { signal: controller.signal },
     );
     expect(spans.some((s) => s.name === 'webmcp.tool.withdraw')).toBe(false);
 
@@ -384,8 +431,8 @@ describe('instrumentWebMCP', () => {
         name: 'checkout',
         description: 'Check out',
         execute: () => 'ok',
-      } as never,
-      { signal: controller.signal } as never,
+      },
+      { signal: controller.signal },
     );
     controller.abort();
     controller.abort();
@@ -439,15 +486,15 @@ describe('instrumentWebMCP', () => {
         name: 'checkout',
         description: 'Place the order',
         execute: () => 'ok',
-      } as never,
-      { signal: controller.signal } as never,
+      },
+      { signal: controller.signal },
     );
     controller.abort();
     await document.modelContext!.registerTool({
       name: 'checkout',
       description: 'Place the order',
       execute: () => 'ok',
-    } as never);
+    });
 
     const registers = spans.filter((s) => s.name === 'webmcp.tool.register');
     expect(registers).toHaveLength(2);
@@ -465,15 +512,15 @@ describe('instrumentWebMCP', () => {
         name: 'checkout',
         description: 'Place the order',
         execute: () => 'ok',
-      } as never,
-      { signal: controller.signal } as never,
+      },
+      { signal: controller.signal },
     );
     controller.abort();
     await document.modelContext!.registerTool({
       name: 'checkout',
       description: 'Ship the order',
       execute: () => 'ok',
-    } as never);
+    });
 
     const registers = spans.filter((s) => s.name === 'webmcp.tool.register');
     expect(registers[1]?.attributes['webmcp.tool.redefined']).toBe(true);
@@ -485,8 +532,8 @@ describe('instrumentWebMCP', () => {
   it('names the execution span after the tool that ran', async () => {
     instrumentWebMCP({ span: recordingSpan });
     await register();
-    const [tool] = await document.modelContext!.getTools();
-    await document.modelContext!.executeTool(tool as never, {});
+    const tool = await firstTool();
+    await document.modelContext!.executeTool(tool, {});
 
     // `execute_tool {gen_ai.tool.name}`, the GenAI convention — a constant
     // name makes every row of a trace list read identically.
@@ -500,12 +547,12 @@ describe('instrumentWebMCP', () => {
         throw new TypeError('inventory service is down');
       },
     });
-    const [tool] = await document.modelContext!.getTools();
+    const tool = await firstTool();
 
     // The rejection still reaches the caller unchanged.
-    await expect(
-      document.modelContext!.executeTool(tool as never, {}),
-    ).rejects.toThrow('inventory service is down');
+    await expect(document.modelContext!.executeTool(tool, {})).rejects.toThrow(
+      'inventory service is down',
+    );
 
     const span = spans.find((s) => s.name.startsWith('execute_tool '));
     expect(span?.attributes['error.type']).toBe('TypeError');
@@ -522,11 +569,11 @@ describe('instrumentWebMCP', () => {
         throw new Error('upstream timed out');
       },
     });
-    const [tool] = await document.modelContext!.getTools();
+    const tool = await firstTool();
 
-    await expect(
-      document.modelContext!.executeTool(tool as never, {}),
-    ).rejects.toThrow('upstream timed out');
+    await expect(document.modelContext!.executeTool(tool, {})).rejects.toThrow(
+      'upstream timed out',
+    );
 
     const span = spans.find((s) => s.name.startsWith('execute_tool '));
     expect(span?.attributes['error.type']).toBe('Error');
@@ -540,9 +587,9 @@ describe('instrumentWebMCP', () => {
         throw new Error('card ending 4242 was declined');
       },
     });
-    const [tool] = await document.modelContext!.getTools();
+    const tool = await firstTool();
     await expect(
-      document.modelContext!.executeTool(tool as never, {}),
+      document.modelContext!.executeTool(tool, {}),
     ).rejects.toThrow();
 
     const span = spans.find((s) => s.name.startsWith('execute_tool '));
@@ -554,22 +601,21 @@ describe('instrumentWebMCP', () => {
     // Instrumentation that changes what the agent receives is a bug however
     // faithfully it copies the browser: Chrome does the substituting, and it
     // has to stay the only thing that does.
-    let registered: Record<string, unknown> | undefined;
+    let registered: WebMCP.ModelContextTool | undefined;
     const returned: unknown[] = [];
     Object.defineProperty(document, 'modelContext', {
       value: {
-        async registerTool(tool: Record<string, unknown>) {
+        async registerTool(tool: WebMCP.ModelContextTool) {
           registered = tool;
         },
         async getTools() {
-          return [{ name: 'search' }];
+          return [registeredTool({ name: 'search', description: '' })];
         },
         async executeTool() {
-          const execute = registered!['execute'] as (
-            i: unknown,
-            o: unknown,
-          ) => unknown;
-          const value = await execute({}, {});
+          const value = await registered!.execute(
+            {},
+            { signal: new AbortController().signal },
+          );
           returned.push(value);
           return String(value);
         },
@@ -579,7 +625,7 @@ describe('instrumentWebMCP', () => {
     });
     instrumentWebMCP({ span: recordingSpan });
     await register({ execute: () => '' });
-    await document.modelContext!.executeTool({ name: 'search' } as never, {});
+    await document.modelContext!.executeTool(await firstTool(), {});
 
     expect(returned).toEqual(['']);
     // The span still records what Chrome will show the agent.
@@ -593,13 +639,11 @@ describe('instrumentWebMCP', () => {
     instrumentWebMCP({
       span: recordingSpan,
       isRefusal: (value) =>
-        typeof value === 'string' && value.startsWith('Declined:')
-          ? 'policy'
-          : undefined,
+        String(value).startsWith('Declined:') ? 'policy' : undefined,
     });
     await register({ execute: () => 'Declined: outside your plan' });
-    const [tool] = await document.modelContext!.getTools();
-    await document.modelContext!.executeTool(tool as never, {});
+    const tool = await firstTool();
+    await document.modelContext!.executeTool(tool, {});
 
     const span = spans.find((s) => s.name.startsWith('execute_tool '));
     expect(span?.attributes['webmcp.result.refused']).toBe(true);
@@ -615,11 +659,11 @@ describe('instrumentWebMCP', () => {
       },
     });
     await register({ execute: () => 'ok' });
-    const [tool] = await document.modelContext!.getTools();
+    const tool = await firstTool();
 
-    await expect(
-      document.modelContext!.executeTool(tool as never, {}),
-    ).resolves.toBe('ok');
+    await expect(document.modelContext!.executeTool(tool, {})).resolves.toBe(
+      'ok',
+    );
     const span = spans.find((s) => s.name.startsWith('execute_tool '));
     expect(span?.attributes['webmcp.classifier.error.type']).toBe('Error');
   });
@@ -634,14 +678,14 @@ describe('instrumentWebMCP', () => {
       execute: async () => {
         const tools = await document.modelContext!.getTools();
         const inner = tools.find((t) => t.name === 'search')!;
-        await document.modelContext!.executeTool(inner as never, {});
+        await document.modelContext!.executeTool(inner, {});
         return 'done';
       },
     });
     await register();
     const tools = await document.modelContext!.getTools();
     const checkout = tools.find((t) => t.name === 'checkout')!;
-    await document.modelContext!.executeTool(checkout as never, {});
+    await document.modelContext!.executeTool(checkout, {});
 
     const outer = spans.find((s) => s.name === 'execute_tool checkout');
     const inner = spans.find((s) => s.name === 'execute_tool search');
@@ -654,9 +698,9 @@ describe('instrumentWebMCP', () => {
   it('does not report depth on calls that merely follow one another', async () => {
     instrumentWebMCP({ span: recordingSpan });
     await register();
-    const [tool] = await document.modelContext!.getTools();
-    await document.modelContext!.executeTool(tool as never, {});
-    await document.modelContext!.executeTool(tool as never, {});
+    const tool = await firstTool();
+    await document.modelContext!.executeTool(tool, {});
+    await document.modelContext!.executeTool(tool, {});
 
     const executions = spans.filter((s) => s.name.startsWith('execute_tool '));
     expect(executions.map((s) => s.attributes['webmcp.execute.depth'])).toEqual(
@@ -755,9 +799,9 @@ describe('instrumentWebMCP', () => {
   it('numbers executions in the order they run', async () => {
     instrumentWebMCP({ span: recordingSpan });
     await register();
-    const [tool] = await document.modelContext!.getTools();
-    await document.modelContext!.executeTool(tool as never, {});
-    await document.modelContext!.executeTool(tool as never, {});
+    const tool = await firstTool();
+    await document.modelContext!.executeTool(tool, {});
+    await document.modelContext!.executeTool(tool, {});
 
     const executions = spans.filter((s) => s.name.startsWith('execute_tool '));
     expect(executions.map((s) => s.attributes['webmcp.execute.seq'])).toEqual([
@@ -768,8 +812,8 @@ describe('instrumentWebMCP', () => {
   it('stamps the current descriptor on each execution', async () => {
     instrumentWebMCP({ span: recordingSpan });
     await register();
-    const [tool] = await document.modelContext!.getTools();
-    await document.modelContext!.executeTool(tool as never, {});
+    const tool = await firstTool();
+    await document.modelContext!.executeTool(tool, {});
 
     const registerSpan = spans.find((s) => s.name === 'webmcp.tool.register');
     const executeSpan = spans.find((s) => s.name.startsWith('execute_tool '));
@@ -784,8 +828,8 @@ describe('instrumentWebMCP', () => {
       name: 'checkout',
       execute: () => 'checkout was not confirmed.',
     });
-    const [tool] = await document.modelContext!.getTools();
-    await document.modelContext!.executeTool(tool as never, {});
+    const tool = await firstTool();
+    await document.modelContext!.executeTool(tool, {});
 
     const span = spans.find((s) => s.name.startsWith('execute_tool '));
     expect(span?.attributes['webmcp.result.refused']).toBe(true);
@@ -806,8 +850,8 @@ describe('instrumentWebMCP', () => {
     const tools = await document.modelContext!.getTools();
     const checkout = tools.find((t) => t.name === 'checkout')!;
     const report = tools.find((t) => t.name === 'export_report')!;
-    await document.modelContext!.executeTool(checkout as never, {});
-    await document.modelContext!.executeTool(report as never, {});
+    await document.modelContext!.executeTool(checkout, {});
+    await document.modelContext!.executeTool(report, {});
 
     const executions = spans.filter((s) => s.name.startsWith('execute_tool '));
     expect(executions[0]?.attributes['webmcp.result.refusal']).toBe(
@@ -819,8 +863,8 @@ describe('instrumentWebMCP', () => {
   it('stamps one installation id across install, registration and execution', async () => {
     instrumentWebMCP({ span: recordingSpan });
     await register();
-    const [tool] = await document.modelContext!.getTools();
-    await document.modelContext!.executeTool(tool as never, { q: 'x' });
+    const tool = await firstTool();
+    await document.modelContext!.executeTool(tool, { q: 'x' });
 
     const ids = new Set(
       spans.map((s) => s.attributes['webmcp.installation.id']),

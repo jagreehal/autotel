@@ -91,7 +91,7 @@ describe('genAiAgentAttributes', () => {
     });
   });
 
-  it('drops agent.id on internal spans (breaking change #242)', () => {
+  it('drops agent.id on internal spans', () => {
     expect(
       genAiAgentAttributes(
         { id: 'agent-1', name: 'planner' },
@@ -147,14 +147,14 @@ describe('genAiMemoryAttributes', () => {
 });
 
 describe('genAiWorkflowAttributes', () => {
-  it('maps workflow and prompt names', () => {
+  it('records the workflow name as gen_ai.agent.name', () => {
     expect(
       genAiWorkflowAttributes({
         workflowName: 'support_triage',
         promptName: 'initial-router',
       }),
     ).toEqual({
-      'gen_ai.workflow.name': 'support_triage',
+      'gen_ai.agent.name': 'support_triage',
       'gen_ai.prompt.name': 'initial-router',
     });
   });

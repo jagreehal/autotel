@@ -108,6 +108,10 @@ export const processOrder = withTracing({ name: 'order.process' })(
 );
 ```
 
+For a failure you handle without rethrowing, `ctx.recordError(error)` marks the
+span failed: ERROR status, `error.type` and the exception, as in `autotel`. It
+takes whatever a `catch` caught and never throws.
+
 ## Entry Points (Tree-Shaking)
 
 The package provides multiple entry points for optimal tree-shaking:

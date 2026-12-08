@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   contentToGenAiMessage,
   promptToGenAiMessages,
+  toolsToGenAiDefinitions,
 } from './ai-sdk-messages.js';
 
 describe('promptToGenAiMessages', () => {
@@ -109,5 +110,79 @@ describe('contentToGenAiMessage', () => {
   it('returns undefined for empty content', () => {
     expect(contentToGenAiMessage()).toBeUndefined();
     expect(contentToGenAiMessage([])).toBeUndefined();
+  });
+});
+
+describe('spec message shapes', () => {
+  it('leaves the role unset when the API supplies none', () => {
+    const result = promptToGenAiMessages([{ content: 'Hi' }]);
+    expect(result.messages).toEqual([
+      { parts: [{ type: 'text', content: 'Hi' }] },
+    ]);
+    expect(result.messages[0]).not.toHaveProperty('role');
+  });
+
+  it('maps provider-executed tool calls to server tool parts', () => {
+    const message = contentToGenAiMessage([
+      {
+        type: 'tool-call',
+        toolCallId: 'ws_1',
+        toolName: 'web_search',
+        input: { query: 'otel' },
+        providerExecuted: true,
+      },
+      {
+        type: 'tool-result',
+        toolCallId: 'ws_1',
+        toolName: 'web_search',
+        output: [{ url: 'https://opentelemetry.io' }],
+        providerExecuted: true,
+      },
+    ]);
+    expect(message?.parts).toEqual([
+      {
+        type: 'server_tool_call',
+        id: 'ws_1',
+        name: 'web_search',
+        server_tool_call: { type: 'web_search', arguments: { query: 'otel' } },
+      },
+      {
+        type: 'server_tool_call_response',
+        id: 'ws_1',
+        server_tool_call_response: {
+          type: 'web_search',
+          output: [{ url: 'https://opentelemetry.io' }],
+        },
+      },
+    ]);
+  });
+
+  it('maps prepared tools to gen_ai.tool.definitions', () => {
+    const schema = { type: 'object', properties: { city: { type: 'string' } } };
+    expect(
+      toolsToGenAiDefinitions([
+        {
+          type: 'function',
+          name: 'weather',
+          description: 'Current weather',
+          inputSchema: schema,
+        },
+        {
+          type: 'provider',
+          id: 'openai.web_search',
+          name: 'web_search',
+          args: {},
+        },
+      ]),
+    ).toEqual([
+      {
+        type: 'function',
+        name: 'weather',
+        description: 'Current weather',
+        parameters: schema,
+      },
+      { type: 'openai.web_search', name: 'web_search' },
+    ]);
+    expect(toolsToGenAiDefinitions([])).toBeUndefined();
   });
 });

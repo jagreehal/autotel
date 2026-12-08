@@ -25,7 +25,7 @@ npm install autotel autotel-genai
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { genAiMetricViews } from 'autotel-genai/metrics';
 
-// Re-bucket the GenAI histograms (duration, time-to-first-chunk, token usage, cost)
+// Re-bucket the GenAI histograms (per-family durations, time-to-first-chunk, per-operation tokens, cost)
 const sdk = new NodeSDK({
   serviceName: 'my-agent',
   views: [...genAiMetricViews()],
@@ -75,10 +75,22 @@ export const chat = traceGenAI({
 ```
 
 `operation` drives both the span name's trailing identifier and which metadata
-matters: `retrieval` → `data_source.id`; `execute_tool` → `tool.name`;
+matters: `execute_tool` → `tool.name`;
 `create_agent`/`invoke_agent`/`plan` → `agent.name`; `invoke_workflow` →
-`workflow.name`; memory ops → bare operation name. Pass `agent`/`tool`/`workflow`
-config to set the matching `gen_ai.*` attributes and name the span.
+the workflow name, recorded as `gen_ai.agent.name`; retrieval and memory ops →
+bare operation name. Pass `agent`/`tool`/`workflow` config to set the matching
+`gen_ai.*` attributes and name the span. Inference and embeddings are CLIENT
+spans; the outermost `invoke_agent`/`invoke_workflow` carries
+`gen_ai.agent.invocation.root`.
+
+Metrics follow the operation: inference records
+`gen_ai.client.inference.duration` plus
+`gen_ai.client.inference.operation.input_tokens` / `output_tokens` (`0` when
+usage is missing, `error.type` on failure); embeddings record
+`gen_ai.client.embeddings.duration` and
+`gen_ai.client.embeddings.operation.input_tokens`; agents and workflows record
+`gen_ai.invoke_agent.duration`; tools `gen_ai.execute_tool.duration`; retrieval
+`gen_ai.retrieval.duration`; anything else `gen_ai.client.operation.duration`.
 
 ### Cost
 
@@ -333,6 +345,11 @@ registerTelemetry(autotelTelemetry());
 const unsubscribe = subscribeAiTelemetry(); // fallback: zero-config ai:telemetry channel
 ```
 
+`telemetry: { functionId }` is the agent name; without it the root is an unnamed
+`invoke_agent` span (the model id is never used as the name). Both paths record
+the GenAI metrics (durations, token histograms, usage counters) and set
+`error.type` on failed spans.
+
 Use `subscribeAiTelemetry()` when you cannot add a registration call. It emits
 the same `invoke_agent > chat > execute_tool` tree with usage and cost, but not
 the per-call streaming timing that only the lifecycle integration sees.
@@ -393,8 +410,14 @@ await withScopedTool(
 
 - Provider: `gen_ai.provider.name`: **not** the deprecated `gen_ai.system`.
 - Tokens: `gen_ai.usage.input_tokens` / `output_tokens` / `reasoning.output_tokens`
-  / `cache_read.input_tokens` / `cache_creation.input_tokens`. **never**
+  / `cache_read.input_tokens` / `cache_write.input_tokens`. **never**
   `prompt_tokens` / `completion_tokens` / `total_tokens`.
+- Token metrics: per-operation histograms plus the
+  `gen_ai.client.inference.usage.*` counters (`GEN_AI_USAGE_METRIC`), strictly
+  positive counts only, `gen_ai.token.modality` `unknown` unless known.
+- A tool result that reports a failure without throwing: `error.type`
+  `_OTHER` and ERROR status (`recordGenAiErrorResult(ctx)` in `traceGenAI`).
+- Message `role` only as the API supplied it; never default one.
 - Finish reasons: `gen_ai.response.finish_reasons` (plural, string array).
 - Cost (autotel extension): `gen_ai.usage.cost.usd`, or
   `gen_ai.usage.cost.unpriced_model` when no pricing entry matched.
@@ -402,9 +425,11 @@ await withScopedTool(
   `gen_ai.guard.*` + `gen_ai.session.*` (guard), `gen_ai.response.time_to_finish`
   / `output_tokens_per_second` / `time_per_output_chunk` (streaming),
   `gen_ai.client.warnings` (event). `gen_ai.response.time_to_first_chunk` is spec.
-- `gen_ai.request.top_k` is an int; `gen_ai.agent.id` is dropped on internal
-  `invoke_agent`/`plan` spans (spec breaking change #242. `traceGenAI` handles
-  this automatically).
+- Providers: `mistral` (not `mistral_ai`), `ollama`, and the rest of the
+  `GEN_AI_PROVIDER` enum.
+- `gen_ai.request.top_k` is an int (`gen_ai.retrieval.top_k` on retrieval); `gen_ai.agent.id` is dropped on internal
+  `invoke_agent`/`plan` spans (the spec requires it; `traceGenAI` handles
+  this).
 
 The `GEN_AI` / `GEN_AI_OPERATION` / `GEN_AI_PROVIDER` constants in
 `autotel-genai/semconv` are the source of truth. Use them instead of string
