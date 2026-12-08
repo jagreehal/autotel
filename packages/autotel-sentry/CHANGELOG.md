@@ -1,5 +1,12 @@
 # autotel-sentry
 
+## 1.0.4
+
+### Patch Changes
+
+- Updated dependencies [a0e8d66]
+  - autotel-web@4.1.0
+
 ## 1.0.3
 
 ### Patch Changes

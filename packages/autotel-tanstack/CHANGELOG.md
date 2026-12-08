@@ -1,5 +1,14 @@
 # autotel-tanstack
 
+## 4.0.5
+
+### Patch Changes
+
+- Updated dependencies [a0e8d66]
+  - autotel@9.10.0
+  - autotel-edge@7.2.0
+  - autotel-adapters@3.1.21
+
 ## 4.0.4
 
 ### Patch Changes

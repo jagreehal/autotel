@@ -1,5 +1,13 @@
 # autotel-plugins
 
+## 1.0.15
+
+### Patch Changes
+
+- Updated dependencies [a0e8d66]
+  - autotel@9.10.0
+  - autotel-kafka@1.0.15
+
 ## 1.0.14
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # autotel-hono
 
+## 0.6.26
+
+### Patch Changes
+
+- Updated dependencies [a0e8d66]
+  - autotel@9.10.0
+  - autotel-adapters@3.1.21
+
 ## 0.6.25
 
 ### Patch Changes

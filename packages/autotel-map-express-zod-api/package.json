@@ -1,6 +1,6 @@
 {
   "name": "autotel-map-express-zod-api",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "autotel map adapter for express-zod-api: finds every endpoint in a Routing object",
   "type": "module",
   "sideEffects": false,
@@ -28,7 +28,7 @@
     "clean": "rimraf dist"
   },
   "peerDependencies": {
-    "autotel-cli": ">=1.2.0"
+    "autotel-cli": ">=2.0.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
