@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.12
+
+### Patch Changes
+
+- Updated dependencies [a0e8d66]
+  - autotel@9.10.0
+
 ## 0.6.11
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # autotel-vitest
 
+## 0.5.20
+
+### Patch Changes
+
+- Updated dependencies [a0e8d66]
+  - autotel@9.10.0
+
 ## 0.5.19
 
 ### Patch Changes

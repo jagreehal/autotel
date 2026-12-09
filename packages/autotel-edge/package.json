@@ -1,6 +1,6 @@
 {
   "name": "autotel-edge",
-  "version": "7.1.1",
+  "version": "7.2.0",
   "description": "Vendor-agnostic OpenTelemetry for edge runtimes - foundation for Cloudflare, Vercel, Netlify, Deno",
   "type": "module",
   "main": "./dist/index.js",
