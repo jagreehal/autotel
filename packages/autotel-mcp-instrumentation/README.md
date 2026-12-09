@@ -744,8 +744,8 @@ export default wrapModule(
 );
 ```
 
-Install `autotel-edge` 7.2.0 or later (or `autotel-cloudflare`, which depends on it). Enable
-`nodejs_compat` for AsyncLocalStorage span context. `spanKind` applies on the
+`autotel-edge` is a dependency of this package, so there is nothing extra to
+install. Enable `nodejs_compat` for AsyncLocalStorage span context. `spanKind` applies on the
 OTel SDK path; Cloudflare native tracing sets its own span kinds.
 
 `/security` stays runtime-agnostic (`@opentelemetry/api` only, `Buffer`→`btoa` fallback).

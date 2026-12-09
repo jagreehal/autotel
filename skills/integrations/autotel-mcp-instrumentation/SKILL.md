@@ -275,7 +275,7 @@ Source: packages/autotel-mcp-instrumentation/CLAUDE.md
 
 ## Version
 
-Targets autotel-mcp-instrumentation. Requires autotel 3.0.0+ or autotel-edge 7.2.0+, plus an
+Targets autotel-mcp-instrumentation. On Node it requires autotel 3.0.0+; on edge runtimes it brings its own autotel-edge. Either way it needs an
 MCP SDK: `@modelcontextprotocol/server` / `@modelcontextprotocol/client` ^2
 (protocol `2026-07-28`) and/or `@modelcontextprotocol/sdk` ^1.30 (2025-era).
 All are optional peers. See packages/autotel-mcp-instrumentation/CLAUDE.md for

@@ -26,19 +26,18 @@ describe('edge runtime split', () => {
     }
   });
 
-  it('declares optional peers and resolves #runtime to autotel-edge under Workers conditions', () => {
+  it('depends on autotel-edge and resolves #runtime to it under Workers conditions', () => {
     const edge = {
       import: './dist/runtime.edge.js',
       require: './dist/runtime.edge.cjs',
     };
-    expect(
-      JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')),
-    ).toMatchObject({
-      peerDependencies: { 'autotel-edge': expect.any(String) },
-      peerDependenciesMeta: {
-        autotel: { optional: true },
-        'autotel-edge': { optional: true },
-      },
+    const pkg = JSON.parse(
+      readFileSync(path.join(root, 'package.json'), 'utf8'),
+    );
+    expect(pkg.peerDependencies).not.toHaveProperty('autotel-edge');
+    expect(pkg).toMatchObject({
+      dependencies: { 'autotel-edge': 'workspace:^' },
+      peerDependenciesMeta: { autotel: { optional: true } },
       imports: {
         '#runtime': {
           workerd: edge,
