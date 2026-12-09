@@ -1,5 +1,13 @@
 # autotel-skybridge
 
+## 0.1.11
+
+### Patch Changes
+
+- 4cdaa1e: Set minimum supported autotel peer versions for MCP instrumentation, Skybridge, Effect, EventCatalog, and the express-zod-api adapter. Preserve these ranges during Changesets releases and check the release configuration.
+- Updated dependencies [4cdaa1e]
+  - autotel-mcp-instrumentation@62.0.1
+
 ## 0.1.10
 
 ### Patch Changes
