@@ -1,13 +1,6 @@
-// A peer dependency on another package in this repo needs a floor when the
-// package imports from it. Tests link the workspace's current version, so they
-// cannot tell which published versions a `"*"` range lets a package manager
-// pick.
-//
-// A peer on a workspace package that the package's source imports declares a
-// floor: the first published version with everything the package uses. The
-// check reads imports only, so a method called on an imported object (such as
-// `ctx.recordError`) still needs its version chosen by hand. A peer the source
-// never imports is left alone.
+// Imported workspace peers declare the first version supporting the APIs used.
+// Choose floors by checking exports and methods in the published version.
+// Changesets preserves in-range peers with onlyUpdatePeerDependentsWhenOutOfRange.
 //
 // Usage: node scripts/check-peer-ranges.mjs [rootDir]
 //        node scripts/check-peer-ranges.mjs --self-test
@@ -81,6 +74,16 @@ export function findUnflooredPeers(rootDir) {
   return unfloored;
 }
 
+/** Whether `changeset version` keeps in-range peer floors as written. */
+export function keepsPeerFloors(rootDir) {
+  const config = join(rootDir, '.changeset', 'config.json');
+  if (!existsSync(config)) return true;
+  const options =
+    JSON.parse(readFileSync(config, 'utf8'))
+      .___experimentalUnsafeOptions_WILL_CHANGE_IN_PATCH ?? {};
+  return options.onlyUpdatePeerDependentsWhenOutOfRange === true;
+}
+
 function selfTest() {
   const root = mkdtempSync(join(tmpdir(), 'peer-ranges-check-'));
   const write = (pkgDir, manifest, files) => {
@@ -96,14 +99,11 @@ function selfTest() {
 
   write('core', { name: 'core' }, {});
   write('edge', { name: 'edge' }, {});
-  // Imports a workspace peer declared "*": the case this script exists for.
   write(
     'loose',
     { name: 'loose', peerDependencies: { core: '*', edge: '>=7.0.1' } },
     { 'index.ts': "export { SpanKind } from 'core/sub';\nimport 'edge';\n" },
   );
-  // "*" on peers nobody imports outside tests, and on a package outside the
-  // repo: none of these need a floor, so none are reported.
   write(
     'unused',
     { name: 'unused', peerDependencies: { core: '*', react: '*' } },
@@ -124,8 +124,31 @@ function selfTest() {
     );
     process.exit(1);
   }
+
+  const config = join(root, '.changeset', 'config.json');
+  mkdirSync(dirname(config), { recursive: true });
+  writeFileSync(
+    config,
+    JSON.stringify({ updateInternalDependencies: 'patch' }),
+  );
+  const rewrites = keepsPeerFloors(root);
+  writeFileSync(
+    config,
+    JSON.stringify({
+      ___experimentalUnsafeOptions_WILL_CHANGE_IN_PATCH: {
+        onlyUpdatePeerDependentsWhenOutOfRange: true,
+      },
+    }),
+  );
+  if (rewrites !== false || keepsPeerFloors(root) !== true) {
+    console.error(
+      'self-test failed: a changesets config without onlyUpdatePeerDependentsWhenOutOfRange must be refused, and one with it accepted.',
+    );
+    process.exit(1);
+  }
+
   console.log(
-    'self-test passed: one imported "*" peer found; floored, unused and external peers ignored.',
+    'self-test passed: one imported "*" peer found; floored, unused and external peers ignored; a changesets config that rewrites floors refused.',
   );
 }
 
@@ -152,6 +175,17 @@ if (invokedDirectly) {
       );
       process.exit(1);
     }
-    console.log('Every imported workspace peer declares a floor.');
+    if (!keepsPeerFloors(root)) {
+      console.error(
+        '.changeset/config.json does not set ___experimentalUnsafeOptions_WILL_CHANGE_IN_PATCH.onlyUpdatePeerDependentsWhenOutOfRange.\n\n' +
+          'Without it `changeset version` rewrites every in-range peer floor to' +
+          ' the version being released, and the published package demands the' +
+          ' latest peer.',
+      );
+      process.exit(1);
+    }
+    console.log(
+      'Every imported workspace peer declares a floor, and releases keep it.',
+    );
   }
 }

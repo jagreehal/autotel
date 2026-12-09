@@ -63,7 +63,7 @@
     "directory": "packages/autotel-eventcatalog"
   },
   "peerDependencies": {
-    "autotel-subscribers": ">=60.0.15"
+    "autotel-subscribers": ">=32.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

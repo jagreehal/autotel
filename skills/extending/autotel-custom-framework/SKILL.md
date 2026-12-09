@@ -109,6 +109,10 @@ Without it, every request starts a fresh trace and you lose the link to the call
 
 The adapter only opens spans and sets attributes. Export, sampling, and batching belong to `init()`. Don't add an exporter here.
 
+## Package peer versions
+
+For a published adapter, choose the first autotel peer version supporting the exports and methods you call. Follow [Workspace peer versions](../../../docs/DEVELOPMENT.md#workspace-peer-versions) for release settings and checks.
+
 ## Related
 
 - `autotel-core` — `trace()`, `span()`, `getRequestLogger()`, and context helpers.

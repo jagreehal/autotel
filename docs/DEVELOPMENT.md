@@ -103,6 +103,12 @@ When creating changesets:
 - Choose semver bump: patch (bug fixes), minor (new features), major (breaking changes)
 - Write clear summary for CHANGELOG
 
+### Workspace peer versions
+
+Set each imported workspace peer to `>=` the first published version supporting the exports and methods the package uses. Check that version's API; workspace tests use the current source.
+
+Keep `___experimentalUnsafeOptions_WILL_CHANGE_IN_PATCH.onlyUpdatePeerDependentsWhenOutOfRange` set to `true` in `.changeset/config.json` to preserve in-range peers during releases. Run `pnpm check-peer-ranges` after changing peer ranges or release settings.
+
 ## Testing Patterns
 
 ### OpenTelemetry Utilities
