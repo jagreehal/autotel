@@ -1,6 +1,6 @@
 {
   "name": "autotel-datacontract-mongo",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Hold MongoDB collections to Open Data Contract Standard (ODCS) contracts: audit a sample of every collection for variances and unknowns, draft contracts from the documents that are there, and turn Mongoose schemas into contracts.",
   "type": "module",
   "main": "./dist/index.js",

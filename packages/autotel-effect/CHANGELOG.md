@@ -1,5 +1,11 @@
 # autotel-effect
 
+## 9.2.3
+
+### Patch Changes
+
+- 7fce0e6: CommonJS TypeScript projects can import these packages: the `require` condition resolves to `.d.cts` types. In `autotel-aws`, `init()` applies `autoDetectResources` and `headers`, `getAWSResourceDetectors()` includes Lambda, and the CloudWatch exporters warn once when CloudWatch rejects an export.
+
 ## 9.2.2
 
 ### Patch Changes
