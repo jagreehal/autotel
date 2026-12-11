@@ -7,14 +7,24 @@
   "type": "module",
   "exports": {
     ".": {
-      "types": "./dist/module.d.ts",
-      "import": "./dist/module.js",
-      "require": "./dist/module.cjs"
+      "import": {
+        "types": "./dist/module.d.ts",
+        "default": "./dist/module.js"
+      },
+      "require": {
+        "types": "./dist/module.d.cts",
+        "default": "./dist/module.cjs"
+      }
     },
     "./runtime/nitro": {
-      "types": "./dist/runtime/nitro.d.ts",
-      "import": "./dist/runtime/nitro.js",
-      "require": "./dist/runtime/nitro.cjs"
+      "import": {
+        "types": "./dist/runtime/nitro.d.ts",
+        "default": "./dist/runtime/nitro.js"
+      },
+      "require": {
+        "types": "./dist/runtime/nitro.d.cts",
+        "default": "./dist/runtime/nitro.cjs"
+      }
     }
   },
   "files": [

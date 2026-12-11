@@ -8,14 +8,24 @@
   "sideEffects": false,
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./names": {
-      "types": "./dist/names.d.ts",
-      "import": "./dist/names.js",
-      "require": "./dist/names.cjs"
+      "import": {
+        "types": "./dist/names.d.ts",
+        "default": "./dist/names.js"
+      },
+      "require": {
+        "types": "./dist/names.d.cts",
+        "default": "./dist/names.cjs"
+      }
     }
   },
   "files": [

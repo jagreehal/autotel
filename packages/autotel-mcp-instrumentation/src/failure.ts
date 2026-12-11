@@ -20,12 +20,13 @@
  * would run the wrong way.
  */
 
-import type { TraceContext } from '#runtime';
+import type { SecuritySink } from './security';
 import {
   MCP_FAILURE_CATEGORY,
   MCP_SEMCONV,
   type McpFailureCategory,
 } from './semantic-conventions';
+import { asString, readProperty } from './values.js';
 
 /** Longest failure text considered; beyond this, messages are tails of noise. */
 const MAX_NORMALIZED_LENGTH = 200;
@@ -78,20 +79,18 @@ function hashString(value: string): string {
  * Non-text content parts (images, audio, embedded resources) are skipped —
  * their bytes differ per call and would defeat grouping.
  */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- a handler's result can be anything; readProperty decodes it.
 export function extractFailureText(result: unknown): string {
-  const content = (result as { content?: unknown })?.content;
+  const content = readProperty(result, 'content');
   if (!Array.isArray(content)) {
     return '';
   }
   return content
-    .filter(
-      (part): part is { text: string } =>
-        typeof part === 'object' &&
-        part !== null &&
-        (part as { type?: unknown }).type === 'text' &&
-        typeof (part as { text?: unknown }).text === 'string',
+    .flatMap((part) =>
+      readProperty(part, 'type') === 'text'
+        ? (asString(readProperty(part, 'text')) ?? [])
+        : [],
     )
-    .map((part) => part.text)
     .join(' ')
     .trim();
 }
@@ -152,9 +151,10 @@ export function classifyFailure(text: string): McpFailureCategory {
  * it is often the only stable part — `TimeoutError` survives a message rewrite
  * that would otherwise split one bug into two groups.
  */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- a thrown value can be anything; this decodes it.
 export function failureTextFromError(error: unknown): string {
   if (!(error instanceof Error)) {
-    return typeof error === 'string' ? error : '';
+    return asString(error) ?? '';
   }
   return [error.name, error.message].filter(Boolean).join(': ');
 }
@@ -184,7 +184,7 @@ export function fingerprintFailure(text: string): string | undefined {
  * absorb — it belongs on the span, where the volume is already per-call.
  */
 export function applyFailureGrouping(
-  ctx: TraceContext,
+  ctx: Pick<SecuritySink, 'setAttribute'>,
   text: string,
 ): McpFailureCategory | undefined {
   if (!text) {

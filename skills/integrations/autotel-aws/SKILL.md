@@ -13,7 +13,8 @@ Vendor-agnostic OpenTelemetry instrumentation for AWS. Works with any OTLP backe
 - Service-specific semantic helpers following OTel semantic conventions: S3, DynamoDB, SQS, SNS, Kinesis, Step Functions
 - Lambda durable functions: additions to AWS's OpenTelemetry plugin (`autotel-aws/durable`)
 - X-Ray compatibility layer (propagator, ID generator)
-- AWS resource detectors (EC2, ECS, EKS)
+- AWS resource detectors (EC2, ECS, EKS, Lambda)
+- CloudWatch OTLP exporters with SigV4 signing (`autotel-aws/cloudwatch`)
 
 ## Setup
 
@@ -209,10 +210,30 @@ await init({ service: 'my-service' });
 ```typescript
 import { getAWSResourceDetectors } from 'autotel-aws';
 
-const detectors = await getAWSResourceDetectors();
-// detectors = [awsEc2Detector, awsEcsDetector, awsEksDetector] if
-// @opentelemetry/resource-detector-aws is installed; [] otherwise
+// All four detectors by default; switch off the ones you don't need.
+const resourceDetectors = await getAWSResourceDetectors({ ec2: false });
 ```
+
+Install `@opentelemetry/resource-detector-aws` first. With `init()` from `autotel-aws`, pass the same switches as `autoDetectResources` (`true` for all four). In Lambda, use `{ ec2: false, ecs: false, eks: false }`.
+
+### CloudWatch OTLP export
+
+```typescript
+import { init } from 'autotel';
+import { BatchSpanProcessor } from '@opentelemetry/sdk-trace';
+import { CloudWatchTraceExporter } from 'autotel-aws/cloudwatch';
+
+init({
+  service: 'my-service',
+  spanProcessors: [
+    new BatchSpanProcessor({
+      exporter: new CloudWatchTraceExporter({ region: 'eu-west-1' }),
+    }),
+  ],
+});
+```
+
+Traces need X-Ray's segment destination set to CloudWatch Logs: check with `aws xray get-trace-segment-destination`. The setting covers the whole account and region, so ask the user before changing it. The exporters warn once in the console when CloudWatch rejects an export.
 
 ## Common Mistakes
 
@@ -286,4 +307,4 @@ Lambda marks durable executions `Sampled=0` unless X-Ray active tracing is on, a
 
 ## Version
 
-Targets autotel-aws v0.12.4. AWS SDK v3 peer deps: `@aws-sdk/client-*` ^3.1014.0 (all optional). Requires `autotel` as a direct dependency. See also: `autotel-backends` (vendor configs), `autotel-adapters` (HTTP framework adapters).
+Targets autotel-aws. AWS SDK v3 peer deps: `@aws-sdk/client-*` ^3.1014.0 (all optional). Requires `autotel` as a direct dependency. See also: `autotel-backends` (vendor configs), `autotel-adapters` (HTTP framework adapters).

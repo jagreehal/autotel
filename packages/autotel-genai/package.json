@@ -8,64 +8,124 @@
   "sideEffects": false,
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./semconv": {
-      "types": "./dist/semconv.d.ts",
-      "import": "./dist/semconv.js",
-      "require": "./dist/semconv.cjs"
+      "import": {
+        "types": "./dist/semconv.d.ts",
+        "default": "./dist/semconv.js"
+      },
+      "require": {
+        "types": "./dist/semconv.d.cts",
+        "default": "./dist/semconv.cjs"
+      }
     },
     "./cost": {
-      "types": "./dist/cost.d.ts",
-      "import": "./dist/cost.js",
-      "require": "./dist/cost.cjs"
+      "import": {
+        "types": "./dist/cost.d.ts",
+        "default": "./dist/cost.js"
+      },
+      "require": {
+        "types": "./dist/cost.d.cts",
+        "default": "./dist/cost.cjs"
+      }
     },
     "./metrics": {
-      "types": "./dist/metrics.d.ts",
-      "import": "./dist/metrics.js",
-      "require": "./dist/metrics.cjs"
+      "import": {
+        "types": "./dist/metrics.d.ts",
+        "default": "./dist/metrics.js"
+      },
+      "require": {
+        "types": "./dist/metrics.d.cts",
+        "default": "./dist/metrics.cjs"
+      }
     },
     "./events": {
-      "types": "./dist/events.d.ts",
-      "import": "./dist/events.js",
-      "require": "./dist/events.cjs"
+      "import": {
+        "types": "./dist/events.d.ts",
+        "default": "./dist/events.js"
+      },
+      "require": {
+        "types": "./dist/events.d.cts",
+        "default": "./dist/events.cjs"
+      }
     },
     "./trace": {
-      "types": "./dist/trace.d.ts",
-      "import": "./dist/trace.js",
-      "require": "./dist/trace.cjs"
+      "import": {
+        "types": "./dist/trace.d.ts",
+        "default": "./dist/trace.js"
+      },
+      "require": {
+        "types": "./dist/trace.d.cts",
+        "default": "./dist/trace.cjs"
+      }
     },
     "./guard": {
-      "types": "./dist/guard.d.ts",
-      "import": "./dist/guard.js",
-      "require": "./dist/guard.cjs"
+      "import": {
+        "types": "./dist/guard.d.ts",
+        "default": "./dist/guard.js"
+      },
+      "require": {
+        "types": "./dist/guard.d.cts",
+        "default": "./dist/guard.cjs"
+      }
     },
     "./streaming": {
-      "types": "./dist/streaming.d.ts",
-      "import": "./dist/streaming.js",
-      "require": "./dist/streaming.cjs"
+      "import": {
+        "types": "./dist/streaming.d.ts",
+        "default": "./dist/streaming.js"
+      },
+      "require": {
+        "types": "./dist/streaming.d.cts",
+        "default": "./dist/streaming.cjs"
+      }
     },
     "./ai-sdk": {
-      "types": "./dist/ai-sdk-bridge.d.ts",
-      "import": "./dist/ai-sdk-bridge.js",
-      "require": "./dist/ai-sdk-bridge.cjs"
+      "import": {
+        "types": "./dist/ai-sdk-bridge.d.ts",
+        "default": "./dist/ai-sdk-bridge.js"
+      },
+      "require": {
+        "types": "./dist/ai-sdk-bridge.d.cts",
+        "default": "./dist/ai-sdk-bridge.cjs"
+      }
     },
     "./observer": {
-      "types": "./dist/observer/index.d.ts",
-      "import": "./dist/observer/index.js",
-      "require": "./dist/observer/index.cjs"
+      "import": {
+        "types": "./dist/observer/index.d.ts",
+        "default": "./dist/observer/index.js"
+      },
+      "require": {
+        "types": "./dist/observer/index.d.cts",
+        "default": "./dist/observer/index.cjs"
+      }
     },
     "./agent": {
-      "types": "./dist/agent/index.d.ts",
-      "import": "./dist/agent/index.js",
-      "require": "./dist/agent/index.cjs"
+      "import": {
+        "types": "./dist/agent/index.d.ts",
+        "default": "./dist/agent/index.js"
+      },
+      "require": {
+        "types": "./dist/agent/index.d.cts",
+        "default": "./dist/agent/index.cjs"
+      }
     },
     "./signals": {
-      "types": "./dist/signals.d.ts",
-      "import": "./dist/signals.js",
-      "require": "./dist/signals.cjs"
+      "import": {
+        "types": "./dist/signals.d.ts",
+        "default": "./dist/signals.js"
+      },
+      "require": {
+        "types": "./dist/signals.d.cts",
+        "default": "./dist/signals.cjs"
+      }
     }
   },
   "files": [

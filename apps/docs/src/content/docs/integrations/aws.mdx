@@ -37,6 +37,21 @@ export const handler = async (event, context) => {
 };
 ```
 
+## AWS Resource Detection
+
+Install `@opentelemetry/resource-detector-aws` and set `autoDetectResources` to add EC2, ECS, EKS and Lambda attributes such as `faas.name` to your telemetry:
+
+```typescript
+import { init } from 'autotel-aws';
+
+await init({
+  service: 'my-lambda',
+  autoDetectResources: { ec2: false, ecs: false, eks: false },
+});
+```
+
+Pass `true` to run all four detectors. To call `init()` from `autotel`, pass `resourceDetectors: await getAWSResourceDetectors()`, which takes the same switches.
+
 ## AWS SDK Auto-Instrumentation
 
 ```typescript
@@ -178,6 +193,17 @@ As of late 2025 / early 2026, CloudWatch accepts OTLP/HTTP directly. No collecto
 | Metrics | `https://monitoring.<region>.amazonaws.com/v1/metrics` | CloudWatch Metrics (PromQL-queryable)            |
 
 `autotel-aws/cloudwatch` ships SigV4-signing OTLP/JSON exporters that hit these endpoints directly. No sidecar, no extra layer.
+
+### Enable Transaction Search once per account and region
+
+Point X-Ray's trace segment destination at CloudWatch Logs before you export traces. The setting covers storage and billing for all traces in the account and region, so agree it with the teams who use X-Ray there. First give CloudWatch Logs a resource policy that lets `xray.amazonaws.com` write to `aws/spans` and `/aws/application-signals/data`, as the [AWS guide](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Enable-TransactionSearch.html) shows.
+
+```bash
+aws xray get-trace-segment-destination   # expect "CloudWatchLogs"
+aws xray update-trace-segment-destination --destination CloudWatchLogs
+```
+
+The exporters warn once in the console when CloudWatch rejects an export.
 
 ### Install peer dependencies
 

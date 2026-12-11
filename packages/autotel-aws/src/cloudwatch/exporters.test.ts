@@ -1,6 +1,10 @@
+/* oxlint-disable anti-slop/no-module-mocking -- the exporters import the signer and serializers directly; these tests cover the request they build. */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { ExportResultCode } from '@opentelemetry/core';
-import { AggregationTemporality } from '@opentelemetry/sdk-metrics';
+import {
+  AggregationTemporality,
+  InstrumentType,
+} from '@opentelemetry/sdk-metrics';
 import { CloudWatchTraceExporter } from './trace-exporter';
 import { CloudWatchLogExporter } from './log-exporter';
 import { CloudWatchMetricExporter } from './metric-exporter';
@@ -25,23 +29,13 @@ vi.mock('@opentelemetry/otlp-transformer', () => ({
   },
 }));
 
-function okResponse(): Response {
-  return {
-    ok: true,
-    status: 200,
-    statusText: 'OK',
-    text: async () => '',
-  } as Response;
-}
+// SAFETY: the serializers are mocked, so an exporter only counts its items.
+const item = {} as never;
 
-function badResponse(body = 'bad'): Response {
-  return {
-    ok: false,
-    status: 400,
-    statusText: 'Bad Request',
-    text: async () => body,
-  } as Response;
-}
+const okResponse = () => new Response('', { status: 200, statusText: 'OK' });
+
+const badResponse = (body = 'bad', status = 400) =>
+  new Response(body, { status, statusText: 'Bad Request' });
 
 async function runExport(
   run: (callback: (code: ExportResultCode, error?: Error) => void) => void,
@@ -60,12 +54,12 @@ describe('cloudwatch exporters', () => {
     const fetchImpl = vi.fn(async () => okResponse());
     const exporter = new CloudWatchTraceExporter({
       region: 'us-west-2',
-      fetchImpl: fetchImpl as unknown as typeof fetch,
+      fetchImpl,
       timeoutMs: 1000,
     });
 
     const result = await runExport((done) => {
-      exporter.export([{} as never], ({ code, error }) => done(code, error));
+      exporter.export([item], ({ code, error }) => done(code, error));
     });
 
     expect(result.code).toBe(ExportResultCode.SUCCESS);
@@ -94,12 +88,12 @@ describe('cloudwatch exporters', () => {
       logGroup: '/aws/lambda/my-fn',
       logStream: '2026/05/19/[$LATEST]abc',
       truncatableFields: 'body.message',
-      fetchImpl: fetchImpl as unknown as typeof fetch,
+      fetchImpl,
       timeoutMs: 1000,
     });
 
     const result = await runExport((done) => {
-      exporter.export([{} as never], ({ code, error }) => done(code, error));
+      exporter.export([item], ({ code, error }) => done(code, error));
     });
 
     expect(result.code).toBe(ExportResultCode.SUCCESS);
@@ -120,17 +114,17 @@ describe('cloudwatch exporters', () => {
     const fetchImpl = vi.fn(async () => okResponse());
     const exporter = new CloudWatchMetricExporter({
       region: 'us-west-2',
-      fetchImpl: fetchImpl as unknown as typeof fetch,
+      fetchImpl,
       timeoutMs: 1000,
     });
 
     const temporality = exporter.selectAggregationTemporality(
-      'COUNTER' as never,
+      InstrumentType.COUNTER,
     );
     expect(temporality).toBe(AggregationTemporality.DELTA);
 
     const result = await runExport((done) => {
-      exporter.export({} as never, ({ code, error }) => done(code, error));
+      exporter.export(item, ({ code, error }) => done(code, error));
     });
 
     expect(result.code).toBe(ExportResultCode.SUCCESS);
@@ -146,16 +140,60 @@ describe('cloudwatch exporters', () => {
     const fetchImpl = vi.fn(async () => badResponse('upstream says no'));
     const exporter = new CloudWatchTraceExporter({
       region: 'us-west-2',
-      fetchImpl: fetchImpl as unknown as typeof fetch,
+      fetchImpl,
       timeoutMs: 1000,
     });
 
     const result = await runExport((done) => {
-      exporter.export([{} as never], ({ code, error }) => done(code, error));
+      exporter.export([item], ({ code, error }) => done(code, error));
     });
 
     expect(result.code).toBe(ExportResultCode.FAILED);
     expect(result.error?.message).toContain('HTTP 400');
     expect(result.error?.message).toContain('upstream says no');
+  });
+
+  describe('warnings', () => {
+    const exportTwice = async (fetchImpl: typeof fetch) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const exporter = new CloudWatchTraceExporter({
+        region: 'us-west-2',
+        fetchImpl,
+      });
+      for (let i = 0; i < 2; i++) {
+        await runExport((done) => {
+          exporter.export([item], ({ code, error }) => done(code, error));
+        });
+      }
+      const messages = warn.mock.calls.map(([message]) => message);
+      warn.mockRestore();
+      return messages;
+    };
+
+    it('warns once when CloudWatch rejects the request', async () => {
+      // CloudWatch frames its message in protobuf.
+      const body =
+        '\u0012\uFFFD\u0002The OTLP API is supported with CloudWatch Logs';
+
+      expect(await exportTwice(async () => badResponse(body))).toEqual([
+        '[autotel] traces export to https://xray.us-west-2.amazonaws.com/v1/traces failed: HTTP 400 Bad Request The OTLP API is supported with CloudWatch Logs. Telemetry is being dropped.',
+      ]);
+    });
+
+    it('warns once when the request cannot be signed', async () => {
+      vi.mocked(signCloudWatchOtlpRequest)
+        .mockRejectedValueOnce(new Error('no credentials'))
+        .mockRejectedValueOnce(new Error('no credentials'));
+
+      expect(await exportTwice(async () => okResponse())).toEqual([
+        '[autotel] traces export to https://xray.us-west-2.amazonaws.com/v1/traces failed: no credentials. Telemetry is being dropped.',
+      ]);
+    });
+
+    it.each([429, 503])('stays quiet on a transient %i', async (status) => {
+      expect(await exportTwice(async () => badResponse('bad', status))).toEqual(
+        [],
+      );
+    });
   });
 });

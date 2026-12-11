@@ -45,10 +45,18 @@ pnpm type-check         # TypeScript type checking
 pnpm quality            # Runs: build + build-storybook + lint + format + type-check + test + test:integration + check-exports-map + check-semconv-drift
 ```
 
-`check-exports-map` compares every package's `exports` map against what the
-build actually wrote. A subpath declared with no matching build entry resolves
-to nothing and throws `ERR_MODULE_NOT_FOUND` for consumers, while the repo's own
-tests, which import from source, keep passing. Run it alone with:
+`check-exports-map` compares each package's `exports` map with the files the
+build wrote. It also checks that `require` conditions in `exports` and `imports`
+point at `.d.cts` types. Give `import` and `require` their own `types`:
+
+```json
+".": {
+  "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+  "require": { "types": "./dist/index.d.cts", "default": "./dist/index.cjs" }
+}
+```
+
+Run it alone with:
 
 ```bash
 pnpm check-exports-map

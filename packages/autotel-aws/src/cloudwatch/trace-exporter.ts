@@ -15,10 +15,8 @@ import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace';
 
 import { cloudWatchTracesEndpoint } from './endpoints';
-import {
-  signCloudWatchOtlpRequest,
-  type AwsCredentialsProvider,
-} from './sigv4';
+import { createOtlpPost, failedExport, type OtlpPost } from './post';
+import type { AwsCredentialsProvider } from './sigv4';
 
 export interface CloudWatchTraceExporterConfig {
   /** AWS region — defaults to `process.env.AWS_REGION`. */
@@ -43,11 +41,7 @@ export interface CloudWatchTraceExporterConfig {
  * needs `forceFlush()` before the handler returns.
  */
 export class CloudWatchTraceExporter implements SpanExporter {
-  private readonly region: string;
-  private readonly endpoint: string;
-  private readonly credentials?: AwsCredentialsProvider;
-  private readonly timeoutMs: number;
-  private readonly fetchImpl: typeof fetch;
+  private readonly post: OtlpPost;
   private shutdownOnce = false;
 
   constructor(config: CloudWatchTraceExporterConfig = {}) {
@@ -57,16 +51,15 @@ export class CloudWatchTraceExporter implements SpanExporter {
         'CloudWatchTraceExporter: `region` is required (pass it explicitly or set AWS_REGION).',
       );
     }
-    this.region = region;
-    this.endpoint = config.endpoint ?? cloudWatchTracesEndpoint({ region });
-    this.credentials = config.credentials;
-    this.timeoutMs = config.timeoutMs ?? 10_000;
-    this.fetchImpl = config.fetchImpl ?? globalThis.fetch;
-    if (typeof this.fetchImpl !== 'function') {
-      throw new TypeError(
-        'CloudWatchTraceExporter: global `fetch` is not available — pass `fetchImpl` explicitly (Node 18+ has it natively).',
-      );
-    }
+    this.post = createOtlpPost({
+      exporterName: 'CloudWatchTraceExporter',
+      signal: 'traces',
+      region,
+      endpoint: config.endpoint ?? cloudWatchTracesEndpoint({ region }),
+      credentials: config.credentials,
+      timeoutMs: config.timeoutMs,
+      fetchImpl: config.fetchImpl,
+    });
   }
 
   export(
@@ -87,11 +80,7 @@ export class CloudWatchTraceExporter implements SpanExporter {
 
     this.sendBatch(spans).then(
       () => resultCallback({ code: ExportResultCode.SUCCESS }),
-      (error: unknown) =>
-        resultCallback({
-          code: ExportResultCode.FAILED,
-          error: error instanceof Error ? error : new Error(String(error)),
-        }),
+      (error) => resultCallback(failedExport(error)),
     );
   }
 
@@ -109,43 +98,6 @@ export class CloudWatchTraceExporter implements SpanExporter {
       throw new Error('CloudWatchTraceExporter: serializer produced no body');
     }
 
-    const headers = await signCloudWatchOtlpRequest({
-      url: this.endpoint,
-      body,
-      region: this.region,
-      signal: 'traces',
-      credentials: this.credentials,
-      contentType: 'application/json',
-    });
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-
-    let response: Response;
-    try {
-      response = await this.fetchImpl(this.endpoint, {
-        method: 'POST',
-        headers,
-        body,
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (!response.ok) {
-      const text = await safeReadText(response);
-      throw new Error(
-        `CloudWatchTraceExporter: HTTP ${response.status} ${response.statusText} ${text}`.trim(),
-      );
-    }
-  }
-}
-
-async function safeReadText(response: Response): Promise<string> {
-  try {
-    return await response.text();
-  } catch {
-    return '';
+    await this.post(body);
   }
 }

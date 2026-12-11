@@ -1,16 +1,11 @@
-// Every subpath a package advertises has to resolve to a file the build wrote.
+// Every subpath a package advertises resolves to a file the build wrote, and
+// every `require` condition resolves to `.d.cts` types.
 //
-// `autotel-subscribers/testing` and `autotel-web/privacy` were both declared in
-// their exports maps and never emitted by tsdown, so importing either one threw
-// ERR_MODULE_NOT_FOUND for every consumer while every test in the repo passed.
-// Nothing else checks this: the exports map is data, and a missing entry point
-// only fails at someone else's import.
-//
-// Run after a build. A package with no dist/ is treated as unbuilt and skipped,
-// so this is a check on the publish surface rather than on build order.
+// Run after a build. A package with no dist/ is skipped.
 //
 // Usage: node scripts/check-exports-map.mjs [rootDir]
 //        node scripts/check-exports-map.mjs --self-test
+/* oxlint-disable anti-slop/no-runtime-typeof -- package.json conditions are strings or nested objects; these checks decode them. */
 import {
   existsSync,
   readFileSync,
@@ -46,8 +41,6 @@ export function findMissingExportTargets(rootDir) {
     if (!existsSync(manifest)) continue;
 
     const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
-    // Unbuilt: nothing to check yet, and complaining here would only teach
-    // people to ignore this script.
     if (!existsSync(join(pkgDir, 'dist'))) continue;
 
     const declared = [
@@ -77,6 +70,35 @@ export function findMissingExportTargets(rootDir) {
   }
 
   return missing;
+}
+
+/** Whether any `require` condition, at any depth, resolves to ESM types. */
+function sharesRequireTypes(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (value.require && (value.types ?? value.require.types)?.endsWith('.d.ts'))
+    return true;
+  return Object.values(value).some(sharesRequireTypes);
+}
+
+/**
+ * `exports` and `imports` entries whose `require` points at ESM `.d.ts` types.
+ * TypeScript reads `.d.ts` as ESM in a `type: module` package, so CommonJS
+ * consumers need `.d.cts`.
+ *
+ * @returns {{ pkg: string, entry: string }[]}
+ */
+export function findSharedRequireTypes(rootDir) {
+  const packagesDir = join(rootDir, 'packages');
+  if (!existsSync(packagesDir)) return [];
+  return readdirSync(packagesDir).flatMap((name) => {
+    const manifest = join(packagesDir, name, 'package.json');
+    if (!existsSync(manifest)) return [];
+    const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+    if (pkg.type !== 'module') return [];
+    return Object.entries({ ...pkg.exports, ...pkg.imports })
+      .filter(([, value]) => sharesRequireTypes(value))
+      .map(([entry]) => ({ pkg: pkg.name ?? name, entry }));
+  });
 }
 
 function selfTest() {
@@ -118,8 +140,44 @@ function selfTest() {
     );
     process.exit(1);
   }
+
+  const split = {
+    import: { types: './dist/index.d.ts', default: './dist/index.js' },
+    require: { types: './dist/index.d.cts', default: './dist/index.cjs' },
+  };
+  const shared = {
+    types: './dist/index.d.ts',
+    import: './dist/index.js',
+    require: './dist/index.cjs',
+  };
+  writeFileSync(
+    join(good, 'package.json'),
+    JSON.stringify({
+      name: 'good',
+      type: 'module',
+      exports: { '.': split, './package.json': './package.json' },
+    }),
+  );
+  writeFileSync(
+    join(bad, 'package.json'),
+    JSON.stringify({
+      name: 'bad',
+      type: 'module',
+      exports: { '.': shared },
+      imports: { '#runtime': { worker: shared, ...split } },
+    }),
+  );
+  const sharedTypes = JSON.stringify(findSharedRequireTypes(root));
+  const expectedShared = [
+    { pkg: 'bad', entry: '.' },
+    { pkg: 'bad', entry: '#runtime' },
+  ];
+  if (sharedTypes !== JSON.stringify(expectedShared)) {
+    console.error('self-test failed: shared require types', sharedTypes);
+    process.exit(1);
+  }
   console.log(
-    'self-test passed: one broken subpath found, the sound one ignored.',
+    'self-test passed: broken subpath and shared require types found, the sound ones ignored.',
   );
 }
 
@@ -142,6 +200,16 @@ if (invokedDirectly) {
       console.error(
         '\nEach one throws ERR_MODULE_NOT_FOUND on import. Add the entry to the' +
           " package's tsdown config, or drop it from the exports map.",
+      );
+      process.exit(1);
+    }
+    const shared = findSharedRequireTypes(root);
+    if (shared.length > 0) {
+      console.error('Entry points whose `require` uses ESM types:\n');
+      for (const { pkg, entry } of shared) console.error(`  ${pkg} "${entry}"`);
+      console.error(
+        '\nCommonJS TypeScript projects fail on these with TS1479. Give `import`' +
+          ' and `require` their own `types`, `.d.ts` and `.d.cts`.',
       );
       process.exit(1);
     }

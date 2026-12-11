@@ -9,60 +9,115 @@
   },
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./server": {
-      "types": "./dist/server/index.d.ts",
-      "import": "./dist/server/index.js",
-      "require": "./dist/server/index.cjs"
+      "import": {
+        "types": "./dist/server/index.d.ts",
+        "default": "./dist/server/index.js"
+      },
+      "require": {
+        "types": "./dist/server/index.d.cts",
+        "default": "./dist/server/index.cjs"
+      }
     },
     "./exporter": {
-      "types": "./dist/server/exporter.d.ts",
-      "import": "./dist/server/exporter.js",
-      "require": "./dist/server/exporter.cjs"
+      "import": {
+        "types": "./dist/server/exporter.d.ts",
+        "default": "./dist/server/exporter.js"
+      },
+      "require": {
+        "types": "./dist/server/exporter.d.cts",
+        "default": "./dist/server/exporter.cjs"
+      }
     },
     "./genai": {
-      "types": "./dist/genai/index.d.ts",
-      "import": "./dist/genai/index.js",
-      "require": "./dist/genai/index.cjs"
+      "import": {
+        "types": "./dist/genai/index.d.ts",
+        "default": "./dist/genai/index.js"
+      },
+      "require": {
+        "types": "./dist/genai/index.d.cts",
+        "default": "./dist/genai/index.cjs"
+      }
     },
     "./query": {
-      "types": "./dist/query/index.d.ts",
-      "import": "./dist/query/index.js",
-      "require": "./dist/query/index.cjs"
+      "import": {
+        "types": "./dist/query/index.d.ts",
+        "default": "./dist/query/index.js"
+      },
+      "require": {
+        "types": "./dist/query/index.d.cts",
+        "default": "./dist/query/index.cjs"
+      }
     },
     "./wire": {
-      "types": "./dist/wire/index.d.ts",
-      "import": "./dist/wire/index.js",
-      "require": "./dist/wire/index.cjs"
+      "import": {
+        "types": "./dist/wire/index.d.ts",
+        "default": "./dist/wire/index.js"
+      },
+      "require": {
+        "types": "./dist/wire/index.d.cts",
+        "default": "./dist/wire/index.cjs"
+      }
     },
     "./issues": {
-      "types": "./dist/issues/index.d.ts",
-      "import": "./dist/issues/index.js",
-      "require": "./dist/issues/index.cjs"
+      "import": {
+        "types": "./dist/issues/index.d.ts",
+        "default": "./dist/issues/index.js"
+      },
+      "require": {
+        "types": "./dist/issues/index.d.cts",
+        "default": "./dist/issues/index.cjs"
+      }
     },
     "./mcp-app/trace": "./dist/mcp-app-trace.global.js",
     "./testing": {
-      "types": "./dist/testing/index.d.ts",
-      "import": "./dist/testing/index.js",
-      "require": "./dist/testing/index.cjs"
+      "import": {
+        "types": "./dist/testing/index.d.ts",
+        "default": "./dist/testing/index.js"
+      },
+      "require": {
+        "types": "./dist/testing/index.d.cts",
+        "default": "./dist/testing/index.cjs"
+      }
     },
     "./otlp-proto": {
-      "types": "./dist/server/otlp-proto.d.ts",
-      "import": "./dist/server/otlp-proto.js",
-      "require": "./dist/server/otlp-proto.cjs"
+      "import": {
+        "types": "./dist/server/otlp-proto.d.ts",
+        "default": "./dist/server/otlp-proto.js"
+      },
+      "require": {
+        "types": "./dist/server/otlp-proto.d.cts",
+        "default": "./dist/server/otlp-proto.cjs"
+      }
     },
     "./sourcemaps": {
-      "types": "./dist/server/sourcemap.d.ts",
-      "import": "./dist/server/sourcemap.js",
-      "require": "./dist/server/sourcemap.cjs"
+      "import": {
+        "types": "./dist/server/sourcemap.d.ts",
+        "default": "./dist/server/sourcemap.js"
+      },
+      "require": {
+        "types": "./dist/server/sourcemap.d.cts",
+        "default": "./dist/server/sourcemap.cjs"
+      }
     },
     "./feature-flags": {
-      "types": "./dist/feature-flags/index.d.ts",
-      "import": "./dist/feature-flags/index.js",
-      "require": "./dist/feature-flags/index.cjs"
+      "import": {
+        "types": "./dist/feature-flags/index.d.ts",
+        "default": "./dist/feature-flags/index.js"
+      },
+      "require": {
+        "types": "./dist/feature-flags/index.d.cts",
+        "default": "./dist/feature-flags/index.cjs"
+      }
     }
   },
   "main": "./dist/index.js",

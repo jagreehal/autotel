@@ -8,49 +8,94 @@
   "sideEffects": false,
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./honeycomb": {
-      "types": "./dist/honeycomb.d.ts",
-      "import": "./dist/honeycomb.js",
-      "require": "./dist/honeycomb.cjs"
+      "import": {
+        "types": "./dist/honeycomb.d.ts",
+        "default": "./dist/honeycomb.js"
+      },
+      "require": {
+        "types": "./dist/honeycomb.d.cts",
+        "default": "./dist/honeycomb.cjs"
+      }
     },
     "./datadog": {
-      "types": "./dist/datadog.d.ts",
-      "import": "./dist/datadog.js",
-      "require": "./dist/datadog.cjs"
+      "import": {
+        "types": "./dist/datadog.d.ts",
+        "default": "./dist/datadog.js"
+      },
+      "require": {
+        "types": "./dist/datadog.d.cts",
+        "default": "./dist/datadog.cjs"
+      }
     },
     "./google-cloud": {
-      "types": "./dist/google-cloud.d.ts",
-      "import": "./dist/google-cloud.js",
-      "require": "./dist/google-cloud.cjs"
+      "import": {
+        "types": "./dist/google-cloud.d.ts",
+        "default": "./dist/google-cloud.js"
+      },
+      "require": {
+        "types": "./dist/google-cloud.d.cts",
+        "default": "./dist/google-cloud.cjs"
+      }
     },
     "./grafana": {
-      "types": "./dist/grafana.d.ts",
-      "import": "./dist/grafana.js",
-      "require": "./dist/grafana.cjs"
+      "import": {
+        "types": "./dist/grafana.d.ts",
+        "default": "./dist/grafana.js"
+      },
+      "require": {
+        "types": "./dist/grafana.d.cts",
+        "default": "./dist/grafana.cjs"
+      }
     },
     "./logfire": {
-      "types": "./dist/logfire.d.ts",
-      "import": "./dist/logfire.js",
-      "require": "./dist/logfire.cjs"
+      "import": {
+        "types": "./dist/logfire.d.ts",
+        "default": "./dist/logfire.js"
+      },
+      "require": {
+        "types": "./dist/logfire.d.cts",
+        "default": "./dist/logfire.cjs"
+      }
     },
     "./langfuse": {
-      "types": "./dist/langfuse.d.ts",
-      "import": "./dist/langfuse.js",
-      "require": "./dist/langfuse.cjs"
+      "import": {
+        "types": "./dist/langfuse.d.ts",
+        "default": "./dist/langfuse.js"
+      },
+      "require": {
+        "types": "./dist/langfuse.d.cts",
+        "default": "./dist/langfuse.cjs"
+      }
     },
     "./posthog": {
-      "types": "./dist/posthog.d.ts",
-      "import": "./dist/posthog.js",
-      "require": "./dist/posthog.cjs"
+      "import": {
+        "types": "./dist/posthog.d.ts",
+        "default": "./dist/posthog.js"
+      },
+      "require": {
+        "types": "./dist/posthog.d.cts",
+        "default": "./dist/posthog.cjs"
+      }
     },
     "./relay": {
-      "types": "./dist/relay.d.ts",
-      "import": "./dist/relay.js",
-      "require": "./dist/relay.cjs"
+      "import": {
+        "types": "./dist/relay.d.ts",
+        "default": "./dist/relay.js"
+      },
+      "require": {
+        "types": "./dist/relay.d.cts",
+        "default": "./dist/relay.cjs"
+      }
     }
   },
   "files": [

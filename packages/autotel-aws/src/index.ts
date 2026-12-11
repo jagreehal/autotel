@@ -16,7 +16,7 @@
  * import { wrapHandler } from 'autotel-aws/lambda';
  * import { instrumentSDK } from 'autotel-aws/sdk';
  *
- * init({ service: 'my-service', autoDetectResources: true });
+ * await init({ service: 'my-service', autoDetectResources: true });
  *
  * const s3 = instrumentSDK(new S3Client({}));
  *
@@ -51,68 +51,80 @@ export * from './kinesis';
 export * from './step-functions';
 export * from './xray';
 
+type ResourceDetectors = NonNullable<
+  import('autotel').AutotelConfig['resourceDetectors']
+>;
+
 /**
  * Initialize autotel-aws with AWS resource detection
+ *
+ * `autoDetectResources` uses `@opentelemetry/resource-detector-aws` in place of
+ * autotel's default detectors.
  *
  * @example
  * ```typescript
  * import { init } from 'autotel-aws';
- * import { init as autotelInit } from 'autotel';
  *
- * const detectors = getAWSResourceDetectors();
- * autotelInit({
- *   service: 'my-service',
- *   resourceDetectors: detectors,
- * });
+ * await init({ service: 'my-service', autoDetectResources: true });
  * ```
  */
 export async function init(
   config: import('./config').AWSInitConfig,
 ): Promise<void> {
   const { init: autotelInit } = await import('autotel');
+  const detect = config.autoDetectResources;
 
   autotelInit({
     service: config.service,
     endpoint: config.endpoint,
+    headers: config.headers,
     resourceAttributes: {
       'cloud.provider': 'aws',
       'cloud.region': config.region || process.env.AWS_REGION || '',
       ...config.resourceAttributes,
     },
-    // Note: autotel's init() doesn't directly accept resourceDetectors
-    // AWS resource detection is handled automatically by autotel if
-    // @opentelemetry/resource-detector-aws is installed
-    // Users can call getAWSResourceDetectors() separately if needed
+    ...(detect && {
+      resourceDetectors: await getAWSResourceDetectors(
+        detect === true ? {} : detect,
+      ),
+    }),
   });
 }
 
 /**
- * Get AWS resource detectors
+ * Get AWS resource detectors for EC2, ECS, EKS and Lambda, all on by default.
+ * In Lambda, pass `{ ec2: false, ecs: false, eks: false }` to skip the EC2
+ * metadata request.
  *
- * Returns resource detectors for EC2, ECS, EKS, and Lambda
- * Uses @opentelemetry/resource-detector-aws if available
+ * Install `@opentelemetry/resource-detector-aws` to use them; without it this
+ * warns and returns an empty list.
  *
  * @example
  * ```typescript
+ * import { init } from 'autotel';
  * import { getAWSResourceDetectors } from 'autotel-aws';
- * const detectors = await getAWSResourceDetectors();
- * // Use detectors with your OpenTelemetry SDK configuration
+ *
+ * init({
+ *   service: 'my-service',
+ *   resourceDetectors: await getAWSResourceDetectors(),
+ * });
  * ```
  */
-export async function getAWSResourceDetectors(): Promise<unknown[]> {
+export async function getAWSResourceDetectors(
+  enabled: import('./config').AWSResourceDetectorConfig = {},
+): Promise<ResourceDetectors> {
   try {
-    // Use dynamic import to handle optional dependency
-    // @ts-expect-error - Optional peer dependency, may not be installed
-    const awsDetectors = await import('@opentelemetry/resource-detector-aws');
+    const aws = await import('@opentelemetry/resource-detector-aws');
     return [
-      awsDetectors.awsEc2Detector,
-      awsDetectors.awsEcsDetector,
-      awsDetectors.awsEksDetector,
-      // Note: awsLambdaDetector may not exist in the package
-      // Lambda metadata is typically extracted from environment variables
+      ...(enabled.ec2 === false ? [] : [aws.awsEc2Detector]),
+      ...(enabled.ecs === false ? [] : [aws.awsEcsDetector]),
+      ...(enabled.eks === false ? [] : [aws.awsEksDetector]),
+      ...(enabled.lambda === false ? [] : [aws.awsLambdaDetector]),
     ];
   } catch {
-    // Package not installed, return empty array
+    console.warn(
+      '[autotel] AWS resource detection needs @opentelemetry/resource-detector-aws. Install it to add function, task and instance details to your telemetry.',
+    );
     return [];
   }
 }

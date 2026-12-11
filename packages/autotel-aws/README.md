@@ -84,6 +84,21 @@ export const handler = async (event, context) => {
 
 > **Note:** The auto-import must be at the top of your file to ensure instrumentation is set up before any AWS SDK clients are created.
 
+### AWS Resource Detection
+
+Install `@opentelemetry/resource-detector-aws` and set `autoDetectResources` to add EC2, ECS, EKS and Lambda attributes such as `faas.name` to your telemetry:
+
+```typescript
+import { init } from 'autotel-aws';
+
+await init({
+  service: 'my-lambda',
+  autoDetectResources: { ec2: false, ecs: false, eks: false },
+});
+```
+
+Pass `true` to run all four detectors. To call `init()` from `autotel`, pass `resourceDetectors: await getAWSResourceDetectors()`, which takes the same switches.
+
 ### AWS SDK Auto-Instrumentation
 
 ```typescript
@@ -397,6 +412,19 @@ export const handler = withDurableExecution(
 - **`durableFlush()`** flushes autotel at the end of each invocation, before Lambda freezes the environment. It covers everything autotel holds: events, spans, logs and metrics. The SDK awaits the two plugins' end-of-invocation hooks together, so their order in `plugins` does not matter.
 - **`autotelContextExtractor`** keeps the trace and parent from Lambda's X-Ray header and lets autotel's sampler decide. Lambda sends `Sampled=0` unless X-Ray active tracing is on.
 
+**Function and workflow names.** Add `awsLambdaDetector` from `@opentelemetry/resource-detector-aws` to put `faas.name`, `faas.version`, `faas.instance` and `aws.log.group.names` on your spans. Set `workflowSpanName` to name the workflow span:
+
+```typescript
+import { awsLambdaDetector } from '@opentelemetry/resource-detector-aws';
+
+init({ service: 'orders', resourceDetectors: [awsLambdaDetector] });
+
+createOtelPluginFactory({
+  contextExtractor: autotelContextExtractor,
+  workflowSpanName: 'place-order',
+});
+```
+
 Spans you create inside a step (`span()`, `trace()`, instrumented clients) nest under its attempt span. `createOtelPluginFactory({ mode: 'invocation', ... })` selects AWS's invocation view and works the same way. Register one view only: loading another through `DURABLE_EXECUTION_PLUGINS` as well fails validation.
 
 **Sampling.** AWS's plugin installs its ID generator and sampler on autotel's tracer, so a durable execution keeps one trace across invocations. A resumed execution asks the sampler again in each invocation, so use a policy that decides by trace ID (the default, or `traceidratio`). A tail-sampling preset such as `sampling: 'production'` decides per invocation and can keep only part of an execution.
@@ -502,6 +530,17 @@ As of late 2025 / early 2026, CloudWatch accepts OTLP/HTTP directly. No collecto
 | Metrics | `https://monitoring.<region>.amazonaws.com/v1/metrics` | CloudWatch Metrics (PromQL-queryable)            |
 
 `autotel-aws/cloudwatch` ships SpanExporter / LogRecordExporter / PushMetricExporter implementations that serialize OTLP/JSON, sign with SigV4, and POST via `globalThis.fetch`. Usable directly from a Lambda or any Node 18+ runtime, no sidecar.
+
+### Enable Transaction Search once per account and region
+
+Point X-Ray's trace segment destination at CloudWatch Logs before you export traces. The setting covers storage and billing for all traces in the account and region, so agree it with the teams who use X-Ray there. First give CloudWatch Logs a resource policy that lets `xray.amazonaws.com` write to `aws/spans` and `/aws/application-signals/data`, as the [AWS guide](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Enable-TransactionSearch.html) shows.
+
+```bash
+aws xray get-trace-segment-destination   # expect "CloudWatchLogs"
+aws xray update-trace-segment-destination --destination CloudWatchLogs
+```
+
+The exporters warn once in the console when CloudWatch rejects an export.
 
 ### Install the optional peers
 
