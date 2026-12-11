@@ -335,7 +335,8 @@ no route matches keeps its path.
   client's error, so the span's status stays unset.
 - `http.request.header.<name>` for each header in `captureHeaders`
 - `tanstack.request.aborted`: `true` when the client closed the connection
-  before the response finished. autotel records no error for it.
+  before the response finished. autotel records no error for it and leaves the
+  span's status unset.
 
 The span's kind is `SERVER`, so backends that look for incoming requests by
 kind find it.

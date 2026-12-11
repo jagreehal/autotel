@@ -363,14 +363,19 @@ function finalizeThrownSpan(
 
   try {
     if (!failed) {
-      callCounter?.add(1, { operation: spanName, status: 'success' });
-      durationHistogram?.record(duration, {
-        operation: spanName,
-        status: 'success',
-      });
-      span.setStatus({ code: SpanStatusCode.OK });
-      span.setAttributes({ ...baseAttributes, 'operation.success': true });
-      handleTailSampling(true, duration);
+      // Keep a status the code chose, such as UNSET for a cancelled request.
+      // An explicit ERROR decides the outcome, as on the return path.
+      const explicitStatus = explicitSpanStatus(span);
+      const success = explicitStatus !== SpanStatusCode.ERROR;
+      const status = success ? 'success' : 'error';
+      callCounter?.add(1, { operation: spanName, status });
+      durationHistogram?.record(duration, { operation: spanName, status });
+      if (explicitStatus === undefined) {
+        span.setStatus({ code: SpanStatusCode.OK });
+      }
+      span.setAttributes({ ...baseAttributes, 'operation.success': success });
+      if (!success) span.setAttribute('error', true);
+      handleTailSampling(success, duration);
       return;
     }
 

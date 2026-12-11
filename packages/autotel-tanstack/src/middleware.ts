@@ -321,6 +321,8 @@ export function createTracingMiddleware<TContext = unknown>(
 
             if (isClientAbort(error, request)) {
               ctx.setAttribute(SPAN_ATTRIBUTES.TANSTACK_REQUEST_ABORTED, true);
+              // The client left before the request completed: UNSET keeps trace.run from marking it OK.
+              ctx.setStatus({ code: SpanStatusCode.UNSET });
               throw error;
             }
 
