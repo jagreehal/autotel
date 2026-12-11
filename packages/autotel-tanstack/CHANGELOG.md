@@ -1,5 +1,12 @@
 # autotel-tanstack
 
+## 4.0.6
+
+### Patch Changes
+
+- Updated dependencies [7fce0e6]
+  - autotel-adapters@3.1.22
+
 ## 4.0.5
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "autotel-drizzle",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "description": "OpenTelemetry instrumentation for Drizzle ORM",
   "type": "module",
   "main": "./dist/drizzle.js",
