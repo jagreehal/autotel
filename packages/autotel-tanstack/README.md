@@ -240,7 +240,7 @@ matches, in TanStack's own syntax, and keep their path when they match none:
 - `url.query` - Query string, without the `?`, with values masked (`token=REDACTED`)
 - `http.response.status_code` - Response status. A 5xx marks the span as an error; a 4xx leaves the status unset
 - `tanstack.request.duration_ms` - Request duration
-- `tanstack.request.aborted` - `true` when the client closed the connection before the response finished; autotel records no error for it
+- `tanstack.request.aborted` - `true` when the client closed the connection before the response finished; autotel records no error for it and leaves the span status unset
 
 Request spans have kind `SERVER`.
 

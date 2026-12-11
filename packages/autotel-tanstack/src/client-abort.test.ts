@@ -22,4 +22,17 @@ describe('isClientAbort', () => {
 
     expect(isClientAbort(upstreamFailure, request)).toBe(false);
   });
+
+  it("counts any AbortError after the client leaves as the client's, by policy", () => {
+    const controller = new AbortController();
+    const request = new Request('http://localhost/report', {
+      signal: controller.signal,
+    });
+    controller.abort();
+    // An unrelated operation's cancellation can't be told apart from one that
+    // honoured the request signal, so the fallback accepts both.
+    const unrelated = new DOMException('timer cancelled', 'AbortError');
+
+    expect(isClientAbort(unrelated, request)).toBe(true);
+  });
 });

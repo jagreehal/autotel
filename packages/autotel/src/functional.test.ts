@@ -364,6 +364,29 @@ describe('Functional API', () => {
       expect(span!.attributes.error).not.toBe(true);
     });
 
+    it('counts an explicit ERROR as a failure when a control-flow signal is thrown', async () => {
+      const collector = createTraceCollector();
+      const signal = { type: 'control-flow' };
+      const traced = traceOptionsFactory(
+        { name: 'factory.explicit-error.control-flow', isError: () => false },
+        (ctx: TraceContext) => async () => {
+          ctx.setStatus({ code: SpanStatusCode.ERROR, message: 'HTTP 502' });
+          throw signal;
+        },
+      );
+
+      await expect(traced()).rejects.toBe(signal);
+
+      const [span] = collector.getSpansByName(
+        'factory.explicit-error.control-flow',
+      );
+      expect(span!.status.code).toBe(SpanStatusCode.ERROR);
+      expect(span!.attributes).toMatchObject({
+        'operation.success': false,
+        error: true,
+      });
+    });
+
     it('counts a failure when isError itself throws', async () => {
       const collector = createTraceCollector();
       const original = new Error('original');

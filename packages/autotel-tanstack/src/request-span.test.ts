@@ -56,7 +56,7 @@ describe('request spans', () => {
     ).rejects.toBe(closed);
 
     const [span] = collector.getSpansByName('GET /report');
-    expect(span.status.code).not.toBe(SpanStatusCode.ERROR);
+    expect(span.status.code).toBe(SpanStatusCode.UNSET);
     expect(span.attributes['tanstack.request.aborted']).toBe(true);
     expect(span.attributes['exception.message']).toBeUndefined();
     expect(errorStore.getAllErrors()).toEqual([]);
@@ -78,7 +78,7 @@ describe('request spans', () => {
     ).rejects.toBe(reason);
 
     const [span] = collector.getSpansByName('GET /stream');
-    expect(span.status.code).not.toBe(SpanStatusCode.ERROR);
+    expect(span.status.code).toBe(SpanStatusCode.UNSET);
     expect(span.attributes['tanstack.request.aborted']).toBe(true);
   });
 
