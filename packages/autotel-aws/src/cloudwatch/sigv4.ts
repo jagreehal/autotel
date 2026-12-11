@@ -53,7 +53,7 @@ export async function signCloudWatchOtlpRequest(
   const parsed = new URL(input.url);
   const contentType = input.contentType ?? 'application/json';
 
-  const headers: Record<string, string> = {
+  const headers = {
     host: parsed.host,
     'content-type': contentType,
     ...(input.contentEncoding && { 'content-encoding': input.contentEncoding }),
@@ -77,22 +77,29 @@ export async function signCloudWatchOtlpRequest(
     body: input.body,
   });
 
-  return signed.headers as Record<string, string>;
+  return signed.headers;
 }
 
 async function resolveCredentials(
   source: AwsCredentialsProvider | undefined,
 ): Promise<AwsCredentialsLike> {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- tells the provider function from static credentials.
   if (typeof source === 'function') return source();
   if (source) return source;
   return loadDefaultCredentials();
 }
 
 async function loadDefaultCredentials(): Promise<AwsCredentialsLike> {
+  const { fromNodeProviderChain } = await loadCredentialProviders();
+  return fromNodeProviderChain()();
+}
+
+async function loadCredentialProviders(): Promise<
+  typeof import('@aws-sdk/credential-providers')
+> {
   try {
     // Optional peer dep — only required when caller doesn't pass credentials.
-    const mod = await import('@aws-sdk/credential-providers');
-    return await mod.fromNodeProviderChain()();
+    return await import('@aws-sdk/credential-providers');
   } catch (error) {
     throw new Error(
       'autotel-aws/cloudwatch: no credentials supplied and `@aws-sdk/credential-providers` is not installed. ' +

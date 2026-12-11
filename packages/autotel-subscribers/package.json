@@ -8,74 +8,144 @@
   "sideEffects": false,
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./mixpanel": {
-      "types": "./dist/mixpanel.d.ts",
-      "import": "./dist/mixpanel.js",
-      "require": "./dist/mixpanel.cjs"
+      "import": {
+        "types": "./dist/mixpanel.d.ts",
+        "default": "./dist/mixpanel.js"
+      },
+      "require": {
+        "types": "./dist/mixpanel.d.cts",
+        "default": "./dist/mixpanel.cjs"
+      }
     },
     "./segment": {
-      "types": "./dist/segment.d.ts",
-      "import": "./dist/segment.js",
-      "require": "./dist/segment.cjs"
+      "import": {
+        "types": "./dist/segment.d.ts",
+        "default": "./dist/segment.js"
+      },
+      "require": {
+        "types": "./dist/segment.d.cts",
+        "default": "./dist/segment.cjs"
+      }
     },
     "./amplitude": {
-      "types": "./dist/amplitude.d.ts",
-      "import": "./dist/amplitude.js",
-      "require": "./dist/amplitude.cjs"
+      "import": {
+        "types": "./dist/amplitude.d.ts",
+        "default": "./dist/amplitude.js"
+      },
+      "require": {
+        "types": "./dist/amplitude.d.cts",
+        "default": "./dist/amplitude.cjs"
+      }
     },
     "./webhook": {
-      "types": "./dist/webhook.d.ts",
-      "import": "./dist/webhook.js",
-      "require": "./dist/webhook.cjs"
+      "import": {
+        "types": "./dist/webhook.d.ts",
+        "default": "./dist/webhook.js"
+      },
+      "require": {
+        "types": "./dist/webhook.d.cts",
+        "default": "./dist/webhook.cjs"
+      }
     },
     "./slack": {
-      "types": "./dist/slack.d.ts",
-      "import": "./dist/slack.js",
-      "require": "./dist/slack.cjs"
+      "import": {
+        "types": "./dist/slack.d.ts",
+        "default": "./dist/slack.js"
+      },
+      "require": {
+        "types": "./dist/slack.d.cts",
+        "default": "./dist/slack.cjs"
+      }
     },
     "./security": {
-      "types": "./dist/security.d.ts",
-      "import": "./dist/security.js",
-      "require": "./dist/security.cjs"
+      "import": {
+        "types": "./dist/security.d.ts",
+        "default": "./dist/security.js"
+      },
+      "require": {
+        "types": "./dist/security.d.cts",
+        "default": "./dist/security.cjs"
+      }
     },
     "./factories": {
-      "types": "./dist/factories.d.ts",
-      "import": "./dist/factories.js",
-      "require": "./dist/factories.cjs"
+      "import": {
+        "types": "./dist/factories.d.ts",
+        "default": "./dist/factories.js"
+      },
+      "require": {
+        "types": "./dist/factories.d.cts",
+        "default": "./dist/factories.cjs"
+      }
     },
     "./middleware": {
-      "types": "./dist/middleware.d.ts",
-      "import": "./dist/middleware.js",
-      "require": "./dist/middleware.cjs"
+      "import": {
+        "types": "./dist/middleware.d.ts",
+        "default": "./dist/middleware.js"
+      },
+      "require": {
+        "types": "./dist/middleware.d.cts",
+        "default": "./dist/middleware.cjs"
+      }
     },
     "./architecture-snapshot": {
-      "types": "./dist/architecture-snapshot.d.ts",
-      "import": "./dist/architecture-snapshot.js",
-      "require": "./dist/architecture-snapshot.cjs"
+      "import": {
+        "types": "./dist/architecture-snapshot.d.ts",
+        "default": "./dist/architecture-snapshot.js"
+      },
+      "require": {
+        "types": "./dist/architecture-snapshot.d.cts",
+        "default": "./dist/architecture-snapshot.cjs"
+      }
     },
     "./file": {
-      "types": "./dist/file.d.ts",
-      "import": "./dist/file.js",
-      "require": "./dist/file.cjs"
+      "import": {
+        "types": "./dist/file.d.ts",
+        "default": "./dist/file.js"
+      },
+      "require": {
+        "types": "./dist/file.d.cts",
+        "default": "./dist/file.cjs"
+      }
     },
     "./testing": {
-      "types": "./dist/testing.d.ts",
-      "import": "./dist/testing.js",
-      "require": "./dist/testing.cjs"
+      "import": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "require": {
+        "types": "./dist/testing.d.cts",
+        "default": "./dist/testing.cjs"
+      }
     },
     "./loki": {
-      "types": "./dist/loki.d.ts",
-      "import": "./dist/loki.js",
-      "require": "./dist/loki.cjs"
+      "import": {
+        "types": "./dist/loki.d.ts",
+        "default": "./dist/loki.js"
+      },
+      "require": {
+        "types": "./dist/loki.d.cts",
+        "default": "./dist/loki.cjs"
+      }
     },
     "./posthog": {
-      "types": "./dist/posthog.d.ts",
-      "import": "./dist/posthog.js",
-      "require": "./dist/posthog.cjs"
+      "import": {
+        "types": "./dist/posthog.d.ts",
+        "default": "./dist/posthog.js"
+      },
+      "require": {
+        "types": "./dist/posthog.d.cts",
+        "default": "./dist/posthog.cjs"
+      }
     }
   },
   "files": [

@@ -7,19 +7,34 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./processor": {
-      "types": "./dist/processor.d.ts",
-      "import": "./dist/processor.js",
-      "require": "./dist/processor.cjs"
+      "import": {
+        "types": "./dist/processor.d.ts",
+        "default": "./dist/processor.js"
+      },
+      "require": {
+        "types": "./dist/processor.d.cts",
+        "default": "./dist/processor.cjs"
+      }
     },
     "./diff": {
-      "types": "./dist/diff.d.ts",
-      "import": "./dist/diff.js",
-      "require": "./dist/diff.cjs"
+      "import": {
+        "types": "./dist/diff.d.ts",
+        "default": "./dist/diff.js"
+      },
+      "require": {
+        "types": "./dist/diff.d.cts",
+        "default": "./dist/diff.cjs"
+      }
     }
   },
   "bin": {

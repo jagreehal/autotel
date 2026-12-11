@@ -19,10 +19,8 @@ import {
 } from '@opentelemetry/sdk-metrics';
 
 import { cloudWatchMetricsEndpoint } from './endpoints';
-import {
-  signCloudWatchOtlpRequest,
-  type AwsCredentialsProvider,
-} from './sigv4';
+import { createOtlpPost, failedExport, type OtlpPost } from './post';
+import type { AwsCredentialsProvider } from './sigv4';
 
 export interface CloudWatchMetricExporterConfig {
   region?: string;
@@ -42,11 +40,7 @@ const DEFAULT_TEMPORALITY: AggregationTemporalitySelector = (
 ) => AggregationTemporality.DELTA;
 
 export class CloudWatchMetricExporter implements PushMetricExporter {
-  private readonly region: string;
-  private readonly endpoint: string;
-  private readonly credentials?: AwsCredentialsProvider;
-  private readonly timeoutMs: number;
-  private readonly fetchImpl: typeof fetch;
+  private readonly post: OtlpPost;
   private readonly temporalitySelector: AggregationTemporalitySelector;
   private shutdownOnce = false;
 
@@ -57,18 +51,17 @@ export class CloudWatchMetricExporter implements PushMetricExporter {
         'CloudWatchMetricExporter: `region` is required (pass it explicitly or set AWS_REGION).',
       );
     }
-    this.region = region;
-    this.endpoint = config.endpoint ?? cloudWatchMetricsEndpoint({ region });
-    this.credentials = config.credentials;
-    this.timeoutMs = config.timeoutMs ?? 10_000;
-    this.fetchImpl = config.fetchImpl ?? globalThis.fetch;
     this.temporalitySelector =
       config.temporalitySelector ?? DEFAULT_TEMPORALITY;
-    if (typeof this.fetchImpl !== 'function') {
-      throw new TypeError(
-        'CloudWatchMetricExporter: global `fetch` is not available — pass `fetchImpl` explicitly.',
-      );
-    }
+    this.post = createOtlpPost({
+      exporterName: 'CloudWatchMetricExporter',
+      signal: 'metrics',
+      region,
+      endpoint: config.endpoint ?? cloudWatchMetricsEndpoint({ region }),
+      credentials: config.credentials,
+      timeoutMs: config.timeoutMs,
+      fetchImpl: config.fetchImpl,
+    });
   }
 
   export(
@@ -85,11 +78,7 @@ export class CloudWatchMetricExporter implements PushMetricExporter {
 
     this.sendBatch(metrics).then(
       () => resultCallback({ code: ExportResultCode.SUCCESS }),
-      (error: unknown) =>
-        resultCallback({
-          code: ExportResultCode.FAILED,
-          error: error instanceof Error ? error : new Error(String(error)),
-        }),
+      (error) => resultCallback(failedExport(error)),
     );
   }
 
@@ -111,43 +100,6 @@ export class CloudWatchMetricExporter implements PushMetricExporter {
       throw new Error('CloudWatchMetricExporter: serializer produced no body');
     }
 
-    const headers = await signCloudWatchOtlpRequest({
-      url: this.endpoint,
-      body,
-      region: this.region,
-      signal: 'metrics',
-      credentials: this.credentials,
-      contentType: 'application/json',
-    });
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-
-    let response: Response;
-    try {
-      response = await this.fetchImpl(this.endpoint, {
-        method: 'POST',
-        headers,
-        body,
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (!response.ok) {
-      const text = await safeReadText(response);
-      throw new Error(
-        `CloudWatchMetricExporter: HTTP ${response.status} ${response.statusText} ${text}`.trim(),
-      );
-    }
-  }
-}
-
-async function safeReadText(response: Response): Promise<string> {
-  try {
-    return await response.text();
-  } catch {
-    return '';
+    await this.post(body);
   }
 }

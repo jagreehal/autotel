@@ -8,61 +8,116 @@
   "sideEffects": false,
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./server": {
-      "types": "./dist/server.d.ts",
-      "import": "./dist/server.js",
-      "require": "./dist/server.cjs"
+      "import": {
+        "types": "./dist/server.d.ts",
+        "default": "./dist/server.js"
+      },
+      "require": {
+        "types": "./dist/server.d.cts",
+        "default": "./dist/server.cjs"
+      }
     },
     "./client": {
-      "types": "./dist/client.d.ts",
-      "import": "./dist/client.js",
-      "require": "./dist/client.cjs"
+      "import": {
+        "types": "./dist/client.d.ts",
+        "default": "./dist/client.js"
+      },
+      "require": {
+        "types": "./dist/client.d.cts",
+        "default": "./dist/client.cjs"
+      }
     },
     "./context": {
-      "types": "./dist/context.d.ts",
-      "import": "./dist/context.js",
-      "require": "./dist/context.cjs"
+      "import": {
+        "types": "./dist/context.d.ts",
+        "default": "./dist/context.js"
+      },
+      "require": {
+        "types": "./dist/context.d.cts",
+        "default": "./dist/context.cjs"
+      }
     },
     "./metrics": {
-      "types": "./dist/metrics.d.ts",
-      "import": "./dist/metrics.js",
-      "require": "./dist/metrics.cjs"
+      "import": {
+        "types": "./dist/metrics.d.ts",
+        "default": "./dist/metrics.js"
+      },
+      "require": {
+        "types": "./dist/metrics.d.cts",
+        "default": "./dist/metrics.cjs"
+      }
     },
     "./security": {
-      "types": "./dist/security.d.ts",
-      "import": "./dist/security.js",
-      "require": "./dist/security.cjs"
+      "import": {
+        "types": "./dist/security.d.ts",
+        "default": "./dist/security.js"
+      },
+      "require": {
+        "types": "./dist/security.d.cts",
+        "default": "./dist/security.cjs"
+      }
     },
     "./semantic-conventions": {
-      "types": "./dist/semantic-conventions.d.ts",
-      "import": "./dist/semantic-conventions.js",
-      "require": "./dist/semantic-conventions.cjs"
+      "import": {
+        "types": "./dist/semantic-conventions.d.ts",
+        "default": "./dist/semantic-conventions.js"
+      },
+      "require": {
+        "types": "./dist/semantic-conventions.d.cts",
+        "default": "./dist/semantic-conventions.cjs"
+      }
     }
   },
   "imports": {
     "#runtime": {
       "workerd": {
-        "types": "./dist/runtime.edge.d.ts",
-        "import": "./dist/runtime.edge.js",
-        "require": "./dist/runtime.edge.cjs"
+        "import": {
+          "types": "./dist/runtime.edge.d.ts",
+          "default": "./dist/runtime.edge.js"
+        },
+        "require": {
+          "types": "./dist/runtime.edge.d.cts",
+          "default": "./dist/runtime.edge.cjs"
+        }
       },
       "worker": {
-        "types": "./dist/runtime.edge.d.ts",
-        "import": "./dist/runtime.edge.js",
-        "require": "./dist/runtime.edge.cjs"
+        "import": {
+          "types": "./dist/runtime.edge.d.ts",
+          "default": "./dist/runtime.edge.js"
+        },
+        "require": {
+          "types": "./dist/runtime.edge.d.cts",
+          "default": "./dist/runtime.edge.cjs"
+        }
       },
       "browser": {
-        "types": "./dist/runtime.edge.d.ts",
-        "import": "./dist/runtime.edge.js",
-        "require": "./dist/runtime.edge.cjs"
+        "import": {
+          "types": "./dist/runtime.edge.d.ts",
+          "default": "./dist/runtime.edge.js"
+        },
+        "require": {
+          "types": "./dist/runtime.edge.d.cts",
+          "default": "./dist/runtime.edge.cjs"
+        }
       },
-      "types": "./dist/runtime.d.ts",
-      "import": "./dist/runtime.js",
-      "require": "./dist/runtime.cjs"
+      "import": {
+        "types": "./dist/runtime.d.ts",
+        "default": "./dist/runtime.js"
+      },
+      "require": {
+        "types": "./dist/runtime.d.cts",
+        "default": "./dist/runtime.cjs"
+      }
     }
   },
   "files": [

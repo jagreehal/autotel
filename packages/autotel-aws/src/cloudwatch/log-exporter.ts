@@ -19,10 +19,8 @@ import type {
 } from '@opentelemetry/sdk-logs';
 
 import { cloudWatchLogsEndpoint } from './endpoints';
-import {
-  signCloudWatchOtlpRequest,
-  type AwsCredentialsProvider,
-} from './sigv4';
+import { createOtlpPost, failedExport, type OtlpPost } from './post';
+import type { AwsCredentialsProvider } from './sigv4';
 
 export interface CloudWatchLogExporterConfig {
   region?: string;
@@ -48,14 +46,10 @@ export interface CloudWatchLogExporterConfig {
 }
 
 export class CloudWatchLogExporter implements LogRecordExporter {
-  private readonly region: string;
-  private readonly endpoint: string;
-  private readonly credentials?: AwsCredentialsProvider;
+  private readonly post: OtlpPost;
   private readonly logGroup: string;
   private readonly logStream: string;
   private readonly truncatableFields?: string;
-  private readonly timeoutMs: number;
-  private readonly fetchImpl: typeof fetch;
   private shutdownOnce = false;
 
   constructor(config: CloudWatchLogExporterConfig = {}) {
@@ -74,19 +68,18 @@ export class CloudWatchLogExporter implements LogRecordExporter {
           '(in Lambda they come from AWS_LAMBDA_LOG_GROUP_NAME / AWS_LAMBDA_LOG_STREAM_NAME).',
       );
     }
-    this.region = region;
-    this.endpoint = config.endpoint ?? cloudWatchLogsEndpoint({ region });
-    this.credentials = config.credentials;
     this.logGroup = logGroup;
     this.logStream = logStream;
     this.truncatableFields = config.truncatableFields;
-    this.timeoutMs = config.timeoutMs ?? 10_000;
-    this.fetchImpl = config.fetchImpl ?? globalThis.fetch;
-    if (typeof this.fetchImpl !== 'function') {
-      throw new TypeError(
-        'CloudWatchLogExporter: global `fetch` is not available — pass `fetchImpl` explicitly.',
-      );
-    }
+    this.post = createOtlpPost({
+      exporterName: 'CloudWatchLogExporter',
+      signal: 'logs',
+      region,
+      endpoint: config.endpoint ?? cloudWatchLogsEndpoint({ region }),
+      credentials: config.credentials,
+      timeoutMs: config.timeoutMs,
+      fetchImpl: config.fetchImpl,
+    });
   }
 
   export(
@@ -107,11 +100,7 @@ export class CloudWatchLogExporter implements LogRecordExporter {
 
     this.sendBatch(logs).then(
       () => resultCallback({ code: ExportResultCode.SUCCESS }),
-      (error: unknown) =>
-        resultCallback({
-          code: ExportResultCode.FAILED,
-          error: error instanceof Error ? error : new Error(String(error)),
-        }),
+      (error) => resultCallback(failedExport(error)),
     );
   }
 
@@ -127,52 +116,12 @@ export class CloudWatchLogExporter implements LogRecordExporter {
       throw new Error('CloudWatchLogExporter: serializer produced no body');
     }
 
-    const additionalHeaders: Record<string, string> = {
+    await this.post(body, {
       'x-aws-log-group': this.logGroup,
       'x-aws-log-stream': this.logStream,
-    };
-    if (this.truncatableFields) {
-      additionalHeaders['x-aws-truncatable-fields'] = this.truncatableFields;
-    }
-
-    const headers = await signCloudWatchOtlpRequest({
-      url: this.endpoint,
-      body,
-      region: this.region,
-      signal: 'logs',
-      credentials: this.credentials,
-      contentType: 'application/json',
-      additionalHeaders,
+      ...(this.truncatableFields && {
+        'x-aws-truncatable-fields': this.truncatableFields,
+      }),
     });
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-
-    let response: Response;
-    try {
-      response = await this.fetchImpl(this.endpoint, {
-        method: 'POST',
-        headers,
-        body,
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (!response.ok) {
-      const text = await safeReadText(response);
-      throw new Error(
-        `CloudWatchLogExporter: HTTP ${response.status} ${response.statusText} ${text}`.trim(),
-      );
-    }
-  }
-}
-
-async function safeReadText(response: Response): Promise<string> {
-  try {
-    return await response.text();
-  } catch {
-    return '';
   }
 }

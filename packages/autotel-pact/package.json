@@ -11,39 +11,74 @@
   ],
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./audit": {
-      "types": "./dist/audit.d.ts",
-      "import": "./dist/audit.js",
-      "require": "./dist/audit.cjs"
+      "import": {
+        "types": "./dist/audit.d.ts",
+        "default": "./dist/audit.js"
+      },
+      "require": {
+        "types": "./dist/audit.d.cts",
+        "default": "./dist/audit.cjs"
+      }
     },
     "./auto-wrap": {
-      "types": "./dist/auto-wrap.d.ts",
-      "import": "./dist/auto-wrap.js",
-      "require": "./dist/auto-wrap.cjs"
+      "import": {
+        "types": "./dist/auto-wrap.d.ts",
+        "default": "./dist/auto-wrap.js"
+      },
+      "require": {
+        "types": "./dist/auto-wrap.d.cts",
+        "default": "./dist/auto-wrap.cjs"
+      }
     },
     "./provider": {
-      "types": "./dist/provider.d.ts",
-      "import": "./dist/provider.js",
-      "require": "./dist/provider.cjs"
+      "import": {
+        "types": "./dist/provider.d.ts",
+        "default": "./dist/provider.js"
+      },
+      "require": {
+        "types": "./dist/provider.d.cts",
+        "default": "./dist/provider.cjs"
+      }
     },
     "./broker": {
-      "types": "./dist/broker.d.ts",
-      "import": "./dist/broker.js",
-      "require": "./dist/broker.cjs"
+      "import": {
+        "types": "./dist/broker.d.ts",
+        "default": "./dist/broker.js"
+      },
+      "require": {
+        "types": "./dist/broker.d.cts",
+        "default": "./dist/broker.cjs"
+      }
     },
     "./processor": {
-      "types": "./dist/processor.d.ts",
-      "import": "./dist/processor.js",
-      "require": "./dist/processor.cjs"
+      "import": {
+        "types": "./dist/processor.d.ts",
+        "default": "./dist/processor.js"
+      },
+      "require": {
+        "types": "./dist/processor.d.cts",
+        "default": "./dist/processor.cjs"
+      }
     },
     "./tag": {
-      "types": "./dist/tag.d.ts",
-      "import": "./dist/tag.js",
-      "require": "./dist/tag.cjs"
+      "import": {
+        "types": "./dist/tag.d.ts",
+        "default": "./dist/tag.js"
+      },
+      "require": {
+        "types": "./dist/tag.d.cts",
+        "default": "./dist/tag.cjs"
+      }
     },
     "./schemas/*.json": "./schemas/*.json"
   },

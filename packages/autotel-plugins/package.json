@@ -8,24 +8,44 @@
   "sideEffects": false,
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./bigquery": {
-      "types": "./dist/bigquery.d.ts",
-      "import": "./dist/bigquery.js",
-      "require": "./dist/bigquery.cjs"
+      "import": {
+        "types": "./dist/bigquery.d.ts",
+        "default": "./dist/bigquery.js"
+      },
+      "require": {
+        "types": "./dist/bigquery.d.cts",
+        "default": "./dist/bigquery.cjs"
+      }
     },
     "./kafka": {
-      "types": "./dist/kafka.d.ts",
-      "import": "./dist/kafka.js",
-      "require": "./dist/kafka.cjs"
+      "import": {
+        "types": "./dist/kafka.d.ts",
+        "default": "./dist/kafka.js"
+      },
+      "require": {
+        "types": "./dist/kafka.d.cts",
+        "default": "./dist/kafka.cjs"
+      }
     },
     "./rabbitmq": {
-      "types": "./dist/rabbitmq.d.ts",
-      "import": "./dist/rabbitmq.js",
-      "require": "./dist/rabbitmq.cjs"
+      "import": {
+        "types": "./dist/rabbitmq.d.ts",
+        "default": "./dist/rabbitmq.js"
+      },
+      "require": {
+        "types": "./dist/rabbitmq.d.cts",
+        "default": "./dist/rabbitmq.cjs"
+      }
     }
   },
   "files": [

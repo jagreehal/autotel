@@ -8,14 +8,24 @@
   "sideEffects": false,
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./ingest": {
-      "types": "./dist/ingest.d.ts",
-      "import": "./dist/ingest.js",
-      "require": "./dist/ingest.cjs"
+      "import": {
+        "types": "./dist/ingest.d.ts",
+        "default": "./dist/ingest.js"
+      },
+      "require": {
+        "types": "./dist/ingest.d.cts",
+        "default": "./dist/ingest.cjs"
+      }
     }
   },
   "files": [

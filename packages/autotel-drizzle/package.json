@@ -8,9 +8,14 @@
   "sideEffects": false,
   "exports": {
     ".": {
-      "types": "./dist/drizzle.d.ts",
-      "import": "./dist/drizzle.js",
-      "require": "./dist/drizzle.cjs"
+      "import": {
+        "types": "./dist/drizzle.d.ts",
+        "default": "./dist/drizzle.js"
+      },
+      "require": {
+        "types": "./dist/drizzle.d.cts",
+        "default": "./dist/drizzle.cjs"
+      }
     }
   },
   "files": [

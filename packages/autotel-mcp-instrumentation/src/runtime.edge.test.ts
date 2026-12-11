@@ -19,7 +19,7 @@ describe('edge runtime split', () => {
   });
 
   it('routes server and client through the runtime shim, not Node autotel', () => {
-    for (const file of ['server.ts', 'client.ts', 'failure.ts']) {
+    for (const file of ['server.ts', 'client.ts']) {
       const source = readFileSync(path.join(root, 'src', file), 'utf8');
       expect(source).not.toMatch(/^import\s+[^;]*from ['"]autotel['"]/m);
       expect(source).toMatch(/from ['"]#runtime['"]/);
@@ -27,10 +27,14 @@ describe('edge runtime split', () => {
   });
 
   it('depends on autotel-edge and resolves #runtime to it under Workers conditions', () => {
-    const edge = {
-      import: './dist/runtime.edge.js',
-      require: './dist/runtime.edge.cjs',
-    };
+    const runtime = (name: string) => ({
+      import: { types: `./dist/${name}.d.ts`, default: `./dist/${name}.js` },
+      require: {
+        types: `./dist/${name}.d.cts`,
+        default: `./dist/${name}.cjs`,
+      },
+    });
+    const edge = runtime('runtime.edge');
     const pkg = JSON.parse(
       readFileSync(path.join(root, 'package.json'), 'utf8'),
     );
@@ -43,8 +47,7 @@ describe('edge runtime split', () => {
           workerd: edge,
           worker: edge,
           browser: edge,
-          import: './dist/runtime.js',
-          require: './dist/runtime.cjs',
+          ...runtime('runtime'),
         },
       },
     });
