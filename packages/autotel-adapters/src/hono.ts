@@ -10,12 +10,16 @@ import {
 import type { FrameworkHandlerOptions } from './core';
 import { createUseLogger } from './core';
 import { createLoggerStorage } from './toolkit/storage';
+import { honoEndpointRoute, trackHonoRoute } from './hono-route';
 import {
   applyLoggerEnrichment,
   defineFrameworkIntegration,
 } from './toolkit/integration';
 
+export { honoEndpointRoute, trackHonoRoute } from './hono-route';
+
 export interface HonoWithAutotelOptions extends FrameworkHandlerOptions {
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- public hook: the app chooses which attributes to add.
   enrichRequest?: (c: Context) => Record<string, unknown> | undefined;
 }
 
@@ -29,7 +33,7 @@ const baseUseLogger = createUseLogger<Context>({
   enrich: enrichFromContext,
 });
 
-function enrichFromContext(c: Context): Record<string, unknown> {
+function enrichFromContext(c: Context) {
   return {
     'http.request.method': c.req.method,
     'url.full': c.req.url,
@@ -73,20 +77,13 @@ export function autotelMiddleware(options: HonoWithAutotelOptions = {}) {
         options.enrichRequest?.(c),
       );
 
-      /* The route template, read after routing. Hono gives middleware no way
-         to tell an endpoint from middleware: any method can register either.
-         `c.req.routeIndex` is the last handler that ran. A later match with a
-         concrete template is the endpoint a middleware answered for (an auth
-         401 in front of `/admin/users/:id`); a later wildcard is a fallback
-         that never ran (`get('*')` after `/users/:id`). Otherwise the handler
-         that ran names the route, and under `use('*')` alone it is `/*`. */
+      /* The route template, read after routing (honoEndpointRoute). Under
+         `use('*')` alone it is `/*`. */
+      trackHonoRoute(c);
       const matchedRoute = () => {
         const routes = routesOf(c);
-        const ran = c.req.routeIndex;
-        const endpoint = routes
-          ?.slice(ran + 1)
-          .findLast((route) => !route.path.endsWith('*'));
-        const path = (endpoint ?? routes?.[ran] ?? routes?.at(-1))?.path;
+        const path =
+          (routes && honoEndpointRoute(c, routes)) ?? routes?.at(-1)?.path;
         return !path || path === '*' ? '/*' : path;
       };
 
@@ -142,9 +139,12 @@ function routesOf(c: Context): RouterRoute[] | undefined {
       );
     }
   }
+  // Hono 4's deprecated getter belongs to the copy that built the request, so
+  // it still answers; Hono 5 removed it.
   try {
-    const routes = (c.req as { matchedRoutes?: unknown }).matchedRoutes;
-    return Array.isArray(routes) ? (routes as RouterRoute[]) : undefined;
+    // SAFETY: Hono 4 declares this getter; Hono 5's types dropped it, so it is read as optional.
+    const routes = (c.req as { matchedRoutes?: RouterRoute[] }).matchedRoutes;
+    return Array.isArray(routes) ? routes : undefined;
   } catch {
     return undefined;
   }

@@ -78,8 +78,8 @@ app.get('/chat', (c) => {
 });
 ```
 
-`autotelMiddleware()` sets `http.route` to the last matched route template and
-names the span `{METHOD} {route}`. A 5xx response ends the span with status
+`autotelMiddleware()` sets `http.route` the same way `otel()` does (see
+[Route names](#route-names)) and names the span `{METHOD} {route}`. A 5xx response ends the span with status
 ERROR and records the error Hono caught on `c.error`.
 
 A client that disconnects mid-stream still produces a snapshot, so an abandoned
@@ -89,32 +89,50 @@ so the client receives exactly what it would have without it.
 
 Pass `autoEmit: false` when you want to call `.emitNow()` yourself.
 
+## Route names
+
+Both middlewares name the route after routing, by the handler that answered.
+With `/users/me` registered before `/users/:id`, a request to `/users/me` reports
+`/users/me`. A handler that declares `next` counts as middleware: when an auth
+check answers 401, the route is the endpoint it guarded (`/users/:id`), so you
+can group refused requests by endpoint. A handler that takes only `c` is an
+endpoint, so leave `next` off endpoints. Nested `.route()` mounts and
+`@hono/zod-openapi` routes report their full template. To report a different
+name, such as an RPC operation, pass `getRoute`.
+
 ## Options
 
 The `otel()` middleware accepts options for customizing tracing behavior:
 
-| Option                   | Description                           |
-| ------------------------ | ------------------------------------- |
-| `tracer`                 | Custom tracer instance                |
-| `tracerProvider`         | Custom tracer provider                |
-| `meter`                  | Custom meter instance                 |
-| `spanNameFactory`        | Custom span name from request         |
-| `captureRequestHeaders`  | Headers to capture as span attributes |
-| `captureResponseHeaders` | Response headers to capture           |
-| `captureActiveRequests`  | Track active request gauge            |
-| `captureRequestDuration` | Track request duration histogram      |
-| `serviceName`            | Override service name                 |
-| `serviceVersion`         | Override service version              |
-| `disableTracing`         | Disable span creation (metrics only)  |
+| Option                   | Description                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------ |
+| `tracer`                 | Custom tracer instance                                                         |
+| `tracerProvider`         | Custom tracer provider                                                         |
+| `meter`                  | Custom meter instance                                                          |
+| `meterProvider`          | Custom meter provider                                                          |
+| `getRoute`               | Route to report in place of the pattern                                        |
+| `getUrlFull`             | Reduced `url.full`, such as without the query string; a throw or `''` omits it |
+| `spanNameFactory`        | Custom span name from request                                                  |
+| `captureRequestHeaders`  | Headers to capture as span attributes                                          |
+| `captureResponseHeaders` | Response headers to capture                                                    |
+| `captureActiveRequests`  | Track active request gauge                                                     |
+| `captureRequestDuration` | Track request duration histogram                                               |
+| `serviceName`            | Override service name                                                          |
+| `serviceVersion`         | Override service version                                                       |
+| `disableTracing`         | Disable span creation (metrics only)                                           |
 
 ## Span Attributes
 
 HTTP request spans include:
 
 - `http.request.method`: GET, POST, etc.
-- `url.path`: Request path
-- `http.response.status_code`: Response status
-- `http.request.duration_ms`: Request duration
+- `url.full`: Request URL, or what `getUrlFull` returns
+- `http.route`: Route template (see [Route names](#route-names))
+- `http.response.status_code`: Response status, left off when an error escapes the middleware
+- `error.type`: Exception class, or the status for a 5xx
+
+`http.server.request.duration` records the same method, route, status and
+`error.type`.
 
 ## Examples
 

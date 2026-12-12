@@ -395,35 +395,9 @@ events.trackEvent('page.viewed', { path: '/checkout' });
 - Events can be lost if adapter/network fails
 - No atomicity with database transactions
 
-### Transactional Outbox Pattern
+### When a message must arrive
 
-**For guaranteed delivery with atomicity**, use the separate [`autotel-outbox`](https://github.com/jagreehal/autotel/tree/main/packages/autotel-outbox) package.
-
-This provides:
-
-- Guaranteed delivery (retries on failure)
-- Atomicity with database state changes
-- Fan-out to multiple destinations
-- Requires database table + publisher worker
-- Adds latency (1+ minute delay)
-
-**Install:**
-
-```bash
-npm install autotel-outbox
-```
-
-**Usage:**
-
-```typescript
-import { OutboxEventSubscriber } from 'autotel-outbox';
-import { PostHogSubscriber } from 'autotel-posthog/subscriber';
-
-const outbox = new DrizzleD1OutboxStorage(env.DB);
-const events = new Event('checkout', {
-  subscribers: [new OutboxEventSubscriber(outbox, { aggregateType: 'Order' })],
-});
-```
+Subscribers are for analytics and internal channels, where losing an event costs little. A message a customer relies on, such as a receipt or a "your report was approved" notice, needs a transactional outbox: write the message in the same database transaction as the change it reports, and have a worker deliver it and retry until the receiver accepts it. autotel has no outbox package; use your database or queue.
 
 ---
 
@@ -728,8 +702,6 @@ import {
   MockWebhookServer,
   MockEventSubscriber,
 } from 'autotel-subscribers/testing';
-
-// For outbox pattern, see autotel-outbox package
 ```
 
 ---
@@ -740,7 +712,6 @@ import {
 - [Quickstart Template](./examples/quickstart-custom-subscriber.ts) - Copy-paste 20-line template
 - [Testing Guide](./docs/your-first-subscriber.md#test-your-adapter) - Validate your adapter works
 - [Middleware Guide](./docs/your-first-subscriber.md#add-superpowers-with-middleware) - Add retry, sampling, etc.
-- [Outbox Pattern](/packages/autotel-outbox/) - For transactional outbox pattern
 
 ---
 

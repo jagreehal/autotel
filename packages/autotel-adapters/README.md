@@ -63,7 +63,7 @@ export const GET = withAutotel(handler, {
 });
 ```
 
-Hono reads the last matched route after routing and records the error it caught on `c.error` for a 5xx. NestJS records `Controller.handler` as `code.function.name`.
+Hono names the route by the handler that answered. When middleware (a handler that declares `next`) answers first, such as an auth 401, the route is the endpoint behind it. `otel()` in `autotel-hono` uses the same rule through `honoEndpointRoute`. Hono records the error it caught on `c.error` for a 5xx. NestJS records `Controller.handler` as `code.function.name`.
 
 ## When to use `withAutotel` vs `useLogger` alone
 

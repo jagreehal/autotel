@@ -2,7 +2,7 @@
   "generatedAt": "2026-12-08T22:11:10.335Z",
   "sizes": {
     "autotel": 2393546,
-    "autotel-adapters": 172444,
+    "autotel-adapters": 181238,
     "autotel-agents": 208508,
     "autotel-audit": 81003,
     "autotel-aws": 478544,
@@ -22,7 +22,7 @@
     "autotel-effect": 55149,
     "autotel-eventcatalog": 283015,
     "autotel-genai": 1034642,
-    "autotel-hono": 22382,
+    "autotel-hono": 24964,
     "autotel-kafka": 159129,
     "autotel-langfuse": 41826,
     "autotel-map-express-zod-api": 17486,

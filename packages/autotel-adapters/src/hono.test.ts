@@ -141,7 +141,10 @@ describe('hono adapter', () => {
       '/admin/*',
       autotelMiddleware({ requestLoggerOptions: { onEmit } }),
     );
-    app.use('/admin/*', async (c) => c.text('no', 401));
+    app.use('/admin/*', async (c, next) => {
+      if (!c.req.header('authorization')) return c.text('no', 401);
+      await next();
+    });
     app.get('/admin/users/:id', (c) => c.text('ok'));
 
     await app.request('/users/42');
@@ -150,6 +153,48 @@ describe('hono adapter', () => {
     expect(onEmit.mock.calls[0]?.[0].context['http.route']).toBe('/users/:id');
     expect(onEmit.mock.calls[1]?.[0].context['http.route']).toBe(
       '/admin/users/:id',
+    );
+  });
+
+  // A one-argument handler can never pass a request on, so it answers every
+  // `/admin` request: it is the endpoint, whatever registered it. `use()` and
+  // `all()` register alike, and `all('/assets/*', (c) => …)` serving must name
+  // `/assets/*`, so this names its own path. Auth that lets requests through
+  // declares `next` and names the endpoint behind it (test above).
+  it('names a one-argument use() handler by its own path', async () => {
+    const onEmit = vi.fn();
+    const app = new Hono();
+    app.use('*', autotelMiddleware({ requestLoggerOptions: { onEmit } }));
+    app.use('/admin/*', async (c) => c.text('no', 401));
+    app.get('/admin/users/:id', (c) => c.text('ok'));
+
+    const response = await app.request('/admin/users/7');
+
+    expect(response.status).toBe(401);
+    expect(onEmit.mock.calls[0]?.[0].context['http.route']).toBe('/admin/*');
+  });
+
+  // Each mount into a sub-app with its own onError wraps the handler again.
+  it('names the endpoint that answered through nested sub-apps with onError', async () => {
+    const onEmit = vi.fn();
+    const users = new Hono()
+      .onError((_error, c) => c.text('users error', 500))
+      .get('/me', (c) => c.text('me'))
+      .get('/:id', (c) => c.text(c.req.param('id')));
+    const api = new Hono()
+      .onError((_error, c) => c.text('api error', 500))
+      .route('/users', users);
+    const app = new Hono();
+    app.use('*', autotelMiddleware({ requestLoggerOptions: { onEmit } }));
+    app.route('/api', api);
+    // Registered on the app itself, so not wrapped: an endpoint that never runs.
+    app.get('/api/users/:id', (c) => c.text('outer'));
+
+    const response = await app.request('/api/users/me');
+
+    expect(await response.text()).toBe('me');
+    expect(onEmit.mock.calls[0]?.[0].context['http.route']).toBe(
+      '/api/users/me',
     );
   });
 
@@ -213,6 +258,41 @@ describe('hono adapter', () => {
       '/api/users/:id',
     );
     expect(collector.expectSpan('GET /api/users/:id')).toBeDefined();
+  });
+
+  // Middleware declares `next`; an endpoint takes only `c`. Route-scoped auth
+  // that answers names the endpoint the request was for, not its own path.
+  it('names the endpoint when route-scoped auth answers first', async () => {
+    const collector = createTraceCollector();
+    const onEmit = vi.fn();
+    const app = new Hono();
+    app.use('*', autotelMiddleware({ requestLoggerOptions: { onEmit } }));
+    app.use('/users/:id', async (c, next) => {
+      if (!c.req.header('authorization')) return c.text('unauthorized', 401);
+      await next();
+    });
+    app.get('/users/me', (c) => c.text('profile'));
+
+    const response = await app.request('/users/me');
+
+    expect(response.status).toBe(401);
+    expect(onEmit.mock.calls[0]?.[0].context['http.route']).toBe('/users/me');
+    expect(collector.expectSpan('GET /users/me')).toBeDefined();
+  });
+
+  it('names the handler that answered when another concrete route also matches', async () => {
+    const collector = createTraceCollector();
+    const onEmit = vi.fn();
+    const app = new Hono();
+    app.use('*', autotelMiddleware({ requestLoggerOptions: { onEmit } }));
+    app.get('/users/me', (c) => c.text('profile'));
+    app.get('/users/:id', (c) => c.text('user'));
+
+    const response = await app.request('/users/me');
+
+    expect(await response.text()).toBe('profile');
+    expect(onEmit.mock.calls[0]?.[0].context['http.route']).toBe('/users/me');
+    expect(collector.expectSpan('GET /users/me')).toBeDefined();
   });
 
   it('marks the span ERROR on a 5xx, thrown or returned, and leaves a 4xx unset', async () => {

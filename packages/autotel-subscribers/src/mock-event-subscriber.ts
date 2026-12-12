@@ -42,36 +42,6 @@
  *   });
  * });
  * ```
- *
- * @example With Outbox Pattern
- * ```typescript
- * import { createPublisher } from 'autotel-outbox';
- * import { MockOutboxStorage } from 'autotel-outbox/testing';
- *
- * it('should broadcast events to all subscribers', async () => {
- *   const mockOutbox = new MockOutboxStorage();
- *   const mockSubscriber = new MockEventSubscriber();
- *
- *   // Add events to outbox
- *   await mockOutbox.writeEvent({
- *     id: '1',
- *     type: 'order.completed',
- *     aggregateId: 'ord_123',
- *     aggregateType: 'Order',
- *     payload: { amount: 99.99 },
- *     createdAt: new Date().toISOString(),
- *     publishedAt: null
- *   });
- *
- *   // Run publisher
- *   const publisher = createPublisher(mockOutbox, [mockSubscriber]);
- *   await publisher();
- *
- *   // Assert event was broadcast
- *   expect(mockSubscriber.events).toHaveLength(1);
- *   expect(mockSubscriber.events[0].name).toBe('order.completed');
- * });
- * ```
  */
 
 import type {
