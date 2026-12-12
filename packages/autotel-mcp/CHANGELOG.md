@@ -1,6 +1,8 @@
 # autotel-mcp
 
-## 2.0.1
+## 30.0.0
+
+The npm name `autotel-mcp` already holds versions 2.0.0 to 29.0.1 from its earlier history, so this release continues from 30.0.0. It contains the 2.0.0 and 2.0.1 changes below, which first reach npm here. `autotel-cli` depends on this version.
 
 ### Patch Changes
 
