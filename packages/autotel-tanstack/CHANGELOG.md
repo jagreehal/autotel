@@ -1,5 +1,14 @@
 # autotel-tanstack
 
+## 4.0.7
+
+### Patch Changes
+
+- 5ef7958: When `isError` accepts a thrown value, `trace` keeps a span status your code set. An explicit `ERROR` counts the call as failed in metrics, `operation.success` and tail sampling. autotel-tanstack leaves the request span `UNSET` when the client disconnects.
+- Updated dependencies [5ef7958]
+  - autotel@9.10.1
+  - autotel-adapters@3.1.23
+
 ## 4.0.6
 
 ### Patch Changes

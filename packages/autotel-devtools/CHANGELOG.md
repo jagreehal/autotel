@@ -1,5 +1,12 @@
 # autotel-devtools
 
+## 31.13.2
+
+### Patch Changes
+
+- Updated dependencies [5ef7958]
+  - autotel@9.10.1
+
 ## 31.13.1
 
 ### Patch Changes
