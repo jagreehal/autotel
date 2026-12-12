@@ -1,5 +1,12 @@
 # autotel-posthog
 
+## 15.0.5
+
+### Patch Changes
+
+- Updated dependencies [bad7bcd]
+  - autotel-subscribers@60.0.18
+
 ## 15.0.4
 
 ### Patch Changes
