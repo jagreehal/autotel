@@ -14,11 +14,13 @@ import {
 } from 'autotel';
 import type { MiddlewareHandler, Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
-import { routePath } from 'hono/route';
+import { matchedRoutes, routePath } from 'hono/route';
+import { honoEndpointRoute, trackHonoRoute } from 'autotel-adapters/hono';
 import {
   createRequestDurationTracker,
   createActiveRequestsTracker,
   type HttpMetricsConfig,
+  type Attributes,
 } from './metrics';
 
 const INSTRUMENTATION_SCOPE_NAME = 'autotel-hono';
@@ -48,6 +50,13 @@ export type OtelConfig = {
    * pattern; a throw is ignored.
    */
   getRoute?: (c: Context) => string | undefined;
+  /**
+   * The `url.full` to report in place of the request URL, e.g. one with the
+   * query string or path identifiers removed so tokens never reach the backend.
+   * Runs when the span starts, before routing. Return `undefined` to keep the
+   * request URL. A throw or `''` leaves `url.full` off, never the unredacted URL.
+   */
+  getUrlFull?: (c: Context) => string | undefined;
   captureRequestHeaders?: string[];
   captureResponseHeaders?: string[];
   captureActiveRequests?: boolean;
@@ -153,18 +162,25 @@ function onBodyEnd(c: Context, onEnd: (cause?: unknown) => void): boolean {
  * The matched route pattern, e.g. `/api/users/:id` for an app mounted with
  * `.route()` or a `@hono/zod-openapi` route.
  *
+ * The rule is autotel-adapters' `honoEndpointRoute`, shared with its Hono
+ * middleware so both name a request the same way.
+ *
  * `routePath()` reads the request through a Symbol private to one copy of
  * Hono, so it throws when the app was built with another copy (a duplicate in
- * `node_modules`, or a framework bundling its own). The deprecated getter
- * belongs to the copy that built the request, so it still answers; a broken
- * route attribute must never fail the request it describes.
+ * `node_modules`, or a framework bundling its own). Hono 4's deprecated
+ * `c.req.routePath` getter belongs to the copy that built the request, so it
+ * still answers there; Hono 5 removed it, and the route is left empty. Reading
+ * the route never fails the request.
  */
 function matchedRoute(c: Context): string {
   try {
-    return routePath(c);
+    return honoEndpointRoute(c, matchedRoutes(c)) ?? routePath(c);
   } catch {
     try {
-      return c.req.routePath;
+      // oxlint-disable-next-line anti-slop/no-reflect-get, anti-slop/no-runtime-typeof -- Hono 4's getter, absent from Hono 5's types; this decodes it.
+      const legacy: unknown = Reflect.get(c.req, 'routePath');
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- see above.
+      return typeof legacy === 'string' ? legacy : '';
     } catch {
       return '';
     }
@@ -209,10 +225,22 @@ export function otel(userConfig: OtelConfig = {}): MiddlewareHandler {
     }
     return matchedRoute(c);
   };
+  // Fails closed: a resolver that throws or returns '' leaves `url.full` off,
+  // since falling back would export the URL it was there to redact.
+  const urlFull = (c: Context): string | undefined => {
+    if (!config.getUrlFull) return c.req.url;
+    try {
+      const resolved = config.getUrlFull(c);
+      return resolved === undefined ? c.req.url : resolved || undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const spanName = (c: Context) =>
     config.spanNameFactory?.(c) ?? `${c.req.method} ${routeOf(c)}`;
 
   return createMiddleware(async (c, next) => {
+    trackHonoRoute(c);
     const method = c.req.method;
 
     const stableAttrs = {
@@ -230,33 +258,39 @@ export function otel(userConfig: OtelConfig = {}): MiddlewareHandler {
       const name = rawName.toLowerCase();
       if (config.requestHeaderSet.has(name)) {
         deferredRequestHeaderAttributes[httpRequestHeaderAttribute(name)] =
-          typeof value === 'string' ? value : (value[0] ?? '');
+          value;
       }
     }
 
-    const finalize = (span?: Span, thrown?: unknown) => {
+    // `escaped`: the throw left the middleware, so no response was built and
+    // `c.res` is still Hono's default, which says nothing about the client's.
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- a thrown value can be anything; errorType decodes it.
+    const finalize = (span?: Span, thrown?: unknown, escaped = false) => {
       // Hono catches a handler's throw and keeps it on `c.error`, so `next()`
       // resolves; only an error thrown past Hono arrives as `thrown`.
       const cause = thrown ?? c.error;
       // A throw Hono turned into a 4xx (an HTTPException) is the client's
       // error, which the HTTP conventions leave unmarked on a server.
-      const failure =
-        thrown === undefined && c.res.status < 500
+      const failure = escaped
+        ? (errorType(cause, c.res.status) ?? '_OTHER')
+        : thrown === undefined && c.res.status < 500
           ? undefined
           : errorType(cause, c.res.status);
       try {
         const status = c.res.status;
 
         if (span) {
-          for (const [name, value] of c.res.headers.entries()) {
-            const lower = name.toLowerCase();
-            if (config.responseHeaderSet.has(lower)) {
-              span.setAttribute(httpResponseHeaderAttribute(lower), value);
+          if (!escaped) {
+            for (const [name, value] of c.res.headers.entries()) {
+              const lower = name.toLowerCase();
+              if (config.responseHeaderSet.has(lower)) {
+                span.setAttribute(httpResponseHeaderAttribute(lower), value);
+              }
             }
+            span.setAttribute(HTTPAttributes.responseStatusCode, status);
           }
-          span.setAttribute(HTTPAttributes.responseStatusCode, status);
           if (failure) span.setAttribute(ERROR_TYPE, failure);
-          if (status >= 500) {
+          if (escaped || status >= 500) {
             span.setStatus({ code: SpanStatusCode.ERROR });
           }
           if (cause) {
@@ -282,12 +316,15 @@ export function otel(userConfig: OtelConfig = {}): MiddlewareHandler {
         span?.setAttribute(HTTPAttributes.route, route);
         span?.updateName(spanName(c));
         const durationSeconds = (now() - startTime) / 1000;
-        requestDuration.record(durationSeconds, {
+        const durationAttrs: Attributes = {
           ...stableAttrs,
           [HTTPAttributes.route]: route,
-          [HTTPAttributes.responseStatusCode]: c.res.status,
-          ...(failure ? { [ERROR_TYPE]: failure } : {}),
-        });
+        };
+        if (!escaped) {
+          durationAttrs[HTTPAttributes.responseStatusCode] = c.res.status;
+        }
+        if (failure) durationAttrs[ERROR_TYPE] = failure;
+        requestDuration.record(durationSeconds, durationAttrs);
       }
     };
 
@@ -297,23 +334,25 @@ export function otel(userConfig: OtelConfig = {}): MiddlewareHandler {
         if (onBodyEnd(c, (cause) => finalize(undefined, cause))) return;
         finalize();
       } catch (error) {
-        finalize(undefined, error);
+        finalize(undefined, error, true);
         throw error;
       }
       return;
     }
 
     const parent = propagation.extract(otelContext.active(), c.req.header());
+    const startAttributes: Attributes = {
+      ...stableAttrs,
+      [HTTPAttributes.route]: matchedRoute(c),
+    };
+    const reportedUrl = urlFull(c);
+    if (reportedUrl) startAttributes[URLAttributes.full] = reportedUrl;
     return tracer.startActiveSpan(
       spanName(c),
       {
         kind: SpanKind.SERVER,
         startTime: config.getTime?.(),
-        attributes: {
-          ...stableAttrs,
-          [URLAttributes.full]: c.req.url,
-          [HTTPAttributes.route]: matchedRoute(c),
-        },
+        attributes: startAttributes,
       },
       parent,
       async (span) => {
@@ -334,7 +373,7 @@ export function otel(userConfig: OtelConfig = {}): MiddlewareHandler {
           if (deferred) return;
           finalize(span);
         } catch (error) {
-          finalize(span, error);
+          finalize(span, error, true);
           throw error;
         } finally {
           if (!deferred) span.end(config.getTime?.());

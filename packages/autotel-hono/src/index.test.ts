@@ -1,3 +1,4 @@
+/* oxlint-disable anti-slop/no-chained-type-assertions, anti-slop/require-safety-comment-for-type-assertion, anti-slop/no-unknown-parameters -- Partial fakes of OTel's Tracer, Span and Meter and of a Hono context from another copy: each implements only the members the middleware reaches, as the SAFETY notes beside them say, so they are cast to the full interface. */
 import { describe, it, expect, vi } from 'vitest';
 import { Hono, type Context } from 'hono';
 import { stream, streamSSE } from 'hono/streaming';
@@ -280,11 +281,12 @@ describe('otel middleware', () => {
         throw 'string throw';
       });
 
-    // Hono surfaces the string throw via console.error; silence for the test.
+    // Hono 5 wraps a non-Error throw in an Error and answers 500 through
+    // onError, which logs it; silence that for the test.
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    await expect(
-      send(app, 'http://localhost/bad', { method: 'GET' }),
-    ).rejects.toBe('string throw');
+    const res = await send(app, 'http://localhost/bad', { method: 'GET' });
+    expect(res.status).toBe(500);
+    expect(baseSpan.recordException).toHaveBeenCalled();
     expect(baseSpan.end).toHaveBeenCalled();
     errSpy.mockRestore();
   });
@@ -401,6 +403,195 @@ describe('otel middleware', () => {
     );
     expect(recordCollector.durationRecords[0]!.attrs['http.route']).toBe(
       '/api/users/:id',
+    );
+  });
+
+  // An auth middleware that answers 401 is the last thing to run, so the pattern
+  // Hono reports is the middleware's own `/*`: every refused request would share
+  // one route. The router already matched the route the request was for.
+  it('reports the route a request matched when a middleware answers it first', async () => {
+    const { spanCollector, recordCollector } = createCollectors();
+    const tracer = createMockTracer(spanCollector);
+    const meter = createMockMeter(recordCollector);
+
+    const app = new Hono().basePath('/api');
+    app.use(otel({ tracer, meter }));
+    app.use(async (c, next) => {
+      if (!c.req.header('authorization')) return c.text('no', 401);
+      await next();
+    });
+    app.get('/users/:id', (c) => c.text(c.req.param('id')));
+
+    const res = await send(app, 'http://localhost/api/users/42');
+
+    expect(res.status).toBe(401);
+    expect(spanCollector.span.setAttribute).toHaveBeenCalledWith(
+      'http.route',
+      '/api/users/:id',
+    );
+    expect(spanCollector.span.updateName).toHaveBeenCalledWith(
+      'GET /api/users/:id',
+    );
+    expect(recordCollector.durationRecords[0]!.attrs['http.route']).toBe(
+      '/api/users/:id',
+    );
+  });
+
+  // Middleware declares `next`; an endpoint takes only `c`. Route-scoped auth
+  // that answers names the endpoint the request was for, not its own path.
+  it('names the endpoint when route-scoped auth answers first', async () => {
+    const { spanCollector, recordCollector } = createCollectors();
+    const app = new Hono();
+    app.use(
+      otel({
+        tracer: createMockTracer(spanCollector),
+        meter: createMockMeter(recordCollector),
+      }),
+    );
+    app.use('/users/:id', async (c, next) => {
+      if (!c.req.header('authorization')) return c.text('unauthorized', 401);
+      await next();
+    });
+    app.get('/users/me', (c) => c.text('profile'));
+
+    const response = await send(app, 'http://localhost/users/me');
+
+    expect(response.status).toBe(401);
+    expect(spanCollector.span.updateName).toHaveBeenCalledWith('GET /users/me');
+    expect(recordCollector.durationRecords[0]!.attrs['http.route']).toBe(
+      '/users/me',
+    );
+  });
+
+  // A sub-app with its own onError has its handlers wrapped as `(c, next)`;
+  // the endpoint behind the wrapper still reads as one.
+  it('names a sub-app endpoint behind auth when the sub-app has onError', async () => {
+    const { spanCollector, recordCollector } = createCollectors();
+    const api = new Hono()
+      .onError((_error, c) => c.text('api error', 500))
+      .get('/users/:id', (c) => c.text(c.req.param('id')));
+    const app = new Hono();
+    app.use(
+      otel({
+        tracer: createMockTracer(spanCollector),
+        meter: createMockMeter(recordCollector),
+      }),
+    );
+    app.use(async (c, next) => {
+      if (!c.req.header('authorization')) return c.text('no', 401);
+      await next();
+    });
+    app.route('/api', api);
+
+    const response = await send(app, 'http://localhost/api/users/42');
+
+    expect(response.status).toBe(401);
+    expect(recordCollector.durationRecords[0]!.attrs['http.route']).toBe(
+      '/api/users/:id',
+    );
+  });
+
+  // Each mount into a sub-app with its own onError wraps the handler again.
+  it('names the endpoint that answered through nested sub-apps with onError', async () => {
+    const { spanCollector, recordCollector } = createCollectors();
+    const users = new Hono()
+      .onError((_error, c) => c.text('users error', 500))
+      .get('/me', (c) => c.text('me'))
+      .get('/:id', (c) => c.text(c.req.param('id')));
+    const api = new Hono()
+      .onError((_error, c) => c.text('api error', 500))
+      .route('/users', users);
+    const app = new Hono();
+    app.use(
+      otel({
+        tracer: createMockTracer(spanCollector),
+        meter: createMockMeter(recordCollector),
+      }),
+    );
+    app.route('/api', api);
+    // Registered on the app itself, so not wrapped: an endpoint that never runs.
+    app.get('/api/users/:id', (c) => c.text('outer'));
+
+    const response = await send(app, 'http://localhost/api/users/me');
+
+    expect(await response.text()).toBe('me');
+    expect(recordCollector.durationRecords[0]!.attrs['http.route']).toBe(
+      '/api/users/me',
+    );
+  });
+
+  it('does not name a wildcard fallback that never ran', async () => {
+    const { spanCollector, recordCollector } = createCollectors();
+    const app = new Hono();
+    app.use(
+      otel({
+        tracer: createMockTracer(spanCollector),
+        meter: createMockMeter(recordCollector),
+      }),
+    );
+    app.get('/users/:id', (c) => c.text(c.req.param('id')));
+    app.get('*', (c) => c.text('fallback', 404));
+
+    await send(app, 'http://localhost/users/42');
+
+    expect(spanCollector.span.setAttribute).toHaveBeenCalledWith(
+      'http.route',
+      '/users/:id',
+    );
+  });
+
+  it('names an all-method wildcard endpoint that actually answers', async () => {
+    const { spanCollector } = createCollectors();
+    const app = new Hono()
+      .use(otel({ tracer: createMockTracer(spanCollector) }))
+      .all('/assets/*', (c) => c.text('asset'))
+      .get('/assets/:name', (c) => c.text('named asset'));
+
+    const response = await send(app, 'http://localhost/assets/logo');
+
+    expect(await response.text()).toBe('asset');
+    expect(spanCollector.span.updateName).toHaveBeenCalledWith('GET /assets/*');
+  });
+
+  it('names a wildcard endpoint that answers before a concrete match', async () => {
+    const { spanCollector, recordCollector } = createCollectors();
+    const app = new Hono();
+    app.use(
+      otel({
+        tracer: createMockTracer(spanCollector),
+        meter: createMockMeter(recordCollector),
+      }),
+    );
+    app.get('/assets/*', (c) => c.text('asset'));
+    app.get('/assets/:name', (c) => c.text('named asset'));
+
+    const response = await send(app, 'http://localhost/assets/logo');
+
+    expect(await response.text()).toBe('asset');
+    expect(spanCollector.span.updateName).toHaveBeenCalledWith('GET /assets/*');
+    expect(recordCollector.durationRecords[0]!.attrs['http.route']).toBe(
+      '/assets/*',
+    );
+  });
+
+  it('names the handler that answered when another concrete route also matches', async () => {
+    const { spanCollector, recordCollector } = createCollectors();
+    const app = new Hono();
+    app.use(
+      otel({
+        tracer: createMockTracer(spanCollector),
+        meter: createMockMeter(recordCollector),
+      }),
+    );
+    app.get('/users/me', (c) => c.text('profile'));
+    app.get('/users/:id', (c) => c.text('user'));
+
+    const response = await send(app, 'http://localhost/users/me');
+
+    expect(await response.text()).toBe('profile');
+    expect(spanCollector.span.updateName).toHaveBeenCalledWith('GET /users/me');
+    expect(recordCollector.durationRecords[0]!.attrs['http.route']).toBe(
+      '/users/me',
     );
   });
 
@@ -763,6 +954,98 @@ describe('otel middleware', () => {
 
     expect(recordCollector.activeAdds).toHaveLength(0);
     expect(recordCollector.durationRecords).toHaveLength(1);
+  });
+
+  it('uses getUrlFull for url.full, leaving it off when the resolver fails', async () => {
+    const reduced = createCollectors();
+    const app = new Hono()
+      .use(
+        otel({
+          tracer: createMockTracer(reduced.spanCollector),
+          getUrlFull: (c) => c.req.url.split('?')[0],
+        }),
+      )
+      .get('/hello', (c) => c.text('ok'));
+    await send(app, 'http://localhost/hello?token=secret');
+    expect(reduced.spanCollector.options).toMatchObject({
+      attributes: expect.objectContaining({
+        'url.full': 'http://localhost/hello',
+      }),
+    });
+
+    // Falling back to the request URL would export the token it was redacting.
+    for (const getUrlFull of [
+      () => '',
+      () => {
+        throw new Error('resolver failed');
+      },
+    ]) {
+      const failed = createCollectors();
+      const failedApp = new Hono()
+        .use(
+          otel({ tracer: createMockTracer(failed.spanCollector), getUrlFull }),
+        )
+        .get('/hello', (c) => c.text('ok'));
+      await send(failedApp, 'http://localhost/hello?token=secret');
+      expect(failed.spanCollector.options?.attributes).not.toHaveProperty(
+        'url.full',
+      );
+    }
+
+    const kept = createCollectors();
+    const keptApp = new Hono()
+      .use(
+        otel({
+          tracer: createMockTracer(kept.spanCollector),
+          // No `redact` query parameter: the resolver returns undefined.
+          getUrlFull: (c) => c.req.query('redact'),
+        }),
+      )
+      .get('/hello', (c) => c.text('ok'));
+    await send(keptApp, 'http://localhost/hello?q=1');
+    expect(kept.spanCollector.options).toMatchObject({
+      attributes: expect.objectContaining({
+        'url.full': 'http://localhost/hello?q=1',
+      }),
+    });
+  });
+
+  // No response was built when the error left the middleware, so `c.res` is
+  // Hono's default 200: reporting it would say the client got a success.
+  it('reports no status code when an error escapes the middleware', async () => {
+    const { spanCollector, recordCollector } = createCollectors();
+    const app = new Hono()
+      .use(
+        otel({
+          tracer: createMockTracer(spanCollector),
+          meter: createMockMeter(recordCollector),
+        }),
+      )
+      .get('/escape', () => {
+        throw new TypeError('boom');
+      })
+      .onError((error) => {
+        throw error;
+      });
+
+    await expect(app.request('http://localhost/escape')).rejects.toThrow(
+      'boom',
+    );
+
+    expect(spanCollector.span.setAttribute).not.toHaveBeenCalledWith(
+      'http.response.status_code',
+      expect.anything(),
+    );
+    expect(spanCollector.span.setAttribute).toHaveBeenCalledWith(
+      'error.type',
+      'TypeError',
+    );
+    expect(spanCollector.span.setStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 2 }), // SpanStatusCode.ERROR
+    );
+    const record = recordCollector.durationRecords[0]!;
+    expect(record.attrs).not.toHaveProperty('http.response.status_code');
+    expect(record.attrs['error.type']).toBe('TypeError');
   });
 
   it('records duration metric when handler throws', async () => {
