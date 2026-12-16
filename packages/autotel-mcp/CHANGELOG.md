@@ -1,5 +1,13 @@
 # autotel-mcp
 
+## 30.0.1
+
+### Patch Changes
+
+- a3a94a0: `createGlobalSetup()` now initializes autotel in every Playwright worker as well as the runner, so fixture spans reach your backend with a single `globalSetup` file. Workers receive the plain-data options (`service`, `endpoint`, `headers`, `resourceAttributes`, `sampling` and similar) and flush their spans when they finish. A worker that already ran `init()` keeps its own provider.
+
+  The autotel-mcp skill now covers reading traces from a running autotel-devtools receiver.
+
 ## 30.0.0
 
 The npm name `autotel-mcp` already holds versions 2.0.0 to 29.0.1 from its earlier history, so this release continues from 30.0.0. It contains the 2.0.0 and 2.0.1 changes below, which first reach npm here. `autotel-cli` depends on this version.
