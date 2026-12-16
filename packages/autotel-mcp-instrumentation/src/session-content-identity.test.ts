@@ -586,7 +586,7 @@ describe('client identity on stateless HTTP', () => {
       await mcp.connect(transport);
       await transport.handleRequest(req, res);
     });
-    await new Promise<void>((done) => server!.listen(0, done));
+    await new Promise<void>((done) => server!.listen(0, '127.0.0.1', done));
     // SAFETY: a server listening on a TCP port reports an AddressInfo; only a
     // pipe or socket path reports a string, and null means not listening.
     const { port } = server!.address() as AddressInfo;

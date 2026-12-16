@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+/* oxlint-disable anti-slop/no-unknown-returns, anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/no-chained-type-assertions, anti-slop/no-known-value-widening, anti-slop/require-safety-comment-for-type-assertion -- Hands the wrappers thenables, mixed bags and wrong arguments their public types refuse, and checks that what comes back is callable. */
 import type { Attributes } from '@opentelemetry/api';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
@@ -51,7 +52,7 @@ function traceOptionsFactory<Args extends unknown[], Return>(
   ) => Return;
 }
 import { createTraceCollector } from './testing';
-import { AlwaysSampler, NeverSampler } from './sampling';
+import { AlwaysSampler, NeverSampler, type Sampler } from './sampling';
 import { init } from './init';
 
 // The runtime ctx keeps deprecated OTel span methods (recordException/addEvent)
@@ -1490,6 +1491,22 @@ describe('Functional API', () => {
       for (const key of seen) {
         expect(typeof ctx[key as keyof TraceContext]).toBe('function');
       }
+    });
+
+    // The same alarm for the context a sampled-out call gets.
+    it('a sampled-out context has every method a live one exposes', async () => {
+      const methodsOf = (sampler: Sampler) =>
+        withTracing({ name: 'op', sampler })(
+          (live) => async () =>
+            Object.entries(live)
+              .filter(([, value]) => typeof value === 'function')
+              .map(([key]) => key)
+              .toSorted(),
+        )();
+
+      expect(await methodsOf(new NeverSampler())).toEqual(
+        await methodsOf(new AlwaysSampler()),
+      );
     });
 
     it('reports the methods it answers as present', () => {

@@ -72,7 +72,11 @@ import {
   readProperty,
   type UnknownRecord,
 } from './values.js';
-import { patchRequestHandlers, type RequestHandler } from './request-handlers';
+import {
+  handlerOwner,
+  patchRequestHandlers,
+  type RequestHandler,
+} from './request-handlers';
 
 type ResolvedConfig = ReturnType<typeof resolveConfig>;
 
@@ -407,12 +411,8 @@ export function traceEventsHandlers(
   server: unknown,
   config: ResolvedConfig,
 ): void {
-  const owner =
-    readProperty(server, '_requestHandlers') instanceof Map
-      ? server
-      : readProperty(server, 'server');
   patchRequestHandlers(
-    owner,
+    handlerOwner(server),
     EVENTS_REQUEST_METHODS,
     EVENTS_REQUEST_METHODS,
     (method, raw) => traceEventsRequest(method, raw, config),

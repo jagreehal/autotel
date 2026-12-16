@@ -111,6 +111,7 @@ export {
   requestCtx,
   getActiveTraceContext,
 } from './functional';
+export { flushRootTelemetry } from './functional-wrapper';
 export { forceKeep } from './force-keep';
 export { AUTOTEL_DEBUG_BAGGAGE_KEY } from './sampling';
 export { experiment } from './experiment';

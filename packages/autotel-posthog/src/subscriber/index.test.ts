@@ -1,3 +1,4 @@
+/* oxlint-disable anti-slop/no-module-mocking, anti-slop/no-chained-type-assertions, anti-slop/no-known-value-widening, anti-slop/no-unknown-parameters, anti-slop/require-safety-comment-for-type-assertion -- The subscriber constructs posthog-node itself from an apiKey, so that path is only testable with the module replaced; fakes carry just the methods each test calls. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PostHogSubscriber } from './index';
 import type { PostHog } from 'posthog-node';
@@ -165,6 +166,7 @@ describe('PostHogSubscriber', () => {
       expect(mockCapture).toHaveBeenCalledWith({
         distinctId: 'user-123',
         event: 'order.completed',
+        timestamp: expect.any(Date),
         properties: {
           userId: 'user-123',
           amount: 99.99,
@@ -188,6 +190,7 @@ describe('PostHogSubscriber', () => {
       expect(mockCapture).toHaveBeenCalledWith({
         distinctId: 'user-456',
         event: 'order.completed',
+        timestamp: expect.any(Date),
         properties: {
           user_id: 'user-456',
         },
@@ -209,6 +212,7 @@ describe('PostHogSubscriber', () => {
       expect(mockCapture).toHaveBeenCalledWith({
         distinctId: expect.stringMatching(/^[0-9a-f-]{36}$/),
         event: 'page.viewed',
+        timestamp: expect.any(Date),
         properties: { $process_person_profile: false },
       });
       // A shared fallback id would merge every userless event into one profile.
@@ -291,6 +295,7 @@ describe('PostHogSubscriber', () => {
       expect(mockCapture).toHaveBeenCalledWith({
         distinctId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
         event: 'transfer.failed',
+        timestamp: expect.any(Date),
         properties: {
           'session.id': '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
           errorType: 'ValidationError',
@@ -329,6 +334,7 @@ describe('PostHogSubscriber', () => {
       expect(mockCapture).toHaveBeenCalledWith({
         distinctId: 'user-123',
         event: 'feature.used',
+        timestamp: expect.any(Date),
         properties: {
           userId: 'user-123',
           groups: { company: 'acme-corp' },
@@ -655,6 +661,7 @@ describe('PostHogSubscriber', () => {
       expect(mockCapture).toHaveBeenCalledWith({
         distinctId: 'user-123',
         event: 'feature.used',
+        timestamp: expect.any(Date),
         properties: {
           userId: 'user-123',
           feature: 'events',

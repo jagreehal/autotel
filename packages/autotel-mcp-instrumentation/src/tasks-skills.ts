@@ -41,7 +41,11 @@ import {
   recordClientOperationDuration,
   recordServerOperationDuration,
 } from './metrics';
-import { patchRequestHandlers, type RequestHandler } from './request-handlers';
+import {
+  handlerOwner,
+  patchRequestHandlers,
+  type RequestHandler,
+} from './request-handlers';
 import {
   MCP_CLIENT_CAPABILITIES_META_KEY,
   MCP_METHODS,
@@ -395,12 +399,8 @@ export function traceExtensionHandlers(
   server: unknown,
   config: ResolvedConfig,
 ): void {
-  const owner =
-    readProperty(server, '_requestHandlers') instanceof Map
-      ? server
-      : readProperty(server, 'server');
   patchRequestHandlers(
-    owner,
+    handlerOwner(server),
     EXTENSION_REQUEST_METHODS,
     EXTENSION_REQUEST_METHODS,
     (method, raw): RequestHandler =>

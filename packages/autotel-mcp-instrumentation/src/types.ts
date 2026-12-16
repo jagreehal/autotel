@@ -161,6 +161,19 @@ export interface McpInstrumentationConfig {
   identify?: IdentifyFn;
 
   /**
+   * Send one event per request (tool calls, unknown tools, resource reads,
+   * prompts, listings and handshakes; see `MCP_CALL_EVENT`) to the
+   * `subscribers` given to `init()`, and as an OpenTelemetry log event over
+   * OTLP, whether or not the trace is sampled. Server only.
+   *
+   * `{ content: true }` adds tool arguments, results and failure text, after
+   * `redactPayload` / `redact`. Without it none of them is sent.
+   * `{ otel: false }` sends to subscribers only.
+   * @default false
+   */
+  trackCalls?: boolean | { content?: boolean; otel?: boolean };
+
+  /**
    * Enable metrics (operation duration histograms).
    * @default true
    */
@@ -331,6 +344,7 @@ export function resolveConfig(config?: McpInstrumentationConfig): Required<
 > & {
   redactPayload?: McpInstrumentationConfig['redactPayload'];
   redact?: McpInstrumentationConfig['redact'];
+  trackCalls: NonNullable<McpInstrumentationConfig['trackCalls']>;
   customAttributes?: McpInstrumentationConfig['customAttributes'];
   networkTransport?: string;
   sessionId?: string;
@@ -356,6 +370,7 @@ export function resolveConfig(config?: McpInstrumentationConfig): Required<
       config?.statelessClientIdentity ?? DEFAULT_CONFIG.statelessClientIdentity,
     redactPayload: config?.redactPayload,
     redact: config?.redact,
+    trackCalls: config?.trackCalls ?? DEFAULT_CONFIG.trackCalls,
     enableMetrics: config?.enableMetrics ?? DEFAULT_CONFIG.enableMetrics,
     captureDiscoveryOperations:
       config?.captureDiscoveryOperations ??
@@ -404,6 +419,7 @@ export const DEFAULT_CONFIG = {
   captureErrors: true,
   captureErrorMessages: false,
   statelessClientIdentity: true,
+  trackCalls: false,
   enableMetrics: true,
   captureDiscoveryOperations: true,
   captureToolAnnotations: true,

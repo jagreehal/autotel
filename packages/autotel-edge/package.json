@@ -18,7 +18,8 @@
     },
     "./events": {
       "types": "./dist/events.d.ts",
-      "import": "./dist/events.js"
+      "import": "./dist/events.js",
+      "default": "./dist/events.js"
     },
     "./logger": {
       "types": "./dist/logger.d.ts",

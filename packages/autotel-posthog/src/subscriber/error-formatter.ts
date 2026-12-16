@@ -58,6 +58,7 @@ export function formatExceptionForPostHog(
 }
 
 export function errorToExceptionList(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- a thrown value can be anything; this decodes it.
   input: unknown,
   redactor?: StringRedactor,
 ): ExceptionRecord[] {
@@ -99,7 +100,7 @@ export function errorToExceptionList(
   return records.toReversed();
 }
 
-function parseStackBasic(stack: string): StackFrame[] {
+export function parseStackBasic(stack: string): StackFrame[] {
   const lines = stack.split('\n');
   const frames: StackFrame[] = [];
   const re = /^\s*at\s+(?:(.+?)\s+\()?(.+?):(\d+):(\d+)\)?$/;

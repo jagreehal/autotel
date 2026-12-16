@@ -119,6 +119,14 @@ function getSubscriberName(subscriber: EventSubscriber): string {
 const shutDownSubscribers = new WeakSet<EventSubscriber>();
 
 /**
+ * How long shutdown() waits for a delivery someone else started, within the 2 s
+ * its caller (`flush()` in shutdown.ts) allows for everything.
+ */
+const SHUTDOWN_DELIVERY_MS = 1500;
+/** What all pauses before a retry may take together once shutdown() began. */
+const SHUTDOWN_PAUSE_MS = 1000;
+
+/**
  * Events queue with batching and backpressure
  *
  * Features:
@@ -135,6 +143,11 @@ export class EventQueue {
   private readonly subscribers: EventSubscriber[];
   private readonly rateLimiter: TokenBucketRateLimiter | null;
   private flushPromise: Promise<void> | null = null;
+  /** Batches taken off the queue and not yet delivered or given up on. */
+  private readonly sending = new Set<Promise<void>>();
+  /** Ends each pause before a retry early. */
+  private readonly retryPauses = new Set<() => void>();
+  private shutDownAt?: number;
   private isShuttingDown = false;
 
   // Metrics
@@ -450,7 +463,10 @@ export class EventQueue {
       return;
     }
 
-    this.flushPromise = this.doFlushBatch();
+    this.flushPromise = this.send(
+      this.takeAllowed(this.config.batchSize),
+      null,
+    );
 
     try {
       await this.flushPromise;
@@ -464,12 +480,55 @@ export class EventQueue {
     }
   }
 
-  /**
-   * Internal flush implementation
-   */
+  /** Take up to `max` events, as many as the rate limit allows now. */
+  private takeAllowed(max: number): EventData[] {
+    const size = Math.min(
+      max,
+      this.queue.length,
+      this.rateLimiter?.getAvailableTokens() ?? max,
+    );
+    // Paid for at once: concurrent callers must not count the same tokens.
+    if (size > 0) this.rateLimiter?.tryConsume(size);
+    return this.queue.splice(0, size);
+  }
+
+  /** Send a whole batch, waiting for the rate limit. */
   private async doFlushBatch(): Promise<void> {
     const batch = this.queue.splice(0, this.config.batchSize);
-    await this.sendWithRetry(batch, this.config.maxRetries);
+    await this.send(batch, this.rateLimiter);
+  }
+
+  /** How much of `allowance`, counted from shutdown(), is left. */
+  private shutdownTimeLeft(allowance: number): number {
+    if (this.shutDownAt === undefined) return Infinity;
+    return Math.max(0, this.shutDownAt + allowance - performance.now());
+  }
+
+  private async pauseBeforeRetry(delay: number): Promise<void> {
+    const ms = Math.min(delay, this.shutdownTimeLeft(SHUTDOWN_PAUSE_MS));
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.retryPauses.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.retryPauses.add(done);
+    });
+  }
+
+  /** Every send starts here, so that shutdown() can wait for it. */
+  private async send(
+    events: EventData[],
+    limiter: TokenBucketRateLimiter | null,
+  ): Promise<void> {
+    const sent = this.sendWithRetry(events, this.config.maxRetries, limiter);
+    this.sending.add(sent);
+    try {
+      await sent;
+    } finally {
+      this.sending.delete(sent);
+    }
   }
 
   /**
@@ -480,11 +539,13 @@ export class EventQueue {
   private async sendWithRetry(
     events: EventData[],
     retriesLeft: number,
+    limiter: TokenBucketRateLimiter | null,
     subscribersByEventIndex?: Map<number, Set<string>>,
   ): Promise<void> {
     const failedDeliveries = await this.sendToSubscribers(
       events,
       subscribersByEventIndex,
+      limiter,
     );
 
     if (failedDeliveries.length > 0) {
@@ -496,9 +557,9 @@ export class EventQueue {
         const failedEventIndicesOrdered = [...failedEventIndices].toSorted(
           (a, b) => a - b,
         );
-        const eventsToRetry = failedEventIndicesOrdered.map(
-          (i) => events[i],
-        ) as EventData[];
+        const eventsToRetry = failedEventIndicesOrdered.flatMap(
+          (i) => events[i] ?? [],
+        );
         const failedSubscribersByRetryIndex = new Map<number, Set<string>>();
         for (const [j, origIndex] of failedEventIndicesOrdered.entries()) {
           const set = new Set<string>();
@@ -508,10 +569,11 @@ export class EventQueue {
           failedSubscribersByRetryIndex.set(j, set);
         }
         const delay = Math.pow(2, this.config.maxRetries - retriesLeft) * 1000;
-        await new Promise((resolve) => setTimeout(resolve, delay));
+        await this.pauseBeforeRetry(delay);
         return this.sendWithRetry(
           eventsToRetry,
           retriesLeft - 1,
+          limiter,
           failedSubscribersByRetryIndex,
         );
       } else {
@@ -542,7 +604,8 @@ export class EventQueue {
    */
   private async sendToSubscribers(
     events: EventData[],
-    subscribersByEventIndex?: Map<number, Set<string>>,
+    subscribersByEventIndex: Map<number, Set<string>> | undefined,
+    limiter: TokenBucketRateLimiter | null,
   ): Promise<
     Array<{ eventIndex: number; subscriberName: string; error?: Error }>
   > {
@@ -568,7 +631,7 @@ export class EventQueue {
       }
     };
 
-    if (!this.rateLimiter) {
+    if (!limiter) {
       for (const [i, event] of events.entries()) {
         if (event) await sendOne(event, i);
       }
@@ -576,7 +639,7 @@ export class EventQueue {
     }
 
     for (const [i, event] of events.entries()) {
-      await this.rateLimiter.waitForToken();
+      await limiter.waitForToken();
       if (event) await sendOne(event, i);
     }
 
@@ -660,12 +723,53 @@ export class EventQueue {
   }
 
   /**
+   * Flush what the rate limit allows now and leave the rest to the timer, so a
+   * caller about to answer a request waits for delivery but never for the limit.
+   * Sent together, and not behind a background batch: a subscriber that waits
+   * for its backend then holds the caller once, not once per queued event.
+   */
+  async flushWithinRateLimit(): Promise<void> {
+    await Promise.all(
+      this.takeAllowed(this.queue.length).map((event) =>
+        this.send([event], null),
+      ),
+    );
+    if (this.queue.length > 0) {
+      this.scheduleBatchFlush();
+    } else if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+  }
+
+  /**
    * Flush remaining events and permanently disable the queue (reject new events).
    * Use for process/SDK shutdown; use flush() for periodic or span-end drain.
    */
   async shutdown(): Promise<void> {
     this.isShuttingDown = true;
+    this.shutDownAt = performance.now();
+    // From here all pauses before a retry share one allowance, which leaves
+    // every subscriber time to drain below.
+    const wakeRetries = setTimeout(() => {
+      for (const wake of this.retryPauses) wake();
+    }, SHUTDOWN_PAUSE_MS);
     await this.flush();
+
+    // What others took off the queue and are still delivering. Bounded: one
+    // that never answers must not keep the rest from draining.
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.allSettled(this.sending),
+      new Promise((resolve) => {
+        timer = setTimeout(
+          resolve,
+          this.shutdownTimeLeft(SHUTDOWN_DELIVERY_MS),
+        );
+      }),
+    ]);
+    clearTimeout(timer);
+    clearTimeout(wakeRetries);
 
     // Draining our queue into a subscriber is not delivery. Subscribers batch
     // too, so one that holds a buffer (Loki, PostHog, Mixpanel) loses whatever

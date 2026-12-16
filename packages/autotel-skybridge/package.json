@@ -48,7 +48,7 @@
     "autotel-mcp-instrumentation": "workspace:*"
   },
   "peerDependencies": {
-    "autotel": ">=3.0.0",
+    "autotel": ">=9.11.0",
     "skybridge": ">=2.0.4"
   },
   "devDependencies": {

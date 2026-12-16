@@ -2397,7 +2397,7 @@ init({
   environment?: string;
   baggage?: boolean | string; // Auto-copy baggage to span attributes
   flushOnRootSpanEnd?: boolean;  // Auto-flush events (default: true)
-  forceFlushOnShutdown?: boolean;  // Force-flush spans on shutdown (default: false)
+  forceFlushOnShutdown?: boolean;  // Also force-flush spans and log records (default: false)
   autoInstrumentations?: string[] | boolean | Record<string, { enabled?: boolean }>;
   instrumentations?: NodeSDKConfiguration['instrumentations'];
   spanProcessor?: SpanProcessor;
@@ -2920,7 +2920,7 @@ Enable automatic span flushing on root span completion:
 init({
   service: 'my-lambda',
   flushOnRootSpanEnd: true, // enabled by default (events only)
-  forceFlushOnShutdown: true, // flush spans on root completion
+  forceFlushOnShutdown: true, // flush spans and log records on root completion
 });
 
 export const handler = trace(async (event) => {
@@ -2928,6 +2928,8 @@ export const handler = trace(async (event) => {
   return await processEvent(event);
 });
 ```
+
+To send events you `track()` after the root span has ended, `await flushRootTelemetry()` from `autotel`.
 
 **Trade-offs:**
 

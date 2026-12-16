@@ -43,6 +43,7 @@ export { DEFAULT_CONFIG, resolveSecurityEventBridge } from './types';
 
 export {
   MCP_SEMCONV,
+  MCP_CALL_EVENT,
   MCP_METHODS,
   MCP_METRICS,
   MCP_DURATION_BUCKETS,

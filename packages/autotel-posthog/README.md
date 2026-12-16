@@ -260,6 +260,40 @@ const events = new Event('checkout', {
 
 Server-side `track()` events go to PostHog carrying `$trace_id` and `$span_id` — the same property names the browser hook writes, so an event points back at its trace whichever side captured it. Needs `autotel-subscribers` alongside it, for the `EventSubscriber` base it extends.
 
+### MCP calls
+
+With `trackCalls` on ([autotel-mcp-instrumentation](https://www.npmjs.com/package/autotel-mcp-instrumentation)), this subscriber sends each MCP call in the shape [PostHog's MCP Analytics](https://posthog.com/docs/mcp-analytics) reads. In a serverless function, also pass `serverless: true` to `PostHogSubscriber`, so the answer waits for PostHog to have the events, for 3 seconds at most.
+
+| The call                             | PostHog event                                                      |
+| ------------------------------------ | ------------------------------------------------------------------ |
+| A tool call that finished or failed  | `$mcp_tool_call`                                                   |
+| A tool call that paused for input    | `$mcp_input_required`                                              |
+| An agent asking for a tool you lack  | `$mcp_missing_capability`                                          |
+| A resource read                      | `$mcp_resource_read`                                               |
+| A prompt                             | `$mcp_prompt_get`                                                  |
+| A tool you do not have               | `$mcp_unknown_tool`                                                |
+| A listing of tools                   | `$mcp_tools_list`                                                  |
+| A listing of resources or prompts    | `$mcp_resources_list`, `$mcp_prompts_list`                         |
+| A 2025-era handshake                 | `$mcp_initialize`                                                  |
+| Any of these that failed             | Also an `$exception`, for Error Tracking (not for an unknown tool) |
+| A call accepted as a background task | `mcp.tool_call`, unmapped                                          |
+
+For the same data PostHog's own `@posthog/mcp` collects, turn on the options it has on by default:
+
+```typescript
+instrumentMcpServer(server, {
+  trackCalls: { content: true }, // arguments, results and error text
+  sessionHandles: true,
+  captureIntent: true,
+  captureModel: true,
+  reportMissingTools: true,
+});
+```
+
+Not sent: `$mcp_client_capabilities` and `$mcp_error_status`, the raw request and response of handshakes and listings, PostHog's `$mcp_feedback` tool, and person properties or groups from `identify`.
+
+A call with a `userId` belongs to that person. Any other is personless, under its session id. autotel hashes a session id it did not issue, because that id could identify someone. It sends a browser session's UUID from baggage as it is, which links the call to its replay.
+
 ## Without the OpenTelemetry pipeline
 
 The minimal `autotel-web` build writes spans straight to OTLP and has no processor pipeline to hang an enricher on. Give it the session id directly:
