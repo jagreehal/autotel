@@ -356,7 +356,7 @@ Never import from `autotel/src/...` or internal paths.
 
 ## Production Features
 
-- **Adaptive Sampling**: 10% baseline, 100% for errors and slow operations
+- **Adaptive Sampling**: opt in with `sampling: 'production'` (10% baseline, 100% for errors and slow operations); with no sampler every span is kept
 - **Rate Limiting**: Built-in rate limiters prevent telemetry floods
 - **Circuit Breakers**: Stop exporting when the backend is down
 - **PII Redaction**: Configure redaction patterns in init or YAML

@@ -12,7 +12,7 @@
 
 - **Drop-in DX** : one `init()` and ergonomic helpers like `trace()`, `span()`, `withTracing()`, decorators, and batch instrumentation.
 - **Platform freedom** : OTLP-first design plus subscribers for PostHog, Mixpanel, Amplitude, and anything else via custom exporters/readers.
-- **Production hardening** : adaptive sampling (10% baseline, 100% errors/slow paths), rate limiting, circuit breakers, payload validation, and automatic sensitive-field redaction.
+- **Production hardening** : adaptive sampling on request (`sampling: 'production'`: 10% baseline, 100% errors/slow paths), rate limiting, circuit breakers, payload validation, and automatic sensitive-field redaction.
 - **Auto enrichment** : service metadata, deployment info, and AsyncLocalStorage-powered correlation IDs automatically flow into spans, metrics, logs, and events.
 
 > Raw OpenTelemetry is verbose, and vendor SDKs create lock-in. Autotel gives you the best parts of both: clean ergonomics **and** total ownership of your telemetry.
@@ -137,12 +137,12 @@ Replace `NODE_OPTIONS` and 30+ lines of SDK boilerplate with `init()`, wrap func
 
 ## Why Autotel
 
-| Challenge                                                                                      | With autotel                                                                                                                     |
-| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Writing raw OpenTelemetry spans/metrics takes dozens of lines and manual lifecycle management. | Wrap any function in `trace()` or `span()` and get automatic span lifecycle, error capture, attributes, and adaptive sampling.   |
-| Vendor SDKs simplify setup but trap your data in a single platform.                            | Autotel is OTLP-native and works with Grafana Cloud, Datadog, New Relic, Tempo, Honeycomb, Elasticsearch, or your own collector. |
-| Teams need both observability **and** product events.                                          | Ship technical telemetry and funnel/behavior events through the same API with contextual enrichment.                             |
-| Production readiness requires redaction, rate limiting, and circuit breakers.                  | Those guardrails are on by default so you can safely enable telemetry everywhere.                                                |
+| Challenge                                                                                      | With autotel                                                                                                                          |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Writing raw OpenTelemetry spans/metrics takes dozens of lines and manual lifecycle management. | Wrap any function in `trace()` or `span()` and get automatic span lifecycle, error capture, attributes, and opt-in adaptive sampling. |
+| Vendor SDKs simplify setup but trap your data in a single platform.                            | Autotel is OTLP-native and works with Grafana Cloud, Datadog, New Relic, Tempo, Honeycomb, Elasticsearch, or your own collector.      |
+| Teams need both observability **and** product events.                                          | Ship technical telemetry and funnel/behavior events through the same API with contextual enrichment.                                  |
+| Production readiness requires redaction, rate limiting, and circuit breakers.                  | Those guardrails are on by default so you can safely enable telemetry everywhere.                                                     |
 
 ## Entry point map
 
@@ -192,7 +192,7 @@ Defaults:
 
 - OTLP endpoint: the `endpoint` option, else `process.env.OTEL_EXPORTER_OTLP_ENDPOINT`. With neither set, nothing is exported (there is no localhost default).
 - Metrics: on in every environment
-- Sampler: adaptive (10% baseline, 100% for errors/slow spans)
+- Sampler: none, so every span is kept. `sampling: 'production'` opts into adaptive sampling (10% baseline, 100% for errors/slow spans)
 - Version: auto-detected from `package.json`
 - Events auto-flush when the root span finishes
 
@@ -442,7 +442,7 @@ calling a model, this is why.
 
 ## Sampling
 
-Autotel defaults to production-ready adaptive sampling: a 10% baseline, with errors and slow requests kept automatically.
+With no `sampling` or `sampler`, autotel keeps every span. `sampling: 'production'` opts into adaptive sampling: a 10% baseline, with errors and slow requests kept automatically.
 
 A sampler configured here also governs the functions you wrap. `trace()`, `withTracing()` and `instrument()` resolve their sampler per call as `options.sampler ?? init()'s sampler ?? keep everything`, so `sampling: 'production'` applies to wrapped spans and not only to the SDK. Resolution is per call because a wrapper is usually created at module load, before `init()` has run. A sampler passed at the wrapper still wins.
 
@@ -2353,7 +2353,7 @@ OTEL_SERVICE_NAME=my-app tsx --import autotel/auto src/index.ts
 
 ## Operational Safety & Runtime Controls
 
-- **Adaptive sampling** : 10% baseline, 100% for errors/slow spans by default (override via `sampler`).
+- **Adaptive sampling** : `sampling: 'production'` keeps a 10% baseline and 100% of errors/slow spans (or pass your own `sampler`). Without one, every span is kept.
 - **Rate limiting & circuit breakers** : Prevent telemetry storms when backends misbehave.
 - **Validation** : Configurable attribute/event name lengths, maximum counts, and nesting depth.
 - **Sensitive data redaction** : Passwords, tokens, API keys, and any custom regex you provide are masked in span attributes, span events, links and log records before export. `init({ attributeRedactor })` walks log bodies and nested attributes under dotted keys, and a sensitive key redacts its whole subtree.
@@ -3070,7 +3070,7 @@ init({
 - **Do I need to abandon my current tooling?** No. Autotel layers on top of OpenTelemetry and forwards to whatever you already use (Datadog, Grafana, Tempo, Honeycomb, etc.).
 - **Is this just for traces?** No. Spans, metrics, logs, and events all share the same context and exporters.
 - **Can I customize everything?** Yes. Override exporters, readers, resources, validation, or even the full NodeSDK via `sdkFactory`.
-- **Does it work in production?** Yes. Adaptive sampling, redaction, validation, rate limiting, and circuit breakers are enabled out of the box.
+- **Does it work in production?** Yes. Redaction, validation, rate limiting, and circuit breakers are enabled out of the box; turn on adaptive sampling with `sampling: 'production'`.
 - **What about frameworks?** Use decorators, `withTracing()`, or `instrument()` for NestJS, Fastify, Express, Next.js actions, queues, workers, anything in Node.js.
 
 **Next steps:**

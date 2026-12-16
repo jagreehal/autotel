@@ -862,16 +862,16 @@ init(
 
 ### 3. Use Adaptive Sampling in Production
 
-Default sampling (10% baseline, 100% errors/slow) is good for most cases:
+Without a sampler every span is kept. `sampling: 'production'` (10% baseline, 100% errors/slow) is good for most cases:
 
 ```typescript
-init(
-  createDatadogConfig({
+init({
+  ...createDatadogConfig({
     apiKey: process.env.DATADOG_API_KEY!,
     service: 'my-app',
-    // Default sampling is already adaptive - no config needed!
   }),
-);
+  sampling: 'production', // without it every span is kept
+});
 ```
 
 For custom sampling:

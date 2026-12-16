@@ -32,32 +32,50 @@ Peer dependency: `@playwright/test`.
 
 ### 1. Init autotel (globalSetup)
 
-Call `autotel.init()` before tests run. In `playwright.config.ts`:
-
 ```ts
-import { defineConfig } from '@playwright/test';
+// globalSetup.ts
 import { createGlobalSetup } from 'autotel-playwright';
 
+export default createGlobalSetup({
+  service: 'e2e-tests',
+  endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
+});
+```
+
+```ts
+// playwright.config.ts
+import { defineConfig } from '@playwright/test';
+
 export default defineConfig({
-  globalSetup: createGlobalSetup({
-    service: 'e2e-tests',
-    debug: true,
-    endpoint: process.env.OTLP_ENDPOINT,
-  }),
+  globalSetup: './globalSetup.ts',
   // ...
 });
 ```
 
-Or in a globalSetup file:
+Playwright runs `globalSetup` in the runner process and creates the fixture's
+spans in worker processes. `createGlobalSetup()` initializes the runner for the
+reporter and hands its plain-data options to each worker through `process.env`:
+`service`, `endpoint`, `headers`, `protocol`, `resourceAttributes`, `version`,
+`environment`, `sampling`, `metrics`, `logs`, `debug`, `captureConsoleErrors`,
+`flushOnExit`, `shutdownTimeoutMs`, `traceContextFromEnv`, `silent` and
+`minLevel`. The fixture calls `init()` with them once per worker. Workers skip
+the runner's default `debug: true`, so your test output stays readable.
+
+For span processors, samplers or any other object, call `init()` in a module
+your specs import. The fixture keeps the provider it finds:
 
 ```ts
-// globalSetup.ts
+// e2e/otel.ts: specs import test from here
 import { init } from 'autotel';
 
-export default function globalSetup() {
-  init({ service: 'e2e-tests', debug: true });
-}
+init({ service: 'e2e-tests', spanProcessors: [/* ... */] });
+
+export { test, expect } from 'autotel-playwright';
 ```
+
+A plain `init()` in your own globalSetup file reaches the runner only, and the
+fixture prints a warning in each worker that has no provider. Each worker
+flushes its spans when it ends.
 
 ### 2. API base URL
 
@@ -123,7 +141,7 @@ test('user flow', async ({ page }) => {
 - **`test`** - Extended Playwright `test` with `page` (browser, trace context on matching requests) and `requestWithTrace` (Node APIRequestContext with trace context on matching URLs).
 - **`step(name, fn)`** - Runs the async function as a named step; creates a child span so the trace shows test → step → … .
 - **`expect`** - Re-exported from `@playwright/test`.
-- **`createGlobalSetup(opts?)`** - Returns an async function that calls `autotel.init(opts)` for use as `globalSetup`.
+- **`createGlobalSetup(opts?)`** - Returns an async function for `globalSetup` that calls `autotel.init(opts)` in the runner and passes the plain-data options on to the workers.
 - **`AUTOTEL_ATTRIBUTE_ANNOTATION`** - Annotation type string for custom span attributes (`key=value` in description).
 - **`withBrowserSession(context, run, options?)`** (`autotel-playwright/session`) - Runs `run` inside a `browser.session` span that records the session's CPU, heap, network bytes, pages and console errors. See [Browser sessions outside tests](#browser-sessions-outside-tests).
 - **`BROWSER_SESSION_ATTRIBUTES`** (`autotel-playwright/session`) - The attribute names that span carries.
@@ -203,7 +221,25 @@ When `API_BASE_URL` or `AUTOTEL_PLAYWRIGHT_API_ORIGIN` includes a path (e.g. `ht
 
 ### globalSetup must be a string
 
-Playwright expects `globalSetup` to be a **path string** (e.g. `'./globalSetup.ts'`), not a function. Use a file that exports a default function which calls `init()`.
+Playwright expects `globalSetup` to be a **path string** (e.g. `'./globalSetup.ts'`), not a function. Export `createGlobalSetup(...)` as that file's default.
+
+### Server spans missing from e2e traces
+
+Playwright stops its `webServer` with SIGKILL when the run ends, and a server
+that batches spans (the OpenTelemetry default exports every 5 seconds) loses its
+last batch with the process: often every server span of a short run. Shorten the
+batch delay in the server's environment:
+
+```ts
+webServer: {
+  command: 'pnpm dev',
+  url: 'http://localhost:3000',
+  env: { OTEL_BSP_SCHEDULE_DELAY: '100' },
+},
+```
+
+`gracefulShutdown: { signal: 'SIGTERM' }` does not help a dev server that exits
+on SIGTERM without closing, as Vite's does.
 
 ### PostHog events never arrive from a test
 
@@ -219,5 +255,5 @@ await page.evaluate(() => {
 
 ### Fixture spans vs reporter spans
 
-- **Fixture** (worker): test span and `step()` spans run in the worker; requests to your API get trace context, so one trace = test → API. Call `init()` in a globalSetup **or** at the top of your spec so the worker process exports these spans.
+- **Fixture** (worker): test span and `step()` spans run in the worker; requests to your API get trace context, so one trace = test → API. `createGlobalSetup()` initializes each worker from its options; `init()` in a module your specs import does too (see Setup).
 - **Reporter** (runner): test and step spans from `onTestBegin` / `onStepBegin` run in the runner. Call `init()` in globalSetup so the runner exports reporter spans. Use Playwright’s `test.step()` to get step spans from the reporter.

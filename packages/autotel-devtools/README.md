@@ -35,13 +35,13 @@ Standalone OTLP receiver with web UI for local development. Think TanStack Devto
 This package pulls in `esbuild` and `protobufjs`, both of which run install
 scripts. pnpm 10+ blocks those by default and then refuses to run anything else
 until you decide about them, so `pnpm install && pnpm start` fails on a fresh
-clone with a deps-status error rather than an obvious one. Approve them once in
+clone with a deps-status error rather than an obvious one. Decide once in
 `pnpm-workspace.yaml`:
 
 ```yaml
 allowBuilds:
   esbuild: true
-  protobufjs: true
+  protobufjs: true # or false: its script only prints a version notice
 ```
 
 ### Standalone Mode

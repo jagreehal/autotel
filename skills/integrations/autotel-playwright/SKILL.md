@@ -23,9 +23,11 @@ import { createGlobalSetup } from 'autotel-playwright';
 
 export default createGlobalSetup({
   service: 'e2e-tests',
-  // any autotel init options
+  endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
 });
 ```
+
+`globalSetup` runs in the runner, and the fixture creates spans in the workers. `createGlobalSetup` inits the runner and hands its plain-data options (`service`, `endpoint`, `headers`, `protocol`, `resourceAttributes`, `version`, `environment`, `sampling`, `metrics`, `logs`, `debug` and a few lifecycle flags) to each worker through `process.env`. The fixture calls `init()` with them once per worker and flushes when the worker ends. For span processors or samplers, call `init()` in a module the specs import (`e2e/otel.ts` that re-exports `test`); the fixture keeps that provider.
 
 ### 2. Playwright config
 
@@ -189,15 +191,16 @@ test('logs trace link', async ({ page }) => {
 
 ## Common Mistakes
 
-### HIGH: Not calling `createGlobalSetup` (or `init()`) in globalSetup
+### HIGH: `init()` in your own globalSetup instead of `createGlobalSetup`
 
-Without `init()`, no spans are exported. The fixture creates spans but they are never sent to the backend.
+`globalSetup` runs in the runner process; the fixture's spans live in the workers. A plain `init()` there initializes only the runner, so every test reports an all-zero `otel-trace-id`, no `otel-spans`, and nothing is exported. The fixture prints a warning in each worker that has no provider.
 
 Wrong:
 
 ```ts
-// playwright.config.ts — no globalSetup
-export default defineConfig({ ... });
+// globalSetup.ts
+import { init } from 'autotel';
+export default () => init({ service: 'e2e-tests' }); // runner only
 ```
 
 Correct:
@@ -210,6 +213,12 @@ export default createGlobalSetup({ service: 'e2e-tests' });
 // playwright.config.ts
 export default defineConfig({ globalSetup: './globalSetup.ts', ... });
 ```
+
+For `spanProcessors` or a `sampler` instance, call `init()` in a module the specs import instead.
+
+### HIGH: Server spans missing because Playwright killed the server
+
+Playwright stops `webServer` with SIGKILL. A server batching spans (default: export every 5s) loses its last batch, often every server span of a short run, and the trace shows only the test side. Set `env: { OTEL_BSP_SCHEDULE_DELAY: '100' }` on `webServer`. `gracefulShutdown` does not help a dev server that exits on SIGTERM without flushing (Vite).
 
 ### HIGH: Importing from `@playwright/test` instead of `autotel-playwright`
 
@@ -252,4 +261,4 @@ The fixture injects headers in the worker process per-test. The reporter creates
 
 ## Version
 
-Targets autotel-playwright v0.4.10. Peer dependency: `@playwright/test >=1.58.2`.
+Targets autotel-playwright v0.7. Peer dependency: `@playwright/test >=1.64.1`.
