@@ -1,5 +1,6 @@
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- Handles what tools return and throw, which can be any value; each is redacted, serialized or rethrown here, never interpreted. */
 /**
- * What content reaches a span: failure text only with `captureErrorMessages`,
+ * What content reaches a span or a call event: failure text only with `captureErrorMessages`,
  * and every captured payload, intent and failure text through the caller's
  * `redactPayload` / `redact` first. A redactor that throws records nothing:
  * failing open would export exactly what it was there to stop.
@@ -59,6 +60,54 @@ export function capturedPayload(
   } catch {
     return '[Circular or non-serializable]';
   }
+}
+
+const CREDENTIAL =
+  /password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|credential|cookie/i;
+
+/** A payload as JSON, after `redactPayload`, with named credentials removed. */
+export function payloadWithoutCredentials(
+  config: ContentConfig,
+  value: unknown,
+  info: PayloadInfo,
+): string | undefined {
+  const redacted = redactPayload(config, value, info);
+  return redacted.ok ? withoutCredentials(redacted.value) : undefined;
+}
+
+function withoutCredentials(value: unknown): string | undefined {
+  return JSON.stringify(value, (key, nested: unknown) => {
+    if (CREDENTIAL.test(key)) return '[redacted]';
+    const text = asString(nested);
+    return text === undefined ? nested : textWithoutCredentials(text);
+  });
+}
+
+/** Tools often answer with JSON as text, which hides its names. */
+export function textWithoutCredentials(text: string): string {
+  if (!/^\s*[[{]/.test(text)) return text;
+  try {
+    return withoutCredentials(JSON.parse(text)) ?? text;
+  } catch {
+    return text;
+  }
+}
+
+/** A failed result repeats the failure's text, so `redact` covers it there too. */
+export function redactFailedResult(
+  config: ContentConfig,
+  result: unknown,
+  name: string,
+): unknown {
+  if (!config.redact || result === undefined) return result;
+  return JSON.parse(
+    JSON.stringify(result, (_key, nested: unknown) => {
+      const text = asString(nested);
+      return text === undefined
+        ? nested
+        : (redactText(config, text, { kind: 'error', name }) ?? '');
+    }),
+  );
 }
 
 /** A failure's text as the span may carry it: none unless `captureErrorMessages`. */
@@ -140,14 +189,24 @@ export function callerRejection(cause: unknown): CallerRejection {
   return new CallerRejection(cause);
 }
 
+/** Whether a traced call ended in {@link callerRejection}. */
+export function isCallerRejection(value: unknown): value is CallerRejection {
+  return value instanceof CallerRejection;
+}
+
 /** Outside the span: throw a caller error again, pass any result through. */
 export function settleCallerRejection<T>(value: T | CallerRejection): T {
-  if (value instanceof CallerRejection) throw value.cause;
+  if (isCallerRejection(value)) throw value.cause;
   return value;
+}
+
+/** What the traced code threw, given what came out of its span. */
+export function originalError(thrown: unknown): unknown {
+  const key = asRecord(thrown);
+  return key && ORIGINAL.has(key) ? ORIGINAL.get(key) : thrown;
 }
 
 /** Rethrow what the traced code threw, never the recordable copy. */
 export function rethrowOriginal(thrown: unknown): never {
-  const key = asRecord(thrown);
-  throw key && ORIGINAL.has(key) ? ORIGINAL.get(key) : thrown;
+  throw originalError(thrown);
 }

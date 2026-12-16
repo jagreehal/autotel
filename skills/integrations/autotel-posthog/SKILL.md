@@ -1,7 +1,7 @@
 ---
 name: autotel-posthog
 description: >
-  Use this skill when joining autotel traces to PostHog sessions, replays and events — `joinPostHog()` for both directions in one call, `posthogCompatibility()` to stamp session and replay links onto spans, `autotelBeforeSend()` to put `$trace_id` on PostHog events, and `PostHogSubscriber` for server-side `track()`. Covers the async-context trap that silently drops the join after the first `await`.
+  Use this skill when joining autotel traces to PostHog sessions, replays and events — `joinPostHog()` for both directions in one call, `posthogCompatibility()` to stamp session and replay links onto spans, `autotelBeforeSend()` to put `$trace_id` on PostHog events, and `PostHogSubscriber` for server-side `track()` and MCP Analytics. Covers the async-context trap that silently drops the join after the first `await`.
 ---
 
 # autotel-posthog
@@ -165,6 +165,32 @@ const events = new Event('checkout', {
 ```
 
 `track()` events carry `$trace_id` and `$span_id`, the same names the browser hook writes, so an event points back at its trace whichever side captured it. Needs `autotel-subscribers` alongside for the `EventSubscriber` base.
+
+### MCP Analytics
+
+Give `init()` a `PostHogSubscriber` and turn on `trackCalls` in `instrumentMcpServer` (`autotel-mcp-instrumentation`). The subscriber renames each request's event to PostHog's `$mcp_*` event, and a failed call also sends an `$exception`:
+
+```typescript
+init({
+  service: 'orders-mcp',
+  subscribers: [
+    new PostHogSubscriber({
+      apiKey: process.env.POSTHOG_API_KEY!,
+      serverless: true, // in a function: the answer waits for PostHog, 3 s at most
+    }),
+  ],
+});
+
+instrumentMcpServer(server, {
+  trackCalls: { content: true }, // arguments, results and error text, redacted
+  sessionHandles: true,
+  captureIntent: true,
+  captureModel: true,
+  reportMissingTools: true,
+});
+```
+
+A call with a `userId` (from `identify`) belongs to that person; any other is personless, under its session id.
 
 ### Without the OpenTelemetry pipeline
 

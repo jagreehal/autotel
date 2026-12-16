@@ -28,9 +28,7 @@ import { PostHogSubscriber } from 'autotel-posthog/subscriber';
 
 init({
   service: 'my-app',
-  events: {
-    subscribers: [new PostHogSubscriber({ apiKey: process.env.POSTHOG_KEY! })],
-  },
+  subscribers: [new PostHogSubscriber({ apiKey: process.env.POSTHOG_KEY! })],
 });
 
 track('user.signup', { userId: '123', plan: 'pro' });

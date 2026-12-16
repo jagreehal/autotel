@@ -3,6 +3,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import type { EventAttributes } from './event-subscriber';
 import { EventQueue } from './event-queue';
 import { configure, resetConfig } from './config';
 import { meterDouble } from './testing/doubles.js';
@@ -10,7 +11,7 @@ import { meterDouble } from './testing/doubles.js';
 // Mock adapter for testing
 type MockEvent = {
   name: string;
-  attributes?: Record<string, unknown>;
+  attributes?: EventAttributes;
 };
 
 class MockAdapter {
@@ -19,10 +20,7 @@ class MockAdapter {
   public callCount = 0;
   public shouldFail = false;
 
-  async trackEvent(
-    name: string,
-    attributes?: Record<string, unknown>,
-  ): Promise<void> {
+  async trackEvent(name: string, attributes?: EventAttributes): Promise<void> {
     this.callCount++;
     if (this.shouldFail) {
       throw new Error('Adapter failed');
@@ -84,6 +82,27 @@ describe('EventQueue', () => {
 
       expect(queue.size()).toBe(0);
       expect(mockAdapter.events.length).toBe(5);
+    });
+  });
+
+  describe('flushWithinRateLimit', () => {
+    it('sends what the limit allows, then leaves the rest to the timer', async () => {
+      const limited = new EventQueue([mockAdapter], {
+        flushInterval: 20,
+        rateLimit: { maxEventsPerSecond: 50, burstCapacity: 2 },
+      });
+      for (let i = 0; i < 4; i++)
+        limited.enqueue({ name: `test${i}`, timestamp: Date.now() });
+
+      // Two requests ending together must not both count the same tokens.
+      await Promise.all([
+        limited.flushWithinRateLimit(),
+        limited.flushWithinRateLimit(),
+      ]);
+      expect(mockAdapter.events.map((e) => e.name)).toEqual(['test0', 'test1']);
+
+      await vi.waitFor(() => expect(mockAdapter.events).toHaveLength(4));
+      expect(limited.size()).toBe(0);
     });
   });
 

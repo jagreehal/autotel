@@ -218,6 +218,7 @@ interface McpInstrumentationConfig {
   redact?: (text, { kind, name }) => string | undefined; // Intent and failure text
   statelessClientIdentity?: boolean; // Client name across stateless HTTP requests (default: true)
   resolveOriginalTool?: (name, request, ctx) => tool; // Caller-dependent low-level schemas
+  trackCalls?: boolean | { content?: boolean; otel?: boolean }; // One product-analytics event per request (default: false)
   enableMetrics?: boolean; // Operation-duration histograms (default: true)
   captureDiscoveryOperations?: boolean; // tools/list, server/discover, ... (default: true)
   // Read per request in preference to this, so it stays correct on a server
@@ -505,6 +506,73 @@ instrumentMcpServer(server, {
 ### Client identity on stateless HTTP
 
 On a stateless 2025-era Streamable HTTP server (`sessionIdGenerator: undefined`, a fresh server per request), the client names itself only on `initialize`. The `initialize` answer carries an opaque `Mcp-Session-Id` (`mcpci1.…`) holding the reported name and version; the client sends it back on every request, a stateless transport does not validate it, and each span records `mcp.client.name` / `mcp.client.version`. It is not recorded as `mcp.session.id`. A transport that issues its own session ids is left alone. Client-reported, never a credential. `statelessClientIdentity: false` turns it off.
+
+## Product analytics per call
+
+Set `trackCalls` to see which tools people use and what for. Each request sends one event to your OpenTelemetry backend as a log event, and to any subscribers you give `init()`:
+
+```typescript
+import { init } from 'autotel';
+import { PostHogSubscriber } from 'autotel-posthog/subscriber';
+
+init({
+  service: 'orders-mcp',
+  subscribers: [new PostHogSubscriber({ apiKey: process.env.POSTHOG_KEY! })],
+});
+
+instrumentMcpServer(server, {
+  trackCalls: true, // off by default
+  sessionHandles: true, // which calls belong together
+  captureIntent: true, // why the agent made the call
+  captureModel: true, // which model made it
+  reportMissingTools: true, // what agents looked for and did not find
+});
+```
+
+Instrument the server before you register tools. The event goes out when the request finishes:
+
+| Event                                    | Sent for                                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------------------------ |
+| `mcp.tool_call`                          | A tool call, including one refused for bad arguments                                 |
+| `mcp.unknown_tool`                       | A call to a tool you do not have                                                     |
+| `mcp.resource_read`                      | A resource read                                                                      |
+| `mcp.prompt_get`                         | A prompt                                                                             |
+| `mcp.tools_list`                         | A listing. `mcp.tools.listed` names the tools, so you can find the ones nobody calls |
+| `mcp.resources_list`, `mcp.prompts_list` | The other listings                                                                   |
+| `mcp.initialize`                         | A 2025-era handshake                                                                 |
+
+Each event carries the span's attributes, plus `session.id`, `mcp.server.name`, `mcp.server.version`, `mcp.call.started_at`, `mcp.call.duration_ms`, `mcp.call.is_error` and `user_agent.original`. A tool call adds the tool's description and its argument names. A failure adds `exception.type` and `exception.stacktrace`. `userId` is there when `identify` answered before the call ended, so cache a slow lookup.
+
+Filter on `mcp.input_required` to find calls that paused to ask the user something, and on `mcp.task.augmented` for calls accepted as a background task.
+
+### Where events go
+
+With an OTLP endpoint set, events export as log records named as in the table above, with the user as `user.id`. You need no subscriber for this. `logs: false` turns it off. On edge runtimes, register an OpenTelemetry `LoggerProvider` yourself.
+
+Any [event subscriber](../autotel-subscribers/README.md) also gets them: PostHog, Mixpanel, Amplitude, Segment, a webhook or your own. `PostHogSubscriber` sends PostHog's own `$mcp_*` events, which its MCP Analytics views read. If you store both copies, set `trackCalls: { otel: false }` to send to subscribers only.
+
+autotel counts every request, whatever your trace sampling rate.
+
+### What they contain
+
+Arguments, results and failure text stay out of events until you set `trackCalls: { content: true }`. autotel then runs `redactPayload` and `redact`, and removes values under names like `password` or `token`, including inside JSON that a tool returns as text. Intent is sent with or without `content`, after `redact`.
+
+Subscribers get up to 1,000 characters of each text; raise `init({ validation: { maxAttributeValueLength } })` to keep more. The OpenTelemetry copy keeps the full text.
+
+### Sessions
+
+`session.id` is the session your application chose, else the transport's, else the agent's handle, else one per server instance. On 2026-07-28 HTTP there is no transport session and often one server per request, so turn on `sessionHandles`. Over stdio, listings use the connection's session and calls use the agent's, so match listings to calls by tool name.
+
+### Delivery
+
+autotel hands queued events to your subscribers before a traced request returns. Choose the setup that fits your server:
+
+- In a serverless function, pass `serverless: true` to `PostHogSubscriber`. The answer then waits for PostHog to have the events, for 3 seconds at most.
+- On a long-running server whose subscriber waits for HTTP, such as a webhook, set `init({ flushOnRootSpanEnd: false })` to send in the background.
+- In a process that exits, such as a stdio server, call `shutdown()` from `autotel` first to send what is queued.
+- In your own subscriber, catch errors. autotel retries one that throws for up to 7 seconds before the answer goes out.
+
+The queue sends 100 events a second after a burst of 200. Past that, answers go out straight away and the remaining events follow in the background. Edge runtimes wait for each delivery.
 
 ## MCP Events
 

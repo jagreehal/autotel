@@ -1,7 +1,7 @@
 ---
 name: autotel-mcp-instrumentation
 description: >
-  Use this skill when instrumenting an MCP (Model Context Protocol) server or client with OpenTelemetry — instrumentMcpServer/instrumentMcpClient, W3C trace context via _meta across tools/resources/prompts, and MCP security signals (payload-size and char-budget limits, prompt-injection classifier, spotlighting).
+  Use this skill when instrumenting an MCP (Model Context Protocol) server or client with OpenTelemetry — instrumentMcpServer/instrumentMcpClient, W3C trace context via _meta across tools/resources/prompts, product analytics per request (trackCalls, PostHog MCP Analytics), and MCP security signals (payload-size and char-budget limits, prompt-injection classifier, spotlighting).
 ---
 
 # autotel-mcp-instrumentation
@@ -164,6 +164,34 @@ The session comes from the first source that has one, recorded in `mcp.session_h
 
 **Client identity.** Spans record `mcp.client.name` / `mcp.client.version`. On stateless 2025-era Streamable HTTP, the `initialize` answer carries an opaque `Mcp-Session-Id` holding the name and version, so later requests to fresh servers still name the client. `statelessClientIdentity: false` turns it off.
 
+## Product analytics
+
+`trackCalls` sends one event per request when it finishes, whatever the trace sampling rate. It is off by default.
+
+```typescript
+import { init } from 'autotel';
+import { PostHogSubscriber } from 'autotel-posthog/subscriber';
+
+init({
+  service: 'orders-mcp',
+  subscribers: [new PostHogSubscriber({ apiKey: process.env.POSTHOG_KEY! })],
+});
+
+instrumentMcpServer(server, {
+  trackCalls: true,
+  sessionHandles: true,
+  captureIntent: true,
+  captureModel: true,
+  reportMissingTools: true,
+});
+```
+
+- Events: `mcp.tool_call`, `mcp.unknown_tool`, `mcp.resource_read`, `mcp.prompt_get`, `mcp.tools_list`, `mcp.resources_list`, `mcp.prompts_list`, `mcp.initialize` (exported as `MCP_CALL_EVENT`).
+- They go to the `subscribers` given to `init()` and out as OpenTelemetry log events over OTLP. `trackCalls: { otel: false }` keeps them to subscribers. On edge, register a `LoggerProvider` for the OpenTelemetry copy.
+- `trackCalls: { content: true }` adds arguments, results and failure text, after `redactPayload` and `redact`, with values under credential-like names removed.
+- `traceMcpHandler` and `skybridgeTracing` take the same option for the calls they trace.
+- In a serverless function pass `serverless: true` to `PostHogSubscriber`. In a process that exits, call `shutdown()` from `autotel`.
+
 ## Captured content
 
 ```typescript
@@ -231,7 +259,7 @@ orphans every server span — the trace still looks fine locally, it just never
 joins the client's. `instrumentMcpServer` handles this; only hand-rolled
 instrumentation gets it wrong.
 
-Source: packages/autotel-mcp-instrumentation/src/server.ts
+Source: packages/autotel-mcp-instrumentation/src/request-facts.ts
 
 ### HIGH Assume the handler's first argument is the tool arguments
 
@@ -240,7 +268,7 @@ SDKs, so `args[0]` is the context. Serialising it into a span attribute leaks
 `http.authInfo.token`. Establish where the context is first, then treat
 `args[0]` as a payload only if it is not that.
 
-Source: packages/autotel-mcp-instrumentation/src/server.ts
+Source: packages/autotel-mcp-instrumentation/src/request-facts.ts
 
 ### MEDIUM Expect failure text on spans by default
 
@@ -275,7 +303,7 @@ Source: packages/autotel-mcp-instrumentation/CLAUDE.md
 
 ## Version
 
-Targets autotel-mcp-instrumentation. On Node it requires autotel 3.0.0+; on edge runtimes it brings its own autotel-edge. Either way it needs an
+Targets autotel-mcp-instrumentation. On Node it requires autotel 9.11.0+; on edge runtimes it brings its own autotel-edge. Either way it needs an
 MCP SDK: `@modelcontextprotocol/server` / `@modelcontextprotocol/client` ^2
 (protocol `2026-07-28`) and/or `@modelcontextprotocol/sdk` ^1.30 (2025-era).
 All are optional peers. See packages/autotel-mcp-instrumentation/CLAUDE.md for

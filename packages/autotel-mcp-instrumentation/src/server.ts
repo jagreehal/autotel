@@ -2,10 +2,10 @@ import { context, SpanStatusCode } from '@opentelemetry/api';
 import { withTracing, SpanKind, type TraceContext } from '#runtime';
 import { serverParentContext } from './context';
 import {
+  applyTaskFacts,
   GET_MORE_TOOLS,
   installTaskHandles,
   readTaskFacts,
-  type TaskFacts,
 } from './task-handles';
 import {
   applyFailureGrouping,
@@ -19,12 +19,10 @@ import {
   resolveConfig,
   resolveSecurityEventBridge,
 } from './types';
-import {
-  MCP_SEMCONV,
-  MCP_METHODS,
-  MCP_CLIENT_INFO_META_KEY,
-  MCP_PROTOCOL_VERSION_META_KEY,
-} from './semantic-conventions';
+import { MCP_SEMCONV, MCP_METHODS } from './semantic-conventions';
+import { clientOf, readCallPayload, readRequestFacts } from './request-facts';
+import { recordCall, trackRequest, trackRequests } from './analytics';
+import { currentCall } from './call-event';
 import { recordServerOperationDuration } from './metrics';
 import {
   applyManifestAssessment,
@@ -52,17 +50,13 @@ import {
   patchRequestHandlers,
   type RequestHandler,
 } from './request-handlers';
-import {
-  carryClientIdentity,
-  decodeClientIdentity,
-} from './client-identity.js';
+import { carryClientIdentity } from './client-identity.js';
 import {
   failureMessage,
   recordableError,
   capturedPayload,
   rethrowOriginal,
   thrownInSpan,
-  redactText,
   callerRejection,
   settleCallerRejection,
 } from './content.js';
@@ -74,7 +68,6 @@ import {
   callMethod,
   member,
   readProperty,
-  type UnknownRecord,
 } from './values.js';
 
 type ResolvedConfig = ReturnType<typeof resolveConfig> & {
@@ -217,108 +210,6 @@ function getManifestAssessmentPromise(
   return assessment;
 }
 
-/** Per-request facts lifted off a handler's context argument. */
-interface RequestFacts {
-  /** Which argument the context was found at, so it is never read as a payload. */
-  contextIndex?: number;
-  meta?: UnknownRecord;
-  sessionId?: string;
-  protocolVersion?: string;
-  /** The 2026-07-28 envelope's clientInfo. */
-  client?: unknown;
-  /** The client an `mcpci1.` id names, on a request with no native session. */
-  headerClient?: unknown;
-  /** A retried request's answers to its `inputRequests` (2026-07-28). */
-  inputResponses?: UnknownRecord;
-}
-
-/**
- * Read the per-request facts a handler is given, across both MCP eras.
- *
- * The context is located by shape rather than by position, because handler
- * arity differs by kind: tools and prompts are `(args, ctx)`, resources are
- * `(uri, ctx)` or `(uri, variables, ctx)`, and a no-input handler is just
- * `(ctx)`.
- *
- * Scanning from the END is the part that matters: a tool's own arguments may
- * legitimately contain a `_meta` or `requestId` key, and a forward scan would
- * take those as the context — parenting the span onto caller-supplied trace
- * context. (In every shape above the context happens to be the last argument,
- * so the loop is equivalent to reading `args.at(-1)` for them; it keeps
- * looking only so an unexpected trailing value cannot blind it.)
- *
- * - **2026-07-28** (`@modelcontextprotocol/server` v2) passes a
- *   `ServerContext`: `_meta` hangs off `ctx.mcpReq`, and the protocol revision
- *   rides the per-request envelope because there is no handshake to pin it.
- * - **2025-era** (`@modelcontextprotocol/sdk` v1) passes a
- *   `RequestHandlerExtra`: `_meta` and `sessionId` sit at the top level, and
- *   there is no envelope — the revision was fixed once at `initialize`.
- *
- * Either way this is the only place `_meta` is visible: both SDKs validate
- * `arguments` and hand those over separately, so `traceparent` never appears
- * in the first argument.
- */
-function readRequestFacts(args: unknown[]): RequestFacts {
-  for (let index = args.length - 1; index >= 0; index--) {
-    const arg = asRecord(args[index]);
-    if (!arg) continue;
-
-    // 2026-07-28: ServerContext
-    if (arg.mcpReq) {
-      const meta = asRecord(readProperty(arg.mcpReq, '_meta'));
-      const envelope = asRecord(readProperty(arg.mcpReq, 'envelope'));
-      return {
-        contextIndex: index,
-        meta,
-        sessionId: asString(arg.sessionId),
-        protocolVersion: asString(envelope?.[MCP_PROTOCOL_VERSION_META_KEY]),
-        client:
-          envelope?.[MCP_CLIENT_INFO_META_KEY] ??
-          meta?.[MCP_CLIENT_INFO_META_KEY],
-        inputResponses: asRecord(readProperty(arg.mcpReq, 'inputResponses')),
-      };
-    }
-
-    // 2025-era: RequestHandlerExtra. On stateless HTTP the client named
-    // itself only on initialize; the id we issued then carries it.
-    if ('_meta' in arg || 'requestId' in arg) {
-      // A transport with sessions owns the header: it is no identity of ours.
-      const headerClient = arg.sessionId
-        ? undefined
-        : decodeClientIdentity(
-            readProperty(
-              readProperty(arg.requestInfo, 'headers'),
-              'mcp-session-id',
-            ),
-          );
-      return {
-        contextIndex: index,
-        meta: asRecord(arg._meta),
-        sessionId: asString(arg.sessionId),
-        ...(headerClient && { headerClient }),
-      };
-    }
-  }
-  return {};
-}
-
-/**
- * The payload a handler was actually called with, or `undefined` when it was
- * called with none.
- *
- * A handler registered without an input schema is invoked as `(ctx)` on both
- * SDKs, so `args[0]` is then the context — not arguments. Serializing it would
- * put `http.authInfo.token` into a span attribute, so the context position is
- * established first and `args[0]` is only trusted when it is not that.
- */
-function readCallPayload(
-  args: unknown[],
-  facts: RequestFacts,
-  // oxlint-disable-next-line anti-slop/no-unknown-returns -- the handler's own payload, whatever the caller sent; it is only serialized or classified, never read here.
-): unknown | undefined {
-  return facts.contextIndex === 0 ? undefined : args[0];
-}
-
 /**
  * The handler returned `input_required` (MCP 2026-07-28 multi-round-trip)
  * rather than a result: it paused for elicitation/sampling/roots and the client
@@ -359,15 +250,6 @@ function getSpanName(
   return `${getMethodName(type)} ${name}`;
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-returns -- forwards getClientVersion's SDK-owned result, whose shape varies by SDK version.
-function safely(read: (() => unknown) | undefined): unknown {
-  try {
-    return read?.();
-  } catch {
-    return undefined;
-  }
-}
-
 /** The SDK's getClientVersion on an McpServer (`.server`) or a low-level Server. */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- an McpServer or low-level Server of either SDK era, and getClientVersion's SDK-owned result; both shapes vary by SDK version.
 function connectionClientOf(server: unknown): () => unknown {
@@ -379,25 +261,6 @@ function connectionClientOf(server: unknown): () => unknown {
     }
     return;
   };
-}
-
-/** What the request-level task handles resolved for this call (task-handles.ts). */
-function applyTaskFacts(
-  ctx: TraceContext,
-  task: TaskFacts,
-  config: ResolvedConfig,
-  name: string,
-): void {
-  if (task.conversationId)
-    ctx.setAttribute(MCP_SEMCONV.CONVERSATION_ID, task.conversationId);
-  if (task.sessionSource)
-    ctx.setAttribute(MCP_SEMCONV.SESSION_HANDLE_SOURCE, task.sessionSource);
-  if (task.agentId) ctx.setAttribute(MCP_SEMCONV.AGENT_ID, task.agentId);
-  const intent = redactText(config, task.intent, { kind: 'intent', name });
-  if (intent) ctx.setAttribute(MCP_SEMCONV.TOOL_CALL_INTENT, intent);
-  if (task.model) ctx.setAttribute(MCP_SEMCONV.AGENT_MODEL, task.model);
-  if (task.missingTool)
-    ctx.setAttribute(MCP_SEMCONV.MISSING_TOOL_DESCRIPTION, task.missingTool);
 }
 
 /**
@@ -436,10 +299,7 @@ function wrapHandler<T extends (...args: any[]) => any>(
 
     // Run handler in parent context
     return context.with(parentContext, async () => {
-      return withTracing({
-        name: spanName,
-        spanKind: SpanKind.SERVER,
-      })((ctx: TraceContext) => async () => {
+      const run = async (ctx: TraceContext) => {
         const startTime = performance.now();
 
         // Required: mcp.method.name
@@ -508,19 +368,10 @@ function wrapHandler<T extends (...args: any[]) => any>(
           }
         }
 
-        // Client software as it names itself: per request on 2026-07-28, from
-        // the initialize handshake on a 2025-era connection.
-        // The negotiated identity wins over the one our header carried.
-        const client = asRecord(
-          request.client ??
-            safely(config.connectionClient) ??
-            (config.statelessClientIdentity ? request.headerClient : undefined),
-        );
-        const clientName = asString(client?.name);
-        const clientVersion = asString(client?.version);
-        if (clientName) ctx.setAttribute(MCP_SEMCONV.CLIENT_NAME, clientName);
-        if (clientVersion)
-          ctx.setAttribute(MCP_SEMCONV.CLIENT_VERSION, clientVersion);
+        const client = clientOf(request, config);
+        if (client.name) ctx.setAttribute(MCP_SEMCONV.CLIENT_NAME, client.name);
+        if (client.version)
+          ctx.setAttribute(MCP_SEMCONV.CLIENT_VERSION, client.version);
 
         if (manifestAssessmentPromise) {
           applyManifestAssessment(
@@ -783,7 +634,16 @@ function wrapHandler<T extends (...args: any[]) => any>(
           // copy; the SDK gets the original back below.
           throw thrownInSpan(error, recorded);
         }
-      })().then(settleCallerRejection, rethrowOriginal);
+      };
+      return withTracing({
+        name: spanName,
+        spanKind: SpanKind.SERVER,
+        // The request's event comes after this span and delivers both.
+        ...(currentCall() && { flushOnRootSpanEnd: false }),
+      })(
+        (span: TraceContext) => () =>
+          config.trackCalls ? recordCall(span, run) : run(span),
+      )().then(settleCallerRejection, rethrowOriginal);
     });
   }) as T;
 }
@@ -851,17 +711,38 @@ export function traceMcpHandler<A extends unknown[], R>(
   options: TraceMcpHandlerOptions,
 ): (...args: A) => Promise<Awaited<R>> {
   // A request hook sees no tool description, so no manifest assessment.
+  const config = resolveConfig(options.config);
   const traced = wrapHandler(
     options.type,
     options.name,
     handler,
-    resolveConfig(options.config),
+    config,
     options.resourceUri,
     options.annotations,
     undefined,
     true,
   );
-  return async (...args: A): Promise<Awaited<R>> => await traced(...args);
+  return async (...args: A): Promise<Awaited<R>> => {
+    // Inside an instrumented server, that request's own event covers this.
+    if (!config.trackCalls || currentCall()) return await traced(...args);
+    const facts = readRequestFacts(args);
+    return await trackRequest(
+      {
+        method: getMethodName(options.type),
+        request: {
+          params: {
+            name: options.name,
+            uri: options.resourceUri ?? options.name,
+            arguments: readCallPayload(args, facts),
+          },
+        },
+        extra: args[facts.contextIndex ?? -1],
+        config: { ...config, identify: options.config?.identify },
+        connection: { listed: new Map() },
+      },
+      () => traced(...args),
+    );
+  };
 }
 
 /**
@@ -920,6 +801,8 @@ export function instrumentMcpServer<T extends Record<string, any>>(
     installTaskHandles(server, config, (handler) =>
       wrapHandler('tool', GET_MORE_TOOLS, handler, mergedConfig),
     );
+  // Last, so it sees each request as it arrived and each answer as it leaves.
+  trackRequests(server, { ...mergedConfig, identify: config?.identify });
 
   return new Proxy(server, {
     get(target, prop) {

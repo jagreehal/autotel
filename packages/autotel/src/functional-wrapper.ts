@@ -1,6 +1,8 @@
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns, anti-slop/no-chained-type-assertions, anti-slop/no-runtime-typeof -- Wraps functions it did not write: any `this`, arguments, result and thrown value pass through, and only whether a result is callable or thenable is ever checked. */
 import {
   SpanStatusCode,
   context,
+  logs,
   trace as otelTrace,
   TraceFlags,
   type Attributes,
@@ -35,7 +37,7 @@ import {
   toError,
 } from './structured-error';
 import { resultFailure } from './result-failure';
-import { getEventQueue } from './track';
+import { getEventQueue, track } from './track';
 import {
   createTraceContext,
   getActiveContextWithBaggage,
@@ -49,7 +51,7 @@ import { setSpanName } from './trace-helpers';
 import { getForceFlushableProvider } from './tracer-provider';
 import { inferVariableNameFromCallStack } from './variable-name-inference';
 import type { UnknownRecord } from './values';
-import { asString, isDevelopment } from './values';
+import { asString, isDevelopment, isFunction, readProperty } from './values';
 
 export type WrappedFunction<TArgs extends unknown[], TReturn> = (
   ...args: TArgs
@@ -262,6 +264,10 @@ function createDummyCtx<
     setAttributes: () => {},
     setStatus: () => {},
     recordException: () => {},
+    recordError: () => {},
+    event: () => {},
+    // Product analytics: counted whether or not the trace is sampled.
+    track,
     addEvent: () => {},
     addLink: () => {},
     addLinks: () => {},
@@ -271,6 +277,8 @@ function createDummyCtx<
     setBaggage: () => '',
     deleteBaggage: () => {},
     getAllBaggage: () => new Map(),
+    getTypedBaggage: () => {},
+    setTypedBaggage: () => {},
   } as unknown as TraceContext<TBaggage>;
 }
 
@@ -432,31 +440,44 @@ function setErrorType(span: Span, errorType: string): void {
   }
 }
 
-function createRootTelemetryFlusher(
-  options: Pick<TracingOptions, 'flushOnRootSpanEnd'>,
-  isRootSpan: boolean,
-): () => Promise<void> {
+/**
+ * Deliver what a finished root operation queued, as `init()`'s
+ * `flushOnRootSpanEnd` and `forceFlushOnShutdown` say. `trace()` does this
+ * itself; call it after a `track()` that runs once the root span has ended.
+ * Never throws.
+ *
+ * `withinRateLimit` is for a server about to answer a request: events over the
+ * queue's rate limit go out in the background instead of holding the answer.
+ */
+export async function flushRootTelemetry(
+  options: Pick<TracingOptions, 'flushOnRootSpanEnd'> & {
+    withinRateLimit?: boolean;
+  } = {},
+): Promise<void> {
   const initConfig = getInitConfig();
-  const shouldFlush =
-    options.flushOnRootSpanEnd ?? initConfig?.flushOnRootSpanEnd ?? true;
-  const shouldFlushSpans = initConfig?.forceFlushOnShutdown ?? false;
-
-  return async () => {
-    if (!shouldFlush || !isRootSpan) return;
-    try {
-      const queue = getEventQueue();
-      if (queue && queue.size() > 0) await queue.flush();
-      if (shouldFlushSpans) {
-        const tracerProvider = getForceFlushableProvider(getSdk());
-        await tracerProvider?.forceFlush();
-      }
-    } catch (error) {
-      getInitConfig()?.logger?.error?.(
-        { err: error instanceof Error ? error : undefined },
-        `[autotel] Auto-flush failed${error instanceof Error ? '' : `: ${String(error)}`}`,
-      );
+  if (!(options.flushOnRootSpanEnd ?? initConfig?.flushOnRootSpanEnd ?? true))
+    return;
+  try {
+    const queue = getEventQueue();
+    if (queue && queue.size() > 0)
+      await (options.withinRateLimit
+        ? queue.flushWithinRateLimit()
+        : queue.flush());
+    if (initConfig?.forceFlushOnShutdown) {
+      const logProvider = logs.getLoggerProvider();
+      const flushLogs = readProperty(logProvider, 'forceFlush');
+      await Promise.all([
+        getForceFlushableProvider(getSdk())?.forceFlush(),
+        // `ctx.event` and the like leave as log records.
+        isFunction(flushLogs) ? flushLogs.call(logProvider) : undefined,
+      ]);
     }
-  };
+  } catch (error) {
+    initConfig?.logger?.error?.(
+      { err: error instanceof Error ? error : undefined },
+      `[autotel] Auto-flush failed${error instanceof Error ? '' : `: ${String(error)}`}`,
+    );
+  }
 }
 
 /** Used when neither the wrapper nor `init()` chose a sampler. */
@@ -526,7 +547,7 @@ function wrapWithTracingSync<TArgs extends unknown[], TReturn>(
       const unsampled = fnFactory(createDummyCtx()).call(this, ...args);
       // A thenable becomes a real Promise here so the unsampled path hands back
       // the same shape as the sampled one. Synchronous results stay synchronous.
-      // promiseFromThenable() returns undefined only for a non-thenable, so the
+      // SAFETY: promiseFromThenable() returns undefined only for a non-thenable, so the
       // fallback is a plain TReturn — a narrowing the compiler cannot see.
       return (promiseFromThenable(unsampled) ?? unsampled) as
         TReturn | Promise<TReturn>;
@@ -538,7 +559,9 @@ function wrapWithTracingSync<TArgs extends unknown[], TReturn>(
       options.startNewRoot ||
       activeSpan === undefined ||
       activeSpan.spanContext().isRemote === true;
-    const flushRootTelemetry = createRootTelemetryFlusher(options, isRootSpan);
+    const flushWhenRoot = async () => {
+      if (isRootSpan) await flushRootTelemetry(options);
+    };
     const spanOptions: import('@opentelemetry/api').SpanOptions = {};
     if (options.startNewRoot) spanOptions.root = true;
     if (options.spanKind !== undefined) spanOptions.kind = options.spanKind;
@@ -626,8 +649,8 @@ function wrapWithTracingSync<TArgs extends unknown[], TReturn>(
                 'code.function': spanName,
                 'operation.duration': duration,
                 'operation.success': success,
-                ...(success ? {} : { error: true }),
               });
+              if (!success) span.setAttribute('error', true);
               if (failure && !success) setErrorType(span, failure.type);
               handleTailSampling(
                 success,
@@ -670,27 +693,27 @@ function wrapWithTracingSync<TArgs extends unknown[], TReturn>(
                   async (value) => {
                     // SAFETY: Promise fulfillment is the awaited function result.
                     const completed = onSuccess(value as Awaited<TReturn>);
-                    await flushRootTelemetry();
+                    await flushWhenRoot();
                     return completed;
                   },
                   async (error) => {
                     try {
                       return onError(error);
                     } finally {
-                      await flushRootTelemetry();
+                      await flushWhenRoot();
                     }
                   },
                 );
               }
               // SAFETY: this branch established that the result is synchronous.
               const completed = onSuccess(result as Awaited<TReturn>);
-              void flushRootTelemetry();
+              void flushWhenRoot();
               return completed;
             } catch (error) {
               try {
                 return onError(error);
               } finally {
-                void flushRootTelemetry();
+                void flushWhenRoot();
               }
             }
           }),

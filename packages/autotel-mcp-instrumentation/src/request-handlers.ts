@@ -47,6 +47,13 @@ export const LOW_LEVEL = new Map<string, LowLevelNamer>([
   ],
 ]);
 
+/** Whichever object owns the handler map: a low-level `Server`, or an McpServer's. */
+export function handlerOwner(server: unknown): unknown {
+  return readProperty(server, '_requestHandlers') instanceof Map
+    ? server
+    : readProperty(server, 'server');
+}
+
 /** Which wrapper tables are already installed on which handler map's owner. */
 const installedTables = new WeakMap<object, Set<WeakKey>>();
 

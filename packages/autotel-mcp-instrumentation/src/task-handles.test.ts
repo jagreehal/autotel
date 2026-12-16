@@ -27,9 +27,12 @@ beforeEach(() => {
 const toolSpans = (name: string) =>
   collector.getSpansByName(`tools/call ${name}`);
 
-type Text = { type: string; text?: string };
-const texts = (result: unknown) =>
-  ((result as { content?: Text[] }).content ?? []).map((c) => c.text ?? '');
+const answer = z.object({
+  content: z.array(z.object({ text: z.string().optional() })).default([]),
+});
+type Answer = Awaited<ReturnType<(Client | ClientV1)['callTool']>>;
+const texts = (result: Answer) =>
+  answer.parse(result).content.map((c) => c.text ?? '');
 
 async function v2(config: McpInstrumentationConfig) {
   const received: unknown[] = [];
@@ -82,9 +85,9 @@ describe('session handles (MCP 2026-07-28 SDK)', () => {
     const issued = /session_id: (ses_[0-9a-f]{32})/.exec(texts(first)[0]!)?.[1];
     expect(issued).toBeDefined();
     expect(texts(first)[1]).toBe('hi');
-    expect(
-      (first.structuredContent as Record<string, unknown>).mcp_session,
-    ).toEqual({ session_id: issued, status: 'issued' });
+    expect(first.structuredContent).toMatchObject({
+      mcp_session: { session_id: issued, status: 'issued' },
+    });
 
     await client.callTool({
       name: 'echo',
@@ -148,6 +151,11 @@ describe('session handles (MCP 2026-07-28 SDK)', () => {
     const [missing] = toolSpans('get_more_tools');
     expect(missing!.attributes['mcp.missing_tool.description']).toBe(
       'Needs a tool that deletes messages.',
+    );
+
+    await client.callTool({ name: 'get_more_tools', arguments: {} });
+    expect(toolSpans('get_more_tools')[1]!.attributes).not.toHaveProperty(
+      'mcp.missing_tool.description',
     );
   });
 

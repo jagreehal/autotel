@@ -102,6 +102,13 @@ import {
   errorToExceptionList,
   formatExceptionForPostHog,
 } from './error-formatter.js';
+import { asMcpAnalytics, MCP_SESSION_ID, UUID } from './mcp-events.js';
+import type {
+  FeatureFlagOptions,
+  PersonProperties,
+  PostHogConfig,
+  StringRedactor,
+} from './types.js';
 import slowRedact from 'slow-redact';
 
 // Type-only import to avoid runtime dependency
@@ -110,190 +117,21 @@ import type { PostHog as PostHogBrowser } from 'posthog-js';
 import type { UnknownRecord } from '../values.js';
 import { asRecord, asString, readProperty, toError } from '../values.js';
 
-/**
- * Error context for enhanced error handling
- *
- * Provides detailed context about the event that caused an error.
- */
-export interface ErrorContext {
-  /** The error that occurred */
-  error: Error;
-
-  /** Event name (if applicable) */
-  eventName?: string;
-
-  /** Event type (event, funnel, outcome, value) */
-  eventType?: 'event' | 'funnel' | 'outcome' | 'value';
-
-  /** Event attributes (filtered) */
-  attributes?: EventAttributes;
-
-  /** Subscriber name */
-  subscriberName: string;
-}
-
-type StringRedactor = (value: string) => string;
-
-export interface PostHogConfig {
-  /** PostHog API key (starts with phc_) - required if not providing custom client */
-  apiKey?: string;
-
-  /** PostHog host (defaults to US cloud) */
-  host?: string;
-
-  /** Enable/disable the subscriber */
-  enabled?: boolean;
-
-  /** Custom PostHog client instance (bypasses apiKey/host) */
-  client?: PostHog;
-
-  /**
-   * Use global browser client (window.posthog)
-   *
-   * When true, uses the PostHog client already loaded on the page via script tag.
-   * This is useful for Next.js apps that initialize PostHog in _app.tsx.
-   *
-   * @example
-   * ```typescript
-   * // Browser - uses window.posthog
-   * const subscriber = new PostHogSubscriber({
-   *   useGlobalClient: true,
-   * });
-   * ```
-   */
-  useGlobalClient?: boolean;
-
-  /**
-   * Serverless mode preset (AWS Lambda, Vercel Functions, Next.js API routes)
-   *
-   * When true, auto-configures for serverless environments:
-   * - flushAt: 1 (send immediately, don't batch)
-   * - flushInterval: 0 (disable interval-based flushing)
-   * - requestTimeout: 3000 (shorter timeout for fast responses)
-   *
-   * @example
-   * ```typescript
-   * // Vercel / Next.js API route
-   * const subscriber = new PostHogSubscriber({
-   *   apiKey: 'phc_...',
-   *   serverless: true,
-   * });
-   * ```
-   */
-  serverless?: boolean;
-
-  // Serverless optimizations
-  /** Flush batch when it reaches this size (default: 20, set to 1 for immediate send) */
-  flushAt?: number;
-
-  /** Flush interval in milliseconds (default: 10000, set to 0 to disable) */
-  flushInterval?: number;
-
-  // Performance tuning
-  /** Disable geoip lookup to reduce request size (default: false) */
-  disableGeoip?: boolean;
-
-  /** Request timeout in milliseconds (default: 10000) */
-  requestTimeout?: number;
-
-  /** Send feature flag evaluation events (default: true) */
-  sendFeatureFlags?: boolean;
-
-  /**
-   * Automatically filter out undefined and null values from attributes
-   *
-   * When true (default), undefined and null values are removed before sending.
-   * This improves DX when passing objects with optional properties.
-   *
-   * @default true
-   *
-   * @example
-   * ```typescript
-   * // With filterUndefinedValues: true (default)
-   * subscriber.trackEvent('user.action', {
-   *   userId: user.id,
-   *   email: user.email,        // might be undefined - will be filtered
-   *   plan: user.subscription,  // might be null - will be filtered
-   * });
-   * ```
-   */
-  filterUndefinedValues?: boolean;
-
-  // Error handling
-  /** Error callback for debugging and monitoring */
-  onError?: (error: Error) => void;
-
-  /**
-   * Enhanced error callback with event context
-   *
-   * Provides detailed context about the event that caused the error.
-   * If both onError and onErrorWithContext are provided, both are called.
-   *
-   * @example
-   * ```typescript
-   * const subscriber = new PostHogSubscriber({
-   *   apiKey: 'phc_...',
-   *   onErrorWithContext: (ctx) => {
-   *     console.error(`Failed to track ${ctx.eventType}: ${ctx.eventName}`, ctx.error);
-   *     Sentry.captureException(ctx.error, { extra: ctx });
-   *   }
-   * });
-   * ```
-   */
-  onErrorWithContext?: (context: ErrorContext) => void;
-
-  /** Known attribute paths to redact using slow-redact (path-based, immutable). */
-  redactPaths?: string[];
-
-  /** String redactor for value-based PII scanning. Applied after path-based redaction. */
-  stringRedactor?: StringRedactor;
-
-  /** Enable debug logging (default: false) */
-  debug?: boolean;
-}
-
-/**
- * PostHog feature flag options
- */
-export interface FeatureFlagOptions {
-  /** Group context for group-based feature flags */
-  groups?: Record<string, string | number>;
-
-  /** Group properties for feature flag evaluation */
-  groupProperties?: Record<string, Record<string, unknown>>;
-
-  /** Person properties for feature flag evaluation */
-  personProperties?: Record<string, unknown>;
-
-  /** Only evaluate locally, don't send $feature_flag_called event */
-  onlyEvaluateLocally?: boolean;
-
-  /** Send feature flag events even if disabled globally */
-  sendFeatureFlagEvents?: boolean;
-}
-
-/**
- * Person properties for identify calls
- */
-export interface PersonProperties {
-  /** Set properties (will update existing values) */
-  $set?: Record<string, unknown>;
-
-  /** Set properties only if they don't exist */
-  $set_once?: Record<string, unknown>;
-
-  /** Any custom properties */
-  [key: string]: unknown;
-}
+export type {
+  ErrorContext,
+  FeatureFlagOptions,
+  PersonProperties,
+  PostHogConfig,
+} from './types.js';
 
 const TRACE_ID = /^[0-9a-f]{32}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const JOIN_ID_SHAPES: Record<string, RegExp> = {
+const SESSION_ID = new RegExp(`${UUID.source}|${MCP_SESSION_ID.source}`, 'i');
+const JOIN_ID_PATTERNS = {
   $trace_id: TRACE_ID,
   $span_id: /^[0-9a-f]{16}$/,
   $linked_trace_ids: TRACE_ID,
-  $session_id: UUID,
-};
+  $session_id: SESSION_ID,
+} satisfies UnknownRecord;
 
 /**
  * Keys whose value is a join id in its exact shape. A value pattern (a card number) matches inside about 1 in 2,000
@@ -301,13 +139,13 @@ const JOIN_ID_SHAPES: Record<string, RegExp> = {
  * slot (free-form baggage, a URL) is masked like any other property.
  */
 function joinIdKeys(properties: UnknownRecord): string[] {
-  return Object.entries(JOIN_ID_SHAPES)
-    .filter(([key, shape]) => {
+  return Object.entries(JOIN_ID_PATTERNS)
+    .filter(([key, pattern]) => {
       const value = properties[key];
       const values = Array.isArray(value) ? value : [value];
       return (
         values.length > 0 &&
-        values.every((v) => typeof v === 'string' && shape.test(v))
+        values.every((v) => pattern.test(asString(v) ?? ''))
       );
     })
     .map(([key]) => key);
@@ -338,7 +176,8 @@ export class PostHogSubscriber extends EventSubscriber {
     // differ from posthog-node's. The hop is TypeScript's: the two client
     // types share a name and nothing else.
     return this.isBrowserClient && this.posthog
-      ? (this.posthog as unknown as PostHogBrowser)
+      ? // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- see SAFETY above: two unrelated client types.
+        (this.posthog as unknown as PostHogBrowser)
       : undefined;
   }
   private pathRedactor: ((obj: UnknownRecord) => UnknownRecord) | null = null;
@@ -458,13 +297,12 @@ export class PostHogSubscriber extends EventSubscriber {
 
   /**
    * Feature-flag options as posthog-node's own parameter type.
-   *
-   * SAFETY: FeatureFlagOptions above mirrors the fields posthog-node accepts -
-   * groups, person and group properties, and the two evaluation switches. The
-   * SDK declares them inline on each method rather than as a named type, so
-   * the correspondence is stated here once instead of at each call.
    */
   private flagOptions(options?: FeatureFlagOptions) {
+    // SAFETY: FeatureFlagOptions above mirrors the fields posthog-node accepts -
+    // groups, person and group properties, and the two evaluation switches. The
+    // SDK declares them inline on each method rather than as a named type, so
+    // the correspondence is stated here once instead of at each call.
     return options as Parameters<PostHog['isFeatureEnabled']>[2];
   }
 
@@ -472,7 +310,7 @@ export class PostHogSubscriber extends EventSubscriber {
     return asString(attributes?.userId) ?? asString(attributes?.user_id);
   }
 
-  // No user: the session id if it is a UUID (PostHog's shape; anything else
+  // No user: the session id if it has a generated shape (anything else
   // could be personal data, and the distinct id is never redacted), else a
   // fresh UUID, as PostHog advises for personless events. A shared constant
   // would merge them into one profile.
@@ -480,7 +318,9 @@ export class PostHogSubscriber extends EventSubscriber {
     const sessionId = asString(attributes?.['session.id']);
     return (
       this.userId(attributes) ??
-      (sessionId && UUID.test(sessionId) ? sessionId : crypto.randomUUID())
+      (sessionId && SESSION_ID.test(sessionId)
+        ? sessionId
+        : crypto.randomUUID())
     );
   }
 
@@ -517,6 +357,7 @@ export class PostHogSubscriber extends EventSubscriber {
   }
 
   /** One value, redacted: a string masked, a container walked. */
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- walks whatever property values the caller sent, and returns the same kind of value.
   private redactValue(value: unknown): unknown {
     const text = asString(value);
     if (text !== undefined) return this.stringRedactor!(text);
@@ -541,11 +382,34 @@ export class PostHogSubscriber extends EventSubscriber {
    * - autotel.span_id → $span_id
    * - autotel.correlation_id → $correlation_id
    * - autotel.trace_url → $trace_url
+   *
+   * MCP call events become PostHog's own `$mcp_*` events (mcp-events.ts).
    */
   protected async sendToDestination(payload: EventPayload): Promise<void> {
     await this.ensureInitialized();
+    const events = await asMcpAnalytics(payload);
+    for (const event of events) this.capture(event);
+    // The last event of an MCP request: what its tool tracked goes with it.
+    if (this.config.serverless && events[0] !== payload) await this.delivered();
+  }
 
+  /** Until PostHog has what was captured, or `requestTimeout` has passed. */
+  private async delivered(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, this.config.requestTimeout);
+    });
+    try {
+      await Promise.race([this.posthog?.flush(), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private capture(payload: EventPayload): void {
     // Filter attributes if enabled (default: true)
+    // SAFETY: filterAttributes only drops null and undefined values; its input
+    // type omits the arrays and objects it passes through unchanged.
     const filteredAttributes =
       this.config.filterUndefinedValues === false
         ? payload.attributes
@@ -656,14 +520,18 @@ export class PostHogSubscriber extends EventSubscriber {
       this.browserClient?.capture(payload.name, redactedProperties);
     } else {
       // Server API: capture({ distinctId, event, properties, groups })
-      this.posthog?.capture({
+      const message: Parameters<PostHog['capture']>[0] = {
         distinctId,
         event: payload.name,
         properties: redactedProperties,
-        ...(filteredAttributes?.groups
-          ? { groups: filteredAttributes.groups as Record<string, string> }
-          : {}),
-      });
+        timestamp: new Date(payload.timestamp),
+      };
+      if (filteredAttributes?.groups) {
+        // SAFETY: `groups` is documented as PostHog's own { type: key } map;
+        // event attributes have no type for it.
+        message.groups = filteredAttributes.groups as Record<string, string>;
+      }
+      this.posthog?.capture(message);
     }
   }
 
@@ -868,7 +736,7 @@ export class PostHogSubscriber extends EventSubscriber {
   async groupIdentify(
     groupType: string,
     groupKey: string | number,
-    properties?: Record<string, unknown>,
+    properties?: UnknownRecord,
   ): Promise<void> {
     if (!this.enabled) return;
     await this.ensureInitialized();
@@ -928,6 +796,7 @@ export class PostHogSubscriber extends EventSubscriber {
    * Otherwise, formats and sends via posthog-node capture API.
    */
   async captureException(
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- a caught value can be anything.
     error: unknown,
     options?: {
       distinctId?: string;
@@ -956,11 +825,11 @@ export class PostHogSubscriber extends EventSubscriber {
         this.stringRedactor ?? undefined,
       );
 
-      const properties = {
+      const properties: UnknownRecord = {
         ...formatted,
         ...options?.additionalProperties,
-        ...(options?.distinctId ? {} : { $process_person_profile: false }),
       };
+      if (!options?.distinctId) properties.$process_person_profile = false;
 
       this.posthog?.capture({
         distinctId: options?.distinctId || crypto.randomUUID(),

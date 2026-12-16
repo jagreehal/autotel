@@ -2,6 +2,9 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { context } from '@opentelemetry/api';
+import { parseConfig, setConfig } from 'autotel-edge';
+import { track } from './runtime.edge';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -51,5 +54,27 @@ describe('edge runtime split', () => {
         },
       },
     });
+  });
+
+  it('delivers a tracked call to the edge subscribers before it resolves', async () => {
+    const delivered: string[] = [];
+    const config = parseConfig({
+      service: { name: 'worker' },
+      spanProcessors: [],
+      subscribers: [
+        async (event) => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          delivered.push(event.name);
+        },
+      ],
+    });
+    await context.with(setConfig(config), () =>
+      track('mcp.tool_call', { 'gen_ai.tool.name': 'find' }),
+    );
+    expect(delivered).toEqual(['mcp.tool_call']);
+  });
+
+  it('tracks nothing, and does not fail, with no edge config', async () => {
+    await expect(track('mcp.tool_call', {})).resolves.toBeUndefined();
   });
 });

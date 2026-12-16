@@ -714,8 +714,8 @@ export interface AutotelConfig {
   /**
    * Force-flush OpenTelemetry spans on shutdown (default: false)
    *
-   * When enabled, spans are force-flushed along with events on root
-   * span completion. This is useful for serverless/short-lived processes where
+   * When enabled, spans and log records are force-flushed along with events on
+   * root span completion. This is useful for serverless/short-lived processes where
    * spans may not export before the process ends.
    *
    * - true: Force-flush spans on root span completion (~50-200ms latency)

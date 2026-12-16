@@ -166,6 +166,25 @@ export const MCP_SEMCONV = {
   CLIENT_NAME: 'mcp.client.name',
   CLIENT_VERSION: 'mcp.client.version',
   MISSING_TOOL_DESCRIPTION: 'mcp.missing_tool.description',
+
+  // === Call events only (`trackCalls`; see analytics.ts) ===
+  // Never on spans, which have their own duration, status and resource.
+  SERVER_NAME: 'mcp.server.name',
+  SERVER_VERSION: 'mcp.server.version',
+  CALL_STARTED_AT: 'mcp.call.started_at',
+  CALL_DURATION_MS: 'mcp.call.duration_ms',
+  CALL_IS_ERROR: 'mcp.call.is_error',
+  EVENT_SESSION_ID: 'session.id',
+  USER_AGENT: 'user_agent.original',
+  CLIENT_VENDOR: 'mcp.client.vendor',
+  TOOL_DESCRIPTION: 'gen_ai.tool.description',
+  TOOL_ARGUMENT_NAMES: 'mcp.tool.arguments.names',
+  TOOLS_LISTED: 'mcp.tools.listed',
+  INPUT_REQUESTS: 'mcp.input.requests',
+  INPUT_RESPONSES: 'mcp.input.responses',
+  EXCEPTION_TYPE: 'exception.type',
+  EXCEPTION_MESSAGE: 'exception.message',
+  EXCEPTION_STACKTRACE: 'exception.stacktrace',
 } as const;
 
 /**
@@ -221,6 +240,18 @@ export const MCP_SKILLS_EXTENSION = 'io.modelcontextprotocol/skills';
 
 /** `_meta` key naming the task a message belongs to (`{ taskId }`). */
 export const MCP_RELATED_TASK_META_KEY = 'io.modelcontextprotocol/related-task';
+
+/** Product-analytics event names, one per request (`trackCalls`). */
+export const MCP_CALL_EVENT = {
+  tool: 'mcp.tool_call',
+  resource: 'mcp.resource_read',
+  prompt: 'mcp.prompt_get',
+  initialize: 'mcp.initialize',
+  toolsList: 'mcp.tools_list',
+  resourcesList: 'mcp.resources_list',
+  promptsList: 'mcp.prompts_list',
+  unknownTool: 'mcp.unknown_tool',
+} as const;
 
 /** Security event names (emitted via ctx.track). */
 export const MCP_SECURITY_EVENT = {

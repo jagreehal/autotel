@@ -47,6 +47,8 @@ export const app = new Skybridge({
 
 `skybridgeTracing(config)` takes `McpInstrumentationConfig`. `captureToolArgs`
 and `captureToolResults` stay off by default because payloads can carry PII.
+`trackCalls: true` also sends one product-analytics event per traced call; see
+`autotel-mcp-instrumentation`.
 
 ## What you get
 

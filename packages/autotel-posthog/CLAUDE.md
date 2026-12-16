@@ -38,6 +38,7 @@ Peer, not a bundled dependency: two copies of `posthog-js` on one page means two
 - **Built on `autotel-web/join`.** `posthogCompatibility` is an `enrichSpans()` call: PostHog's session id as `session`, identity and flags in `onStart`, the replay URL in `onFailure`. Fill-vs-assign, guarding, the rotated-session check and the once-per-reason diagnostics (`[autotel-web:posthog]`) live there, not here. Anything PostHog-agnostic belongs in `autotel-web/join` so the Sentry join and users' own joins get it too.
 - **`posthogSessionId`** — for the minimal `autotel-web` build, which has no processor pipeline. Plugs into `init({ session: { id } })`.
 - **`PostHogSubscriber`** (`autotel-posthog/subscriber`) — server-side product events, writing the same `$trace_id` / `$span_id` names the browser hook does.
+- **MCP call events** (`src/subscriber/mcp-events.ts`): renames autotel's `mcp.*` call events to PostHog's `$mcp_*`. PostHog's views require `$mcp_source: 'posthog_mcp_analytics'`, whoever sends the event. An accepted task is deliberately not a `$mcp_tool_call`. A failed call also sends an `$exception`, without intent, model, duration or payloads. Only an issued `ses_` id is used as a distinct id; any other is hashed, since distinct ids are never redacted, except a UUID from baggage, which is the browser session a replay is keyed on.
 
 ## Boundaries
 

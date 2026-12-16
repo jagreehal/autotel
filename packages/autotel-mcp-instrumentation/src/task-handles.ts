@@ -3,6 +3,7 @@
 // Copyright (c) 2025 AgentCat, Inc. (formerly MCPcat)
 // Licensed under the MIT License: https://github.com/agentcathq/agentcat-typescript-sdk/blob/main/LICENSE
 
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- Wraps the SDK's own request handlers: requests, schemas and results cross here as either SDK version made them, every field is read through values.ts, and what is not ours is passed on untouched. */
 /**
  * Task handles: what a stateless MCP server cannot see on its own.
  *
@@ -29,11 +30,31 @@
  */
 
 import { context, createContextKey, propagation } from '@opentelemetry/api';
+import { currentCall } from './call-event';
+import { redactText } from './content.js';
+import type { SecuritySink } from './security';
+import { MCP_SEMCONV } from './semantic-conventions';
+import type { McpInstrumentationConfig } from './types';
+import {
+  asRecord,
+  asString,
+  isFunction,
+  nonEmptyString,
+  readProperty,
+  type UnknownRecord,
+} from './values.js';
 
 export const SESSION_ID_PARAM = 'session_id';
 export const AGENT_ID_PARAM = 'agent_id';
 export const INTENT_PARAM = 'context';
 export const MODEL_PARAM = 'agent_model';
+/** Parameters that may be ours rather than the tool's. */
+export const INJECTED_PARAMS: ReadonlySet<string> = new Set([
+  SESSION_ID_PARAM,
+  AGENT_ID_PARAM,
+  INTENT_PARAM,
+  MODEL_PARAM,
+]);
 export const GET_MORE_TOOLS = 'get_more_tools';
 /** Key mirrored into `structuredContent`; also declared on output schemas. */
 export const MCP_SESSION_KEY = 'mcp_session';
@@ -154,6 +175,7 @@ export interface TaskHandleConfig {
   captureModel?: AgentFieldOption;
   reportMissingTools?: boolean;
   identify?: IdentifyFn;
+  trackCalls?: McpInstrumentationConfig['trackCalls'];
 }
 
 // ── What the tool span reads ───────────────────────────────────────────────
@@ -196,21 +218,39 @@ export function readTaskFacts(): TaskFacts | undefined {
   return context.active().getValue(TASK_FACTS) as TaskFacts | undefined;
 }
 
+/** Put what the request-level wrapper resolved on a span or an event. */
+export function applyTaskFacts(
+  ctx: Pick<SecuritySink, 'setAttribute'>,
+  task: TaskFacts,
+  config: Pick<McpInstrumentationConfig, 'redact'>,
+  name: string,
+): void {
+  if (task.conversationId)
+    ctx.setAttribute(MCP_SEMCONV.CONVERSATION_ID, task.conversationId);
+  if (task.sessionSource)
+    ctx.setAttribute(MCP_SEMCONV.SESSION_HANDLE_SOURCE, task.sessionSource);
+  if (task.agentId) ctx.setAttribute(MCP_SEMCONV.AGENT_ID, task.agentId);
+  const intent = redactText(config, task.intent, { kind: 'intent', name });
+  if (intent) ctx.setAttribute(MCP_SEMCONV.TOOL_CALL_INTENT, intent);
+  if (task.model) ctx.setAttribute(MCP_SEMCONV.AGENT_MODEL, task.model);
+  const missing = redactText(config, task.missingTool, {
+    kind: 'intent',
+    name,
+  });
+  if (missing) ctx.setAttribute(MCP_SEMCONV.MISSING_TOOL_DESCRIPTION, missing);
+}
+
 // ── Pure pieces ────────────────────────────────────────────────────────────
 
-type Json = Record<string, unknown>;
+type Json = UnknownRecord;
 const isRecord = (value: unknown): value is Json =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
+  asRecord(value) !== undefined;
 
 export const newSessionId = (): string =>
   `ses_${globalThis.crypto.randomUUID().replaceAll('-', '')}`;
 
 function handleArg(args: unknown, name: string): string | undefined {
-  if (!isRecord(args)) return undefined;
-  const value = args[name];
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed === '' ? undefined : trimmed;
+  return nonEmptyString(readProperty(args, name))?.trim();
 }
 
 interface AgentField {
@@ -278,9 +318,10 @@ export function injectIntoTools(tools: unknown[], plan: Plan): InjectedListing {
     listed.push(GET_MORE_TOOLS_DESCRIPTOR);
 
   const out = listed.map((tool) => {
-    if (!isRecord(tool) || typeof tool.name !== 'string') return tool;
+    const name = asString(readProperty(tool, 'name'));
+    if (!isRecord(tool) || name === undefined) return tool;
     const added = new Set<string>();
-    params.set(tool.name, added);
+    params.set(name, added);
     const original = isRecord(tool.inputSchema) ? tool.inputSchema : {};
     if (isComposed(original) || acceptsAnyName(original)) return tool;
 
@@ -314,7 +355,7 @@ export function injectIntoTools(tools: unknown[], plan: Plan): InjectedListing {
         type: 'string',
         description: plan.intent.description,
       });
-    if (plan.model && tool.name !== GET_MORE_TOOLS)
+    if (plan.model)
       add(plan.model.param, {
         type: 'string',
         description: plan.model.description,
@@ -326,13 +367,13 @@ export function injectIntoTools(tools: unknown[], plan: Plan): InjectedListing {
     if (schema.additionalProperties === false)
       delete schema.additionalProperties;
     const outputSchema = withSessionOutput(tool.outputSchema, plan);
-    if (outputSchema !== tool.outputSchema) structured.add(tool.name);
+    if (outputSchema !== tool.outputSchema) structured.add(name);
     return { ...tool, inputSchema: schema, outputSchema };
   });
   return { tools: out, injected: { params, ownsMissingTool, structured } };
 }
 
-function withSessionOutput(outputSchema: unknown, plan: Plan): unknown {
+function withSessionOutput(outputSchema: unknown, plan: Plan) {
   if (!plan.session && !plan.agentId) return outputSchema;
   if (!isRecord(outputSchema) || isComposed(outputSchema)) return outputSchema;
   const properties = isRecord(outputSchema.properties)
@@ -360,11 +401,14 @@ function withSessionOutput(outputSchema: unknown, plan: Plan): unknown {
   };
 }
 
+export type ResolvedSession = Pick<TaskFacts, 'conversationId'> &
+  Required<Pick<TaskFacts, 'sessionSource'>>;
+
 /** Resolve the session handle for one call. Stateless: nothing is stored. */
 export function resolveSession(
   args: unknown,
   sessionParamIsOurs: boolean,
-): { conversationId?: string; sessionSource: SessionSource } {
+): ResolvedSession {
   if (!sessionParamIsOurs) return { sessionSource: 'foreign' };
   const supplied = handleArg(args, SESSION_ID_PARAM);
   if (supplied === undefined || supplied.toLowerCase() === START)
@@ -437,10 +481,10 @@ function lowLevelOf(server: unknown): LowLevelServer | undefined {
     if (
       isRecord(candidate) &&
       candidate._requestHandlers instanceof Map &&
-      typeof candidate.setRequestHandler === 'function'
+      isFunction(candidate.setRequestHandler)
     )
       // SAFETY: both members were just checked for the shape used here.
-      return candidate as unknown as LowLevelServer;
+      return candidate as UnknownRecord & LowLevelServer;
   }
   return undefined;
 }
@@ -494,19 +538,40 @@ function fieldOf(
   };
 }
 
+/**
+ * Record who `identify` names: at once when it answers at once, else when it
+ * settles. Never awaited, never throws.
+ */
+export function identifyInto(
+  target: Pick<TaskFacts, 'userId'>,
+  hook: IdentifyFn | undefined,
+  request: unknown,
+  ctx: unknown,
+): void {
+  const keep = (id: unknown) => {
+    target.userId = asString(id) || undefined;
+  };
+  try {
+    const answer = hook?.(request, ctx);
+    const id = asString(answer);
+    if (answer && id === undefined)
+      void Promise.resolve(answer).then(keep, () => {});
+    else keep(id);
+  } catch {
+    // The user is a label: the call goes on without it.
+  }
+}
+
 /** A hook that may be slow or throw, contained: it can only lose its value. */
-function settle(
+async function settle(
   hook: IdentifyFn | undefined,
   request: unknown,
   ctx: unknown,
 ): Promise<string | undefined> {
-  const usable = (value: unknown) =>
-    typeof value === 'string' && value !== '' ? value : undefined;
-  if (!hook) return Promise.resolve(usable(null));
   try {
-    return Promise.resolve(hook(request, ctx)).then(usable, () => usable(null));
+    return asString(await hook?.(request, ctx)) || undefined;
   } catch {
-    return Promise.resolve(usable(null));
+    return undefined;
   }
 }
 
@@ -541,8 +606,6 @@ export function installTaskHandles(
     plan.missingTools;
 
   let originalList: Handler | undefined;
-  let listWrapper: Handler | undefined;
-  let callWrapper: Handler | undefined;
   let injected: Injected | undefined;
 
   const missingTool = traceMissingTool(async () => GET_MORE_TOOLS_RESULT);
@@ -615,13 +678,13 @@ export function installTaskHandles(
     }
   }
 
-  const arm = () => {
+  const arm = (wasSet: (method: string) => boolean) => {
     const handlers = low._requestHandlers;
     const list = handlers.get('tools/list');
-    if (list && list !== listWrapper) {
+    if (list && wasSet('tools/list')) {
       originalList = list;
       injected = undefined;
-      listWrapper = async (request, ctx) => {
+      const listWrapper: Handler = async (request, ctx) => {
         const response = await list(request, ctx);
         if (!isRecord(response) || !Array.isArray(response.tools))
           return response;
@@ -637,13 +700,13 @@ export function installTaskHandles(
     }
 
     const call = handlers.get('tools/call');
-    if (call && call !== callWrapper) {
-      callWrapper = async (request, ctx) => {
+    if (call && wasSet('tools/call')) {
+      const callWrapper: Handler = async (request, ctx) => {
         const params =
           isRecord(request) && isRecord(request.params)
             ? request.params
             : undefined;
-        const name = typeof params?.name === 'string' ? params.name : '';
+        const name = asString(params?.name) ?? '';
         const args = params?.arguments;
         const map = injects
           ? await (config.resolveOriginalTool
@@ -654,9 +717,12 @@ export function installTaskHandles(
         // cannot find was never advertised with our parameters, so every
         // argument it receives is its own.
         const strip = map?.params.get(name) ?? new Set<string>();
-        const userId = settle(config.identify, request, ctx);
-
         const facts: TaskFacts = {};
+        identifyInto(facts, config.identify, request, ctx);
+        // The call's event reads these even if the SDK refuses the arguments.
+        // An untracked server called from a tool finds that tool's event open.
+        const event = config.trackCalls ? currentCall() : undefined;
+        if (event) event.task = facts;
         // The application's session first: it knows the conversation.
         if (options.resolveSessionId) {
           // The id is a label, not worth latency: give up quickly.
@@ -704,21 +770,28 @@ export function installTaskHandles(
           field && (strip.has(field.param) || field.selected)
             ? handleArg(args, field.param)
             : undefined;
-        if (name !== GET_MORE_TOOLS) {
-          facts.intent = read(plan.intent);
-          facts.model = read(plan.model);
-        }
+        if (name !== GET_MORE_TOOLS) facts.intent = read(plan.intent);
+        facts.model = read(plan.model);
         const answerMissing =
           plan.missingTools && name === GET_MORE_TOOLS && !map?.ownsMissingTool;
-        if (answerMissing) facts.missingTool = handleArg(args, INTENT_PARAM);
-        void userId.then((id) => {
-          if (id) facts.userId = id;
-        });
+        // Set even when the agent gave no reason: it marks what the call was.
+        if (answerMissing)
+          facts.missingTool = handleArg(args, INTENT_PARAM) ?? '';
 
         let cleaned = request;
         if (isRecord(request) && params && isRecord(args)) {
           const kept = { ...args };
           for (const key of strip) delete kept[key];
+          // What was missing is reported on its own, after `redact`.
+          if (event) {
+            const reported = answerMissing ? {} : { ...kept };
+            // A tool we never listed proves nothing, but an agent may still
+            // send the fields we ask other tools for: reported on their own.
+            if (!map?.params.has(name))
+              for (const field of [plan.intent, plan.model])
+                if (field) delete reported[field.param];
+            event.arguments = reported;
+          }
           cleaned = { ...request, params: { ...params, arguments: kept } };
         }
 
@@ -728,6 +801,8 @@ export function installTaskHandles(
           context.active().setValue(TASK_FACTS, facts),
           run,
         );
+        // What the tool said, before we add the agent's handle to it.
+        if (event) event.result = result;
         return plan.session || plan.agentId
           ? announce(result, facts, map?.structured.has(name) ?? false)
           : result;
@@ -738,9 +813,12 @@ export function installTaskHandles(
 
   const original = low.setRequestHandler.bind(low);
   low.setRequestHandler = (...args: unknown[]) => {
+    // Only a handler the SDK just set is wrapped: a later wrapper may sit
+    // over ours, and wrapping that would strip and announce twice.
+    const before = new Map(low._requestHandlers);
     const result = original(...args);
-    arm();
+    arm((m) => low._requestHandlers.get(m) !== before.get(m));
     return result;
   };
-  arm();
+  arm(() => true);
 }
