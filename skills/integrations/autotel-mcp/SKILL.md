@@ -61,6 +61,19 @@ Works with Jaeger 2.22 and later through `/api/v3`, and `AUTOTEL_BACKEND=auto` d
 
 Each signal is wired only if its URL is set. Missing signals are cleanly reported as unsupported.
 
+### autotel-devtools (share one local receiver)
+
+```json
+{
+  "env": {
+    "AUTOTEL_BACKEND": "devtools",
+    "DEVTOOLS_BASE_URL": "http://localhost:4318"
+  }
+}
+```
+
+The built-in collector and `npx autotel-devtools` both want `:4318`. When the person already runs devtools (its UI is open, or test runs export to it), read from it rather than start a second receiver: the agent and the person then see the same traces. This is the setup for debugging a failed test: `autotel-playwright` and `autotel-vitest` annotate each test with `otel-trace-id` / `otel-trace`, and `summarize_trace` / `get_trace` with that id return the test span, its browser requests and the server spans that joined it.
+
 ### Auto-detect
 
 ```json
@@ -122,27 +135,28 @@ Clients that render MCP Apps (Claude, ChatGPT, VS Code) show `get_trace` as an i
 
 ## Environment Variables
 
-| Variable                        | Default                  | Purpose                                                                                     |
-| ------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------- |
-| `AUTOTEL_BACKEND`               | `collector`              | `collector` / `jaeger` / `tempo` / `prometheus` / `loki` / `stack` / `auto` / `fixture`     |
-| `AUTOTEL_TRANSPORT`             | `stdio`                  | `stdio` / `http`                                                                            |
-| `AUTOTEL_PORT` / `AUTOTEL_HOST` | `3000` / `127.0.0.1`     | HTTP bind                                                                                   |
-| `AUTOTEL_ALLOWED_HOSTS`         | localhost only           | Hostnames the HTTP endpoint answers for (no scheme or port; replaces the localhost default) |
-| `AUTOTEL_ALLOWED_ORIGINS`       | localhost only           | Hostnames of browser origins allowed to call it (`app.example.com`)                         |
-| `AUTOTEL_COLLECTOR_PORT`        | `4318`                   | OTLP receiver port (collector backend)                                                      |
-| `AUTOTEL_PERSIST`               | —                        | libsql file path (persistent collector storage)                                             |
-| `AUTOTEL_RETENTION_MS`          | `3600000` / `86400000`   | Data retention (in-memory / persistent)                                                     |
-| `JAEGER_BASE_URL`               | `http://localhost:16686` | Jaeger backend                                                                              |
-| `TEMPO_BASE_URL`                | `http://localhost:3200`  | Tempo backend                                                                               |
-| `PROMETHEUS_BASE_URL`           | `http://localhost:9090`  | Prometheus backend                                                                          |
-| `LOKI_BASE_URL`                 | `http://localhost:3100`  | Loki backend                                                                                |
-| `AUTOTEL_LLM_PRICES_JSON`       | —                        | Path to custom model pricing JSON                                                           |
-| `AUTOTEL_SOURCEMAPS`            | —                        | Directory of production `.map` files for source-mapping exception stacks                    |
-| `AUTOTEL_ISSUES_DESTINATION`    | —                        | JSON destination (webhook, claude-code, cursor, devin, slack, pagerduty) for issue sends    |
-| `AUTOTEL_ISSUES_WEBHOOK`        | —                        | Webhook shorthand; `AUTOTEL_ISSUES_WEBHOOK_SECRET` signs it with HMAC-SHA256                |
-| `AUTOTEL_ISSUES_THRESHOLD`      | `5`                      | Occurrences before an issue is sent                                                         |
-| `AUTOTEL_ISSUES_QUIET_MINUTES`  | `60`                     | Silence after which a new occurrence counts as a recurrence                                 |
-| `AUTOTEL_ISSUES_STATE`          | beside `--persist`       | JSON file for sent-state and run history                                                    |
+| Variable                        | Default                  | Purpose                                                                                              |
+| ------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `AUTOTEL_BACKEND`               | `collector`              | `collector` / `devtools` / `jaeger` / `tempo` / `prometheus` / `loki` / `stack` / `auto` / `fixture` |
+| `DEVTOOLS_BASE_URL`             | `http://localhost:4318`  | autotel-devtools to read from (devtools backend)                                                     |
+| `AUTOTEL_TRANSPORT`             | `stdio`                  | `stdio` / `http`                                                                                     |
+| `AUTOTEL_PORT` / `AUTOTEL_HOST` | `3000` / `127.0.0.1`     | HTTP bind                                                                                            |
+| `AUTOTEL_ALLOWED_HOSTS`         | localhost only           | Hostnames the HTTP endpoint answers for (no scheme or port; replaces the localhost default)          |
+| `AUTOTEL_ALLOWED_ORIGINS`       | localhost only           | Hostnames of browser origins allowed to call it (`app.example.com`)                                  |
+| `AUTOTEL_COLLECTOR_PORT`        | `4318`                   | OTLP receiver port (collector backend)                                                               |
+| `AUTOTEL_PERSIST`               | —                        | libsql file path (persistent collector storage)                                                      |
+| `AUTOTEL_RETENTION_MS`          | `3600000` / `86400000`   | Data retention (in-memory / persistent)                                                              |
+| `JAEGER_BASE_URL`               | `http://localhost:16686` | Jaeger backend                                                                                       |
+| `TEMPO_BASE_URL`                | `http://localhost:3200`  | Tempo backend                                                                                        |
+| `PROMETHEUS_BASE_URL`           | `http://localhost:9090`  | Prometheus backend                                                                                   |
+| `LOKI_BASE_URL`                 | `http://localhost:3100`  | Loki backend                                                                                         |
+| `AUTOTEL_LLM_PRICES_JSON`       | —                        | Path to custom model pricing JSON                                                                    |
+| `AUTOTEL_SOURCEMAPS`            | —                        | Directory of production `.map` files for source-mapping exception stacks                             |
+| `AUTOTEL_ISSUES_DESTINATION`    | —                        | JSON destination (webhook, claude-code, cursor, devin, slack, pagerduty) for issue sends             |
+| `AUTOTEL_ISSUES_WEBHOOK`        | —                        | Webhook shorthand; `AUTOTEL_ISSUES_WEBHOOK_SECRET` signs it with HMAC-SHA256                         |
+| `AUTOTEL_ISSUES_THRESHOLD`      | `5`                      | Occurrences before an issue is sent                                                                  |
+| `AUTOTEL_ISSUES_QUIET_MINUTES`  | `60`                     | Silence after which a new occurrence counts as a recurrence                                          |
+| `AUTOTEL_ISSUES_STATE`          | beside `--persist`       | JSON file for sent-state and run history                                                             |
 
 ## LLM Cost Attribution
 

@@ -5,7 +5,7 @@
  * context into requests to your API so "test → API" appears as one trace.
  *
  * @example
- * // globalSetup.ts: init({ service: 'e2e-tests' });
+ * // globalSetup.ts: export default createGlobalSetup({ service: 'e2e-tests' });
  * // In spec:
  * import { test, expect } from 'autotel-playwright';
  * test('checks health', async ({ page }) => {
@@ -27,8 +27,11 @@ import type {
 import type { TestInfo } from '@playwright/test';
 import type { AutotelConfig } from 'autotel';
 import {
+  flush,
   getTracer,
   getAutotelTracerProvider,
+  init,
+  isInitialized,
   context as otelContext,
   propagation,
   otelTrace,
@@ -232,6 +235,60 @@ function createRequestWithTrace(
   } as APIRequestContext;
 }
 
+/** Carries createGlobalSetup()'s options from the runner to the workers. */
+const ENV_WORKER_INIT = 'AUTOTEL_PLAYWRIGHT_INIT';
+
+/**
+ * The init() options createGlobalSetup() passes to the workers: plain data
+ * that survives JSON. Span processors, samplers and other objects need init()
+ * in a module the specs import.
+ */
+const WORKER_OPTIONS = [
+  'service',
+  'endpoint',
+  'headers',
+  'protocol',
+  'resourceAttributes',
+  'version',
+  'environment',
+  'sampling',
+  'metrics',
+  'logs',
+  'debug',
+  'captureConsoleErrors',
+  'flushOnExit',
+  'shutdownTimeoutMs',
+  'traceContextFromEnv',
+  'silent',
+  'minLevel',
+] as const satisfies ReadonlyArray<keyof AutotelConfig>;
+
+function workerInitOptions(options: AutotelConfig): Partial<AutotelConfig> {
+  // SAFETY: every key comes from WORKER_OPTIONS, a list of AutotelConfig keys,
+  // and keeps the value AutotelConfig gave it.
+  return Object.fromEntries(
+    WORKER_OPTIONS.map((key) => [key, options[key]]),
+  ) as Partial<AutotelConfig>;
+}
+
+/**
+ * Initialize this worker from createGlobalSetup()'s options unless init()
+ * already ran here, such as in a module the specs import.
+ */
+function initWorker(): void {
+  if (isInitialized()) return;
+  const passed = process.env[ENV_WORKER_INIT];
+  if (passed) {
+    // SAFETY: createGlobalSetup() wrote this variable from an AutotelConfig.
+    init(JSON.parse(passed) as AutotelConfig);
+    return;
+  }
+  console.warn(
+    '[autotel-playwright] autotel is not initialized in this worker, so test spans are not recorded. ' +
+      'Use createGlobalSetup() as globalSetup, or call init() in a module your specs import.',
+  );
+}
+
 type OtelTestSpan = {
   carrier: Record<string, string>;
   apiBaseUrls: string[];
@@ -244,18 +301,38 @@ type OtelTestSpan = {
   logs: BrowserLogRecord[];
 };
 
-export const test = base.extend<{
-  page: Page;
-  requestWithTrace: APIRequestContext;
-  _otelTestSpan: OtelTestSpan;
-  /**
-   * Record the page's requests as spans under the test span, console errors and
-   * warnings as events on it, and uncaught page errors as exceptions. Default
-   * true; `test.use({ otelBrowserSpans: false })` turns it off.
-   */
-  otelBrowserSpans: boolean;
-}>({
+export const test = base.extend<
+  {
+    page: Page;
+    requestWithTrace: APIRequestContext;
+    _otelTestSpan: OtelTestSpan;
+    /**
+     * Record the page's requests as spans under the test span, console errors and
+     * warnings as events on it, and uncaught page errors as exceptions. Default
+     * true; `test.use({ otelBrowserSpans: false })` turns it off.
+     */
+    otelBrowserSpans: boolean;
+  },
+  { _otelWorker: undefined }
+>({
   otelBrowserSpans: [true, { option: true }],
+  // Owns the worker's telemetry: init before its first test, flush after its
+  // last, so the final batch is exported before the process exits.
+  _otelWorker: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      initWorker();
+      await use(undefined);
+      try {
+        await flush();
+      } catch (error) {
+        console.warn(
+          `[autotel-playwright] Could not flush test spans: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    },
+    { scope: 'worker', auto: true },
+  ],
   _otelTestSpan: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use, testInfo) => {
@@ -455,19 +532,18 @@ export async function step<T>(name: string, fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Returns a function suitable for Playwright globalSetup that inits autotel.
- * Call autotel.init() with the given options (or defaults) so test spans are exported.
+ * Returns a function for Playwright's globalSetup. It inits autotel in the
+ * runner (for the reporter) and passes the JSON-safe options to the workers,
+ * where the fixture creates test spans. Workers skip the runner's default
+ * `debug: true`, which would print every browser request span.
  */
 export function createGlobalSetup(
   initOptions?: AutotelConfig,
 ): () => Promise<void> {
   return async () => {
-    const { init } = await import('autotel');
-    init({
-      service: 'e2e-tests',
-      debug: true,
-      ...initOptions,
-    });
+    const options: AutotelConfig = { service: 'e2e-tests', ...initOptions };
+    init({ debug: true, ...options });
+    process.env[ENV_WORKER_INIT] = JSON.stringify(workerInitOptions(options));
   };
 }
 

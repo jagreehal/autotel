@@ -208,6 +208,17 @@ it('stores the order', async () => {
 
 `waitForSpan` and `findSpans` take a caller's `signal`. On timeout, `waitForSpan` lists what the trace received. `GET /v1/logs` returns held logs with each record's `traceId` and `spanId`.
 
+## Debugging a failed test from its trace
+
+Export a test run to devtools and look the failed test up by the id its runner annotated: `otel-trace-id` (autotel-playwright) or `otel-trace` (autotel-vitest).
+
+```bash
+npx autotel-devtools
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 npx playwright test
+```
+
+An e2e trace holds the test span, a CLIENT span per browser request, and the server spans that continued the injected `traceparent`. A server-side 200 that still left the page unchanged points at the client; a missing server span under a browser request points at propagation or a server killed before it flushed (see the autotel-playwright skill). `POST /api/query/traces` returns the same data as JSON, and autotel-mcp's `devtools` backend hands it to an agent.
+
 ## Works With
 
 - **autotel**: pass `exporter` into `spanProcessors` for live streaming
@@ -216,6 +227,7 @@ it('stores the order', async () => {
 
 ## Common Mistakes
 
+- Do NOT start a second receiver while one is running: it moves to `:4319` (gRPC to `:4320`) with a warning, and exports to `:4318` keep landing in the first one, so the new UI stays empty. Stop the other instance, or point `OTEL_EXPORTER_OTLP_ENDPOINT` at the port it printed.
 - Do NOT use the widget in Node: it's a browser-only IIFE bundle. Use `createDevtools()` server-side instead.
 - Do NOT set a production OTLP endpoint at `localhost:4318`: devtools is in-memory only (no persistence, caps at 100 items per signal by default). Bump `AUTOTEL_MAX_*_COUNT` for longer local sessions.
 - Do NOT embed the widget into pages served via strict CSP without allowing `http://localhost:4318`: the WebSocket connection and script load both need the devtools origin allowed.

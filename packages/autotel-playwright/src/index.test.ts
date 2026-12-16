@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { APIRequestContext } from '@playwright/test';
+import type { AutotelConfig } from 'autotel';
 import type { SerializedSpan } from './index';
 
 /** What the `_otelTestSpan` fixture hands to the request fixture. */
@@ -11,6 +12,13 @@ type OtelTestSpanData = {
 };
 
 type Fixtures = {
+  _otelWorker?: [
+    (
+      args: Record<string, never>,
+      use: (v: undefined) => Promise<void>,
+    ) => Promise<void>,
+    { scope: 'worker'; auto: true },
+  ];
   _otelTestSpan?: TestSpanFixtureFn | [TestSpanFixtureFn, { scope: 'test' }];
   requestWithTrace?: (
     args: { request: APIRequestContext; _otelTestSpan: OtelTestSpanData },
@@ -34,6 +42,9 @@ type TestSpanFixtureFn = (
 const state: { fixtures?: Fixtures } = Object.create(null);
 let spanIdCounter = 0;
 let mockDrainResult: unknown[] = [];
+let mockInitialized = true;
+const initSpy = vi.fn();
+const flushSpy = vi.fn(() => Promise.resolve());
 const contextWithSpy = vi.fn((_ctx: never, fn: () => Promise<void>) => fn());
 const createdSpans: Array<{
   end: ReturnType<typeof vi.fn>;
@@ -55,6 +66,9 @@ vi.mock('@playwright/test', () => ({
 
 vi.mock('autotel', () => ({
   SpanStatusCode: { UNSET: 0, OK: 1, ERROR: 2 },
+  isInitialized: () => mockInitialized,
+  init: (config: AutotelConfig) => initSpy(config),
+  flush: () => flushSpy(),
   context: {
     active: () => ({}),
     with: contextWithSpy,
@@ -523,5 +537,91 @@ describe('createTestSpansClient', () => {
     expect(spies.get).toHaveBeenCalledWith(
       'http://localhost:3100/api/test-spans',
     );
+  });
+});
+
+describe('worker initialization', () => {
+  afterEach(() => {
+    delete process.env.AUTOTEL_PLAYWRIGHT_INIT;
+    mockInitialized = true;
+    initSpy.mockClear();
+    flushSpy.mockClear();
+    state.fixtures = undefined;
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  async function workerOptionsFrom(options: AutotelConfig) {
+    const { createGlobalSetup } = await import('./index');
+    await createGlobalSetup(options)();
+    return JSON.parse(process.env.AUTOTEL_PLAYWRIGHT_INIT ?? '');
+  }
+
+  async function runWorker(body: () => Promise<void> = async () => {}) {
+    await import('./index');
+    const [fixture, options] = state.fixtures?._otelWorker ?? [];
+    await fixture?.({}, body);
+    return options;
+  }
+
+  it('passes the plain-data options on to workers, without the runner debug default', async () => {
+    class Processor {}
+
+    expect(
+      await workerOptionsFrom({
+        service: 'checkout-e2e',
+        endpoint: 'http://localhost:4318',
+        // SAFETY: a stand-in instance; only its class matters here.
+        spanProcessors: [new Processor() as never],
+      }),
+    ).toEqual({ service: 'checkout-e2e', endpoint: 'http://localhost:4318' });
+  });
+
+  it('omits unset nested values and keeps the rest of the option', async () => {
+    expect(
+      await workerOptionsFrom({
+        service: 'checkout-e2e',
+        resourceAttributes: { team: 'checkout', environment: undefined },
+      }),
+    ).toEqual({
+      service: 'checkout-e2e',
+      resourceAttributes: { team: 'checkout' },
+    });
+  });
+
+  it('initializes a worker that has no provider from what globalSetup passed', async () => {
+    mockInitialized = false;
+    process.env.AUTOTEL_PLAYWRIGHT_INIT = JSON.stringify({ service: 'e2e' });
+
+    await runWorker();
+
+    expect(initSpy).toHaveBeenCalledWith({ service: 'e2e' });
+  });
+
+  it('leaves a worker that already has a provider alone', async () => {
+    process.env.AUTOTEL_PLAYWRIGHT_INIT = JSON.stringify({ service: 'e2e' });
+
+    await runWorker();
+
+    expect(initSpy).not.toHaveBeenCalled();
+  });
+
+  it('warns when nothing initialized the worker', async () => {
+    mockInitialized = false;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await runWorker();
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('not initialized in this worker');
+  });
+
+  it('runs once per worker and flushes after its tests', async () => {
+    const options = await runWorker(async () => {
+      expect(flushSpy).not.toHaveBeenCalled();
+    });
+
+    expect(options).toEqual({ scope: 'worker', auto: true });
+    expect(flushSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -110,7 +110,7 @@ Implements deferred sampling decisions:
 
 - Spans are buffered per local root (no parent, or a remote one) until it and every span started under it have ended (bounded by `maxBufferedSpans` and `traceTimeoutMs`, fail-open), then kept or dropped together (no orphan children)
 - Kept when any span carries `autotel.sampling.tail.keep = true` (wrapper verdict or `forceKeep()`); otherwise the configured sampler decides from the whole trace (any ERROR span, root duration, trace-id hash), which covers auto-instrumented roots
-- Default `AdaptiveSampler`: 10% baseline, 100% errors, 100% slow requests
+- `sampling: 'production'` selects `AdaptiveSampler`: 10% baseline, 100% errors, 100% slow requests. With no sampler configured, every span is kept
 - Custom samplers can implement `Sampler` interface
 
 ## Type-Safe Attributes
