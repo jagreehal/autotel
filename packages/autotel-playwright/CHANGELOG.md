@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1
+
+### Patch Changes
+
+- Updated dependencies [cc108c9]
+  - autotel@9.11.0
+
 ## 0.7.0
 
 ### Minor Changes

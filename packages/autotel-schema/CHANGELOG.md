@@ -1,5 +1,12 @@
 # autotel-schema
 
+## 20.0.36
+
+### Patch Changes
+
+- Updated dependencies [cc108c9]
+  - autotel@9.11.0
+
 ## 20.0.35
 
 ### Patch Changes
