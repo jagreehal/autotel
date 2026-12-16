@@ -1,5 +1,12 @@
 # autotel-subscribers
 
+## 60.0.19
+
+### Patch Changes
+
+- Updated dependencies [cc108c9]
+  - autotel@9.11.0
+
 ## 60.0.18
 
 ### Patch Changes

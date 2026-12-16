@@ -1,5 +1,12 @@
 # autotel-vitest
 
+## 0.5.23
+
+### Patch Changes
+
+- Updated dependencies [cc108c9]
+  - autotel@9.11.0
+
 ## 0.5.22
 
 ### Patch Changes
