@@ -1,5 +1,13 @@
 # autotel-genai
 
+## 1.0.4
+
+### Patch Changes
+
+- Updated dependencies [681412f]
+  - autotel@9.11.1
+  - autotel-audit@1.2.36
+
 ## 1.0.3
 
 ### Patch Changes

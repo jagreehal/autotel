@@ -1,5 +1,12 @@
 # autotel-audit
 
+## 1.2.36
+
+### Patch Changes
+
+- Updated dependencies [681412f]
+  - autotel@9.11.1
+
 ## 1.2.35
 
 ### Patch Changes
