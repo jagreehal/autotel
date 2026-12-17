@@ -35,7 +35,7 @@ vi.mock('autotel', () => ({
       spanContext: () => ({ traceId: 'trace', spanId: 'span' }),
     }),
   }),
-  otelTrace: { setSpan: () => TEST_CONTEXT },
+  otelTrace: { getSpanContext: () => undefined, setSpan: () => TEST_CONTEXT },
   flush: vi.fn(async () => {}),
   getAutotelTracerProvider: vi.fn(() => ({})),
   getTraceContext: vi.fn(() => null),

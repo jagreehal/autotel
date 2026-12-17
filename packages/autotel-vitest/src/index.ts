@@ -25,7 +25,7 @@ export const test = base.extend({
   _otelTestSpan: otelTestSpanFixture as never,
 });
 
-export { otelTestCollector } from './fixture';
+export { otelTestCollector } from './collector';
 
 export {
   expect,

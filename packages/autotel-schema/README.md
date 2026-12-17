@@ -189,6 +189,7 @@ if (result.outcome !== 'conformant')
 Semantics worth knowing:
 
 - **Absence is definitive only after closure** (closed-world). Excess is definitive immediately: an unexpected error span or an exceeded `max` cardinality fails fast while the flow is still open.
+- **`status: 'error'` expects the error at least once.** Other attempts may succeed, so a retry that fails and then succeeds conforms. An event that never fails is reported after closure. Declare `status: 'any'` for an event that may fail or succeed on any run.
 - **Undeclared events are additive**: reported in `result.additions`, never a failure. Improving instrumentation must not break CI.
 - **The observation budget bounds how long the checker waits.** It is not a business SLO: assert deadlines separately on `result.spans`.
 - An `externally-reconciled` boundary never closes in-process: use it for phases verified by a deferred job keyed by a durable business ID.

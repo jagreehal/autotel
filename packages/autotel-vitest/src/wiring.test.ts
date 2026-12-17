@@ -23,6 +23,7 @@ vi.mock('autotel', () => ({
     }),
   }),
   otelTrace: {
+    getSpanContext: () => undefined,
     setSpan: () => ({}),
   },
   flush: vi.fn(async () => {}),

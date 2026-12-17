@@ -1,0 +1,42 @@
+{
+  "name": "@jagreehal/example-async-testing",
+  "version": "1.0.0",
+  "description": "Test an event-driven flow from its traces: an API, SQS, a worker, EventBridge and a Lambda.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:emulator": "vitest run",
+    "deploy:aws": "cdk deploy --require-approval never --outputs-file cdk-outputs.json",
+    "test:aws": "vitest run --config vitest.aws.config.ts",
+    "destroy:aws": "cdk destroy --force",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/client-cloudwatch-logs": "^3.1152.0",
+    "@aws-sdk/client-eventbridge": "^3.1152.0",
+    "@aws-sdk/client-lambda": "^3.1152.0",
+    "@aws-sdk/client-sqs": "^3.1152.0",
+    "@hono/node-server": "^2.1.5",
+    "@opentelemetry/otlp-transformer": "^0.303.0",
+    "@opentelemetry/sdk-trace": "^3.2.0",
+    "autotel": "workspace:*",
+    "autotel-aws": "workspace:*",
+    "autotel-hono": "workspace:*",
+    "hono": "^5.0.0"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.164",
+    "@types/node": "^26.6.5",
+    "autotel-devtools": "workspace:*",
+    "autotel-schema": "workspace:*",
+    "autotel-vitest": "workspace:*",
+    "aws-cdk": "^2.1150.0",
+    "aws-cdk-lib": "^2.273.0",
+    "constructs": "^10.8.1",
+    "esbuild": "^0.28.2",
+    "serverless-spy": "^3.1.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

@@ -416,6 +416,16 @@ when spans arrived only under other trace ids: a hop that dropped
 `{ endpoint }` points any of them at a receiver other than
 `http://127.0.0.1:4318`.
 
+To assert on a whole flow, `waitForDistributedTrace(traceId, { until })` returns
+the spans a trace caused, including work a queue consumer did in its own linked
+trace. It waits for `until`, then for `settleMs` (1000) with no new span. It
+throws at `timeoutMs` (10000) if the trace is still growing.
+[`autotel-vitest/matchers`](https://www.npmjs.com/package/autotel-vitest) has
+matchers for the result.
+
+The receiver keeps the 100 most recently updated traces. Raise
+`AUTOTEL_MAX_TRACE_COUNT` when your services record more than that during a test.
+
 ### Live tail and the time window
 
 The list follows new data by default. It **freezes** the moment you type a

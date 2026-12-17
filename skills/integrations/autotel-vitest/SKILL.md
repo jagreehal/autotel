@@ -214,6 +214,30 @@ test('traces across HTTP', async () => {
 });
 ```
 
+### Asserting across services
+
+`autotel-vitest/matchers` asserts on spans read back from an `autotel-devtools` receiver the services export to:
+
+```typescript
+import { test, expect, getTraceContext } from 'autotel-vitest';
+import 'autotel-vitest/matchers';
+import { waitForDistributedTrace } from 'autotel-devtools/testing';
+
+const trace = await waitForDistributedTrace(getTraceContext()!.traceId, {
+  until: 'receipt.send',
+});
+expect(trace).toHavePublished('orders', { times: 1 });
+expect(trace).toHaveConsumed('orders', { service: 'billing', times: 1 });
+expect(trace).toHaveReceivedRequest({ route: '/orders', status: 202 });
+expect(trace).toConformTo(scenario); // autotel-schema ScenarioSpec
+```
+
+The target is a queue, topic, exchange or routing key. For EventBridge pass attributes: `toHaveConsumed({ 'aws.eventbridge.detail_type': 'OrderSettled' })`. A send counts as published when it and the helper around it succeed, so a batch with a rejected entry counts as zero; a redelivery counts as consumed again. Set `OTEL_BSP_SCHEDULE_DELAY=100` on the services, and `settleMs` above the slowest export route (15 seconds for spans read from CloudWatch logs). The matchers read spans from `autotel-devtools/testing`; `task.meta.otelSpans` has another shape.
+
+### With Vitest's experimental.openTelemetry
+
+Each test keeps its own trace and links to Vitest's span. Call `init()` once, in the `sdkPath` file, with `otelTestCollector` from `autotel-vitest/collector`, and `export default { shutdown }`. Vitest loads that file outside a test, so import from `/collector` there. When that SDK instruments `fetch`, leave out `injectTraceContext()`.
+
 ## Common Mistakes
 
 ### HIGH: Importing test from vitest instead of autotel-vitest
@@ -287,4 +311,4 @@ import { test, expect, describe, beforeEach } from 'autotel-vitest';
 
 ## Version
 
-Targets autotel-vitest v0.4.71. Requires `vitest >=5.0.4` (peer). `autotel` is a regular dependency; install it directly too since you import `init` from it. There are no custom matchers: the API is the `test` fixture, `otelTestCollector`, the `autotel/testing` re-exports, and `autotel-vitest/reporter`.
+Targets autotel-vitest v0.6.0. Requires `vitest >=5.0.4` (peer). `autotel` is a regular dependency; install it directly too since you import `init` from it. The API is the `test` fixture, `otelTestCollector`, the `autotel/testing` re-exports, `autotel-vitest/matchers`, `autotel-vitest/collector`, `autotel-vitest/setup` and `autotel-vitest/reporter`.

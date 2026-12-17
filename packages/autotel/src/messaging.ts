@@ -999,10 +999,10 @@ function runRecordingFailure<TContext extends TraceContext, TReturn>(
   onError: ((error: Error, ctx: TContext) => void) | undefined,
   run: () => TReturn | Promise<TReturn>,
 ): Promise<TReturn> {
-  const fail = (error: unknown): never => {
-    ctx.setAttribute('error.type', errorType(error));
-    onError?.(toError(error), ctx);
-    throw error;
+  const fail = (cause: unknown): never => {
+    ctx.setAttribute('error.type', errorType(cause));
+    onError?.(toError(cause), ctx);
+    throw cause;
   };
   try {
     return Promise.resolve(run()).catch(fail);
@@ -1849,10 +1849,7 @@ function setConsumerAttributes(
     'messaging.operation.name',
     config.batchMode ? 'receive' : 'process',
   );
-  ctx.setAttribute(
-    'messaging.operation.type',
-    config.batchMode ? 'receive' : 'process',
-  );
+  ctx.setAttribute('messaging.operation.type', 'process');
   ctx.setAttribute('messaging.destination.name', config.destination);
 
   // Consumer group

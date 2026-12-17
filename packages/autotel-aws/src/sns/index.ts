@@ -94,7 +94,7 @@ export function traceSNS(config: TraceSNSConfig) {
   return function wrapper<TArgs extends unknown[], TReturn>(
     fn: (ctx: TraceContext) => (...args: TArgs) => Promise<TReturn>,
   ): (...args: TArgs) => Promise<TReturn> {
-    // Use autotel's trace() which properly handles the factory pattern
+    // SAFETY: withTracing keeps the wrapped function's arguments and result.
     return withTracing({ name: `sns.${operation}` })(
       (ctx: TraceContext) =>
         async (...args: TArgs): Promise<TReturn> => {
@@ -247,6 +247,7 @@ export class SNSPublisher<
   private topicName: string;
 
   constructor(client: TClient, config: SNSPublisherConfig) {
+    // SAFETY: wrapSDKClient returns a proxy of the client it is given.
     this.client = wrapSDKClient(client as any, config.service) as TClient;
     this.config = {
       injectTraceContext: true,
@@ -261,7 +262,7 @@ export class SNSPublisher<
    */
   private injectContext(
     attributes?: Record<string, { StringValue: string; DataType: string }>,
-  ): Record<string, { StringValue: string; DataType: string }> {
+  ) {
     if (!this.config.injectTraceContext) {
       return attributes || {};
     }
@@ -301,8 +302,19 @@ export class SNSPublisher<
     sequenceNumber?: string;
   }> {
     return trace.run(`sns.publish`, async (ctx) => {
-      ctx.setAttributes(buildSNSAttributes({ topicArn: this.config.topicArn }));
-      ctx.setAttribute('messaging.destination.name', this.topicName);
+      if (message.targetArn) {
+        // The message goes to the target, so the topic is left off the span.
+        ctx.setAttributes({
+          'messaging.system': 'aws_sns',
+          'messaging.operation.type': 'publish',
+          'aws.sns.target_arn': message.targetArn,
+        });
+      } else {
+        ctx.setAttributes(
+          buildSNSAttributes({ topicArn: this.config.topicArn }),
+        );
+        ctx.setAttribute('messaging.destination.name', this.topicName);
+      }
 
       const input = {
         TopicArn: message.targetArn ? undefined : this.config.topicArn,

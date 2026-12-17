@@ -320,6 +320,15 @@ pnpm start
 
 **See:** [example-sqs-dlq/README.md](./example-sqs-dlq/README.md).
 
+### Async Testing Example
+
+Tests an event-driven flow from the spans it sends: an API, SQS, a worker,
+EventBridge and a Lambda, on a local AWS emulator or on AWS with
+serverless-spy. It has a test each for lost, slow, retried and duplicated
+messages, and for a dropped `traceparent`.
+
+**See:** [example-async-testing/README.md](./example-async-testing/README.md).
+
 ### GenAI Metrics Example
 
 Derives the canonical GenAI metrics from `gen_ai.*` spans, so cost and latency

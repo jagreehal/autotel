@@ -117,6 +117,91 @@ Use one or the other: with both, every test gets two spans.
   [executable-stories](https://github.com/jagreehal/executable-stories) renders
   as a trace waterfall in its report with no extra wiring
 
+## Asserting across services
+
+Check what your system did with a message: which service sent it, which one
+handled it, and how many times.
+
+Install [`autotel-devtools`](https://www.npmjs.com/package/autotel-devtools) with
+`pnpm add -D autotel-devtools`, run it as the receiver, and point your services'
+OTLP exporter at it. Your services can use any OpenTelemetry SDK.
+
+```ts
+import { test, expect, getTraceContext } from 'autotel-vitest';
+import 'autotel-vitest/matchers';
+import { injectTraceContext } from 'autotel/http';
+import { waitForDistributedTrace } from 'autotel-devtools/testing';
+
+test('an order is billed once', async () => {
+  await fetch(`${API}/orders`, {
+    method: 'POST',
+    headers: injectTraceContext(),
+    body,
+  });
+
+  const trace = await waitForDistributedTrace(getTraceContext()!.traceId, {
+    until: 'receipt.send',
+  });
+  expect(trace).toHavePublished('orders', { times: 1 });
+  expect(trace).toHaveConsumed('orders', { service: 'billing', times: 1 });
+});
+```
+
+`waitForDistributedTrace` waits for the `until` span, then for `settleMs` (1000)
+with no new span. It throws at `timeoutMs` (10000) if the trace is still growing.
+The result includes work a consumer did in its own trace, when the consumer links
+to the producer.
+
+| Matcher                                                     | Passes when                                                                                             |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `toHavePublished(target, { service?, times? })`             | a service sent a message to `target`. A send counts when it and the helper around it succeed            |
+| `toHaveConsumed(target, { service?, times? })`              | a service processed a message from `target`. A redelivery counts again; a batch in one span counts once |
+| `toHaveReceivedRequest({ method, route, status, service })` | an HTTP server span matches each field you give                                                         |
+| `toConformTo(scenario)`                                     | the trace satisfies an [`autotel-schema`](https://www.npmjs.com/package/autotel-schema) scenario        |
+
+`target` is a queue, topic, exchange or routing key. For EventBridge, where the
+consumer isn't told the bus, pass the attributes to match:
+`{ 'aws.eventbridge.detail_type': 'OrderSettled' }`.
+
+- **Export often in tests.** Set `OTEL_BSP_SCHEDULE_DELAY=100` on the services
+  under test, so their spans arrive within `settleMs`.
+- **Set `settleMs` above your slowest export route.** Lambda logs reach
+  CloudWatch about every 9 seconds, so use 15 seconds for spans you read from
+  there.
+- **Wait for a linked span in batch consumers.** KafkaJS `eachBatch` runs your
+  handler beside the per-message spans, so pass one of those as `until`.
+- **Raise `AUTOTEL_MAX_TRACE_COUNT` on a busy receiver.** It keeps the 100 most
+  recently updated traces by default.
+
+[`example-async-testing`](https://github.com/jagreehal/autotel/tree/main/apps/example-async-testing)
+runs these matchers against an API, SQS, a worker, EventBridge and a Lambda.
+
+## With Vitest's own OpenTelemetry support
+
+Vitest's `experimental.openTelemetry` records a whole run in one trace: startup,
+imports, hooks and tests. Add `autotel-vitest` and each test gets its own trace,
+linked to Vitest's span for that test.
+
+Configure OpenTelemetry once, in the file `sdkPath` names, in place of the
+`init()` setup file. Import the collector from `autotel-vitest/collector`:
+
+```js
+// otel.js
+import { init, shutdown } from 'autotel';
+import { SimpleSpanProcessor } from 'autotel/processors';
+import { otelTestCollector } from 'autotel-vitest/collector';
+
+init({
+  service: 'unit-tests',
+  spanProcessors: [new SimpleSpanProcessor({ exporter: otelTestCollector })],
+});
+
+export default { shutdown };
+```
+
+If that SDK instruments `fetch`, leave out `injectTraceContext()`. The
+instrumentation sends the test's trace for you.
+
 ## Optional: Reporter (runner-side spans)
 
 Use the reporter when you also want runner-process spans for test/suite timing.
@@ -245,6 +330,8 @@ Re-export the named exports your code uses alongside the default.
 
 - `test`: extended Vitest `test` with auto per-test span fixture
 - `autotel-vitest/setup`: the same span for every test through `aroundEach`; list it in `setupFiles` instead of importing `test`
+- `autotel-vitest/matchers`: registers `toHavePublished`, `toHaveConsumed`, `toHaveReceivedRequest` and `toConformTo`
+- `autotel-vitest/collector`: `otelTestCollector` on its own, for Vitest's `sdkPath` file
 - `otelTestCollector`: the collector the fixture drains onto `task.meta.otelSpans`; pass it to `init()` (see Quick Start)
 - `expect`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, `afterAll`: re-exported from `vitest`
 - `autotel/testing` helpers listed above: re-exported from this package

@@ -89,7 +89,8 @@ export interface TraceKinesisConfig {
  * Semantic attributes set automatically:
  * - `messaging.system` - 'aws_kinesis'
  * - `messaging.destination.name` - Stream name
- * - `messaging.operation.type` - 'put' or 'get'
+ * - `messaging.operation.name` - 'put' or 'get'; 'process' for a record handler
+ * - `messaging.operation.type` - 'send', 'receive' or 'process'
  * - `aws.kinesis.shard_id` - Shard ID (if provided)
  *
  * Additional attributes you should set in your handler:
@@ -102,7 +103,7 @@ export function traceKinesis(config: TraceKinesisConfig) {
   return function wrapper<TArgs extends unknown[], TReturn>(
     fn: (ctx: TraceContext) => (...args: TArgs) => Promise<TReturn>,
   ): (...args: TArgs) => Promise<TReturn> {
-    // Use autotel's trace() which properly handles the factory pattern
+    // SAFETY: withTracing keeps the wrapped function's arguments and result.
     return withTracing({ name: `kinesis.${config.operation}` })(
       (ctx: TraceContext) =>
         async (...args: TArgs): Promise<TReturn> => {
@@ -174,6 +175,15 @@ export interface KinesisRecord {
   sequenceNumberForOrdering?: string;
 }
 
+/** Text that is not JSON travels as `_data`, so trace context fits beside it. */
+function parseOrWrap(data: string) {
+  try {
+    return JSON.parse(data);
+  } catch {
+    return { _data: data };
+  }
+}
+
 /**
  * Kinesis Producer with automatic trace context injection
  *
@@ -218,6 +228,7 @@ export class KinesisProducer<
     KinesisProducerConfig;
 
   constructor(client: TClient, config: KinesisProducerConfig) {
+    // SAFETY: wrapSDKClient returns a proxy of the client it is given.
     this.client = wrapSDKClient(client as any, config.service) as TClient;
     this.config = {
       injectTraceContext: true,
@@ -228,37 +239,23 @@ export class KinesisProducer<
   /**
    * Inject trace context into record data
    */
-  private injectContext(data: string | object): Buffer {
-    let payload: object;
-
-    if (typeof data === 'string') {
-      try {
-        payload = JSON.parse(data);
-      } catch {
-        // If not valid JSON, wrap in object
-        payload = { _data: data };
-      }
-    } else {
-      payload = data;
-    }
-
+  private injectContext(data: KinesisRecord['data']): Buffer {
+    const payload = typeof data === 'string' ? parseOrWrap(data) : data;
+    const carrier: Record<string, string> = {};
     if (this.config.injectTraceContext) {
-      const carrier: Record<string, string> = {};
       propagation.inject(context.active(), carrier);
-
-      if (carrier.traceparent) {
-        payload = {
-          ...payload,
-          _traceContext: {
-            traceparent: carrier.traceparent,
-            tracestate: carrier.tracestate,
-            baggage: carrier.baggage,
-          },
-        };
-      }
     }
-
-    return Buffer.from(JSON.stringify(payload));
+    const { traceparent, tracestate, baggage } = carrier;
+    return Buffer.from(
+      JSON.stringify(
+        traceparent
+          ? {
+              ...payload,
+              _traceContext: { traceparent, tracestate, baggage },
+            }
+          : payload,
+      ),
+    );
   }
 
   /**
@@ -366,6 +363,7 @@ export class KinesisProducer<
 
         if (result.Records) {
           for (const r of result.Records) {
+            // SAFETY: PutRecordsResultEntry, whose fields are all optional.
             const record = r as {
               ShardId?: string;
               SequenceNumber?: string;
@@ -541,6 +539,7 @@ export class KinesisConsumer<
     KinesisConsumerConfig;
 
   constructor(client: TClient, config: KinesisConsumerConfig) {
+    // SAFETY: wrapSDKClient returns a proxy of the client it is given.
     this.client = wrapSDKClient(client as any, config.service) as TClient;
     this.config = {
       extractTraceContext: true,
@@ -742,7 +741,7 @@ export class KinesisConsumer<
           ctx.setAttributes(
             buildKinesisAttributes({
               streamName: this.config.streamName,
-              operation: 'get',
+              operation: 'process',
             }),
           );
           ctx.setAttribute(

@@ -85,7 +85,7 @@ autotel/
 │   ├── autotel-webmcp/        # Browser WebMCP tool registration/execution tracing
 │   ├── autotel-builtin-ai/   # Chrome built-in AI (Prompt/Summarizer/Writer/...) session tracing
 │   ├── autotel-effect/        # Effect v4 bridge: layer() provides Effect's Tracer; Effect spans join the surrounding trace
-│   ├── autotel-vitest/        # Vitest fixture: one span per test, trace annotation on the report
+│   ├── autotel-vitest/        # Vitest fixture: one span per test, and matchers for flows across services
 │   └── ...
 ├── docs/
 │   ├── DEVELOPMENT.md
