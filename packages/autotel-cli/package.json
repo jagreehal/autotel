@@ -31,7 +31,7 @@
   },
   "dependencies": {
     "@inquirer/prompts": "^8.7.3",
-    "@opentelemetry/otlp-transformer": "^0.301.2",
+    "@opentelemetry/otlp-transformer": "^0.303.0",
     "autotel-mcp": "workspace:*",
     "chalk": "^6.0.1",
     "commander": "^15.0.0",

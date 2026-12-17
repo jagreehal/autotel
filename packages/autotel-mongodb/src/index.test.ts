@@ -414,23 +414,23 @@ describe('traceMongoCommands', () => {
 
   it('reads no collection from a command that has none', () => {
     for (const driver of [3, 4] as const) {
-      expect(
-        describeSpan(driver, 'ping', '$cmd', { ping: 1, '': 'secret' }),
-      ).toMatchObject({
-        'db.collection.name': '$cmd',
-        'db.query.text': '{"ping":"?","":"?"}',
+      const span = describeSpan(driver, 'ping', '$cmd', {
+        ping: 1,
+        '': 'secret',
       });
+      expect(span['db.collection.name']).toBeUndefined();
+      expect(span['db.query.text']).toBe('{"ping":"?","":"?"}');
     }
     expect(
       describeSpan(4, '', '$cmd', { '': 'secret' })['db.collection.name'],
-    ).toBe('$cmd');
+    ).toBeUndefined();
   });
 
   it('looks inside an explain only when that is the command', () => {
     for (const driver of [3, 4] as const) {
       const ping = { ping: 1, explain: { find: 'secret' } };
       const span = describeSpan(driver, 'ping', '$cmd', ping);
-      expect(span['db.collection.name']).toBe('$cmd');
+      expect(span['db.collection.name']).toBeUndefined();
       expect(JSON.stringify(span)).not.toContain('secret');
     }
     expect(

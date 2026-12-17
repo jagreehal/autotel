@@ -332,6 +332,14 @@ things have no type to parse into:
   which allows any extra field per part type; their index signatures are that
   openness.
 
+### AWS payloads the caller owns: `no-unsafe-dictionary-type`
+
+In `autotel-aws`, `LambdaEvent` describes events whose remaining fields
+belong to the caller's application (`EventBridgeLambdaEvent` takes its
+`detail` type as a parameter instead), and
+`AWSServiceConfig` passes unlisted options through to an SDK client. Only the
+named fields are read; `unknown` makes a handler narrow anything else itself.
+
 ### Narrowing a union TypeScript has to follow — `no-runtime-typeof`
 
 `asString(x)` answers "is it a string" but does not narrow `x` in the else

@@ -72,14 +72,13 @@ cat > package.json << 'EOF'
   "version": "1.0.0",
   "private": true,
   "dependencies": {
-    "@opentelemetry/api": "^1.9.0",
-    "@opentelemetry/semantic-conventions": "^1.38.0",
-    "@opentelemetry/propagator-aws-xray": "^1.3.1",
-    "@opentelemetry/sdk-node": "^0.208.0",
-    "@opentelemetry/sdk-trace-base": "^2.0.0",
-    "@opentelemetry/sdk-trace-node": "^2.0.0",
-    "@opentelemetry/exporter-trace-otlp-http": "^0.208.0",
-    "@opentelemetry/resources": "^2.0.0"
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/semantic-conventions": "^1.45.0",
+    "@opentelemetry/propagator-aws-xray": "^3.0.0",
+    "@opentelemetry/sdk-node": "^0.303.0",
+    "@opentelemetry/sdk-trace": "^3.2.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.303.0",
+    "@opentelemetry/resources": "^3.2.0"
   }
 }
 EOF

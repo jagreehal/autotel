@@ -100,7 +100,7 @@ built on the browser conventions works without knowing autotel exists.
 | -------------- | ----------------------------------------------------------------------------------------------------- |
 | a click        | `app.widget.click` + `app.widget.name` / `app.widget.id` / `app.screen.*`                             |
 | a web vital    | `browser.web_vital` (one event per metric, with `target`, phase durations and INP `longest_script.*`) |
-| a long task    | `app.jank` + `app.jank.threshold`                                                                     |
+| a long frame   | `app.jank` + `app.jank.threshold`, and `app.jank.longest_script.*` where long-animation-frame exists  |
 | a request      | span `{method} {url.template}` (full) or `browser {url.template}` (lean), ids as `:id`                |
 | an exception   | span `exception` (caught, `captureException`) or `unhandled_error`, with `error.type`                 |
 | a session      | `session.id` / `session.previous_id`, `session.start` / `session.end`                                 |
@@ -325,6 +325,11 @@ capped at 1000 queued spans (oldest dropped first — in a queue that is not
 draining, the newest spans describe what is going wrong now). `fetch` is used
 while the page is alive, because there is a status code to retry against;
 `sendBeacon` only on unload, where nothing else survives.
+
+On `pagehide`, or when the tab is hidden, the newest spans go first in small
+requests: the browser lets a page send about 64 KiB as it goes away, and the
+spans nearest the exit are the ones that explain it. What the browser refuses
+stays queued, and goes out if the page is restored from the back/forward cache.
 
 A request that dies before any HTTP status while the browser reports itself
 online is treated as blocked, not broken — that is an ad blocker or a CORS
@@ -613,6 +618,43 @@ recognised; add your own with `urlIdPatterns: [/^ord_\w+$/]`. Lean mode names
 its spans `browser {url.template}` the same way, and marks a 4xx, a 5xx or a
 request with no response `ERROR`.
 
+URL attributes keep origin and path only: query strings and fragments are where
+URLs carry tokens, so `url.full`, `http.url`, `http.target` and
+`http.referrer` lose them, `url.query` and `url.fragment` are dropped, and in
+full mode URLs inside exception messages and stack traces are cut the same
+way. `captureUrlQuery: true` keeps them.
+
+### Routes as `app.screen.name`
+
+Give `init` or `initFull` a `route` reader and every span, log and event
+carries the matched route template as `app.screen.name`, so `/projects/123`
+and `/projects/456` group as one screen. `autotel-web/routes` has readers that
+depend on no router package:
+
+```ts
+import { matchRoutes } from 'react-router';
+import {
+  reactRouterRoute,
+  tanStackRouterRoute,
+  vueRouterRoute,
+} from 'autotel-web/routes';
+
+initFull({ service: 'web', route: reactRouterRoute({ routes, matchRoutes }) });
+initFull({ service: 'web', route: tanStackRouterRoute(() => router) });
+initFull({ service: 'web', route: vueRouterRoute(router) });
+```
+
+Next.js and SvelteKit have no route table to match against at runtime; pass a
+reader over what the framework gives you, such as the page component's
+`params` keys, or the SvelteKit `page.route.id`:
+
+```ts
+import { page } from '$app/state';
+initFull({ service: 'web', route: () => page.route.id ?? undefined });
+```
+
+A URL no route matches reports `/*`, never the URL.
+
 A caught error (`captureException`) with no span in flight gets a span named
 `exception`; one nothing caught gets `unhandled_error`. Both carry `error.type`.
 A lazily loaded chunk that failed to fetch, such as one a tab still on the
@@ -866,6 +908,12 @@ interface AutotelWebConfig {
   /** More path segments to name `:id` in span names and `url.template` */
   urlIdPatterns?: RegExp[];
 
+  /** Keep query strings and fragments in URL attributes (default: false) */
+  captureUrlQuery?: boolean;
+
+  /** Route template for `app.screen.name`; see `autotel-web/routes` */
+  route?: () => string | undefined;
+
   /**
    * OTLP endpoint for exporting browser spans.
    * When set, a real span is sent via sendBeacon for each fetch,
@@ -1008,6 +1056,8 @@ interface AutotelWebFullConfig {
   captureFetch?: boolean; // default true
   captureXHR?: boolean; // default true
   urlIdPatterns?: RegExp[]; // more path segments named `:id` in `{method} {url.template}`
+  captureUrlQuery?: boolean; // keep query strings and fragments in URL attributes (default false)
+  route?: () => string | undefined; // route template as app.screen.name; see autotel-web/routes
   captureNetworkTiming?: boolean; // http.client.network_timing events (default true)
   captureErrors?: boolean; // unhandled errors → span.recordException (default true)
   captureWebVitals?: boolean; // LCP, INP, CLS, FCP, TTFB → browser.web_vital events (default true)

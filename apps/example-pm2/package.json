@@ -10,13 +10,13 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
+    "@opentelemetry/exporter-trace-otlp-http": "0.303.0",
     "autotel": "workspace:*",
     "pm2-io-otel": "7.0.0"
   },
   "devDependencies": {
-    "@opentelemetry/core": "3.1.1",
-    "@opentelemetry/sdk-trace": "3.1.1",
+    "@opentelemetry/core": "3.2.0",
+    "@opentelemetry/sdk-trace": "3.2.0",
     "@types/node": "26.6.5",
     "pm2": "7.1.2",
     "tsx": "4.23.15",

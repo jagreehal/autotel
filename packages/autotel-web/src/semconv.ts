@@ -180,6 +180,19 @@ export const AUTOTEL_WEB = {
   /** Forced style and layout inside it (layout thrashing), in ms. */
   WEB_VITAL_LONGEST_SCRIPT_FORCED_STYLE_AND_LAYOUT_DURATION:
     'browser.web_vital.longest_script.forced_style_and_layout_duration',
+  /**
+   * `app.jank` from a long animation frame: the frame's blocking time past
+   * the 50ms budget, in seconds like `app.jank.period`.
+   */
+  JANK_BLOCKING_DURATION: 'app.jank.blocking_duration',
+  /** The script that ran longest in the janky frame. */
+  JANK_LONGEST_SCRIPT_URL: 'app.jank.longest_script.url',
+  JANK_LONGEST_SCRIPT_FUNCTION: 'app.jank.longest_script.function',
+  /** What invoked it, e.g. `BUTTON#buy.onclick`; redacted like a selector. */
+  JANK_LONGEST_SCRIPT_INVOKER: 'app.jank.longest_script.invoker',
+  JANK_LONGEST_SCRIPT_INVOKER_TYPE: 'app.jank.longest_script.invoker_type',
+  /** In seconds, like `app.jank.period`. */
+  JANK_LONGEST_SCRIPT_DURATION: 'app.jank.longest_script.duration',
   /** CLS: the single largest shift's score, unitless. */
   WEB_VITAL_LARGEST_SHIFT_VALUE: 'browser.web_vital.largest_shift_value',
   /** Element tag name for a click, when a widget name is not enough. */

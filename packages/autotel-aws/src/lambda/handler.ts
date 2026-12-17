@@ -28,40 +28,13 @@ import { context, SpanStatusCode } from '@opentelemetry/api';
 import { flush, trace as autotelTrace, type TraceContext } from 'autotel';
 import type { LambdaHandler } from './types';
 import type { LambdaEvent, LambdaContext } from '../types';
-import { parentContextOf, detectTriggerType } from './context-extractor';
-import { buildLambdaAttributes } from '../attributes';
+import { parentContextOf } from './context-extractor';
+import {
+  invocationError,
+  invocationSpan,
+  responseAttributes,
+} from './invocation';
 import type { LambdaInstrumentationConfig } from '../config';
-
-// Track cold starts per function instance
-// Using WeakMap-like pattern to avoid memory leaks in long-running containers
-const coldStartMap = new Map<string, boolean>();
-
-/**
- * Maximum error message length to prevent span attribute bloat
- */
-const MAX_ERROR_MESSAGE_LENGTH = 500;
-
-/**
- * Truncate error message to prevent span bloat
- */
-function truncateErrorMessage(message: string): string {
-  if (message.length <= MAX_ERROR_MESSAGE_LENGTH) {
-    return message;
-  }
-  return `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH)}... (truncated)`;
-}
-
-/**
- * Extract AWS account ID from Lambda ARN
- */
-function extractAccountIdFromArn(arn: string): string | undefined {
-  // ARN format: arn:aws:lambda:region:account-id:function:name
-  const arnParts = arn.split(':');
-  if (arnParts.length >= 5) {
-    return arnParts[4];
-  }
-  return undefined;
-}
 
 /**
  * Wrap Lambda handler with OpenTelemetry instrumentation
@@ -101,130 +74,15 @@ function extractAccountIdFromArn(arn: string): string | undefined {
  * - `cloud.provider` - 'aws'
  * - `cloud.region` - AWS region
  * - `cloud.account.id` - AWS account ID (extracted from ARN)
+ *
+ * An SQS, SNS or EventBridge event makes it a CONSUMER span with `messaging.*`
+ * attributes, in the producer's trace.
  */
 export function wrapHandler<TEvent = LambdaEvent, TResult = unknown>(
   handler: LambdaHandler<TEvent, TResult>,
   config?: LambdaInstrumentationConfig<TEvent>,
 ): LambdaHandler<TEvent, TResult> {
-  // Return the wrapped handler
-  return async (
-    event: TEvent,
-    lambdaContext: LambdaContext,
-  ): Promise<TResult> => {
-    const functionName = lambdaContext.functionName;
-
-    // Detect cold start (first invocation for this function instance)
-    const isColdStart = !coldStartMap.has(functionName);
-    if (isColdStart) {
-      coldStartMap.set(functionName, true);
-    }
-
-    // Extract parent trace context from event (if enabled, default: true)
-    const parentContext = parentContextOf(event, config?.extractTraceContext);
-
-    // Detect trigger type for semantic attributes
-    const trigger = detectTriggerType(event as LambdaEvent);
-
-    // Core tracing logic uses the direct named-operation form.
-    const executeWithTracing = async (): Promise<TResult> => {
-      return autotelTrace.run(
-        `lambda.${functionName}`,
-        async (ctx): Promise<TResult> => {
-          // Set Lambda semantic attributes
-          ctx.setAttributes(
-            buildLambdaAttributes({
-              awsRequestId: lambdaContext.awsRequestId,
-              functionName,
-              functionVersion: lambdaContext.functionVersion,
-              coldStart: isColdStart,
-              trigger,
-            }),
-          );
-
-          // Extract and set account ID from ARN
-          const accountId = extractAccountIdFromArn(
-            lambdaContext.invokedFunctionArn,
-          );
-          if (accountId) {
-            ctx.setAttribute('cloud.account.id', accountId);
-          }
-
-          // Set region from environment
-          const region = process.env.AWS_REGION;
-          if (region) {
-            ctx.setAttribute('cloud.region', region);
-          }
-
-          try {
-            const result = await handler(event, lambdaContext);
-
-            // Capture response if configured (be careful with large payloads)
-            if (config?.captureResponse && result != null) {
-              try {
-                const responseJson = JSON.stringify(result);
-                // Only capture if not too large
-                if (responseJson.length <= 4096) {
-                  ctx.setAttribute('lambda.response', responseJson);
-                } else {
-                  ctx.setAttribute('lambda.response.truncated', true);
-                  ctx.setAttribute('lambda.response.size', responseJson.length);
-                }
-              } catch {
-                // Ignore serialization errors (circular references, etc.)
-                ctx.setAttribute('lambda.response.serialization_failed', true);
-              }
-            }
-
-            return result;
-          } catch (error) {
-            // Record error details
-            const errorMessage =
-              error instanceof Error ? error.message : String(error);
-            ctx.setStatus({
-              code: SpanStatusCode.ERROR,
-              message: truncateErrorMessage(errorMessage),
-            });
-
-            // Add exception attributes
-            ctx.setAttribute(
-              'exception.type',
-              error instanceof Error ? error.constructor.name : 'Error',
-            );
-            ctx.setAttribute(
-              'exception.message',
-              truncateErrorMessage(errorMessage),
-            );
-
-            if (error instanceof Error && error.stack) {
-              ctx.setAttribute(
-                'exception.stacktrace',
-                error.stack.slice(0, MAX_ERROR_MESSAGE_LENGTH),
-              );
-            }
-
-            throw error;
-          }
-        },
-      );
-    };
-
-    const execute = (): Promise<TResult> =>
-      parentContext
-        ? context.with(parentContext, executeWithTracing)
-        : executeWithTracing();
-
-    if (config?.flush === false) return execute();
-
-    // Flush on both paths: the root span ends inside executeWithTracing, and
-    // Lambda freezes on return, so this is the last chance to export it.
-    // flush() rejects on timeout and already logs it; telemetry must never
-    // fail the invocation or replace the handler's own error.
-    try {
-      return await execute();
-    } finally {
-      await flush().catch(() => {});
-    }
-  };
+  return traceLambda(() => handler, config);
 }
 
 /**
@@ -270,68 +128,40 @@ export function traceLambda<TEvent = LambdaEvent, TResult = unknown>(
     event: TEvent,
     lambdaContext: LambdaContext,
   ): Promise<TResult> => {
-    const functionName = lambdaContext.functionName;
-
-    // Detect cold start
-    const isColdStart = !coldStartMap.has(functionName);
-    if (isColdStart) {
-      coldStartMap.set(functionName, true);
-    }
-
-    // Extract parent trace context
     const parentContext = parentContextOf(event, config?.extractTraceContext);
+    const invocation = invocationSpan(event, lambdaContext);
 
-    // Detect trigger type
-    const trigger = detectTriggerType(event as LambdaEvent);
-
-    // Core tracing logic — see wrapHandler above for the inner-function form.
-    const executeWithTracing = async (): Promise<TResult> => {
-      return autotelTrace.run(
-        `lambda.${functionName}`,
+    const run = (): Promise<TResult> =>
+      autotelTrace.run(
+        { name: invocation.name, spanKind: invocation.kind },
         async (ctx): Promise<TResult> => {
-          // Set Lambda semantic attributes
-          ctx.setAttributes(
-            buildLambdaAttributes({
-              awsRequestId: lambdaContext.awsRequestId,
-              functionName,
-              functionVersion: lambdaContext.functionVersion,
-              coldStart: isColdStart,
-              trigger,
-            }),
-          );
-
-          // Extract and set account ID from ARN
-          const accountId = extractAccountIdFromArn(
-            lambdaContext.invokedFunctionArn,
-          );
-          if (accountId) {
-            ctx.setAttribute('cloud.account.id', accountId);
+          ctx.setAttributes(invocation.attributes);
+          try {
+            const result = await factory(ctx)(event, lambdaContext);
+            if (config?.captureResponse) {
+              ctx.setAttributes(responseAttributes(result));
+            }
+            return result;
+          } catch (error) {
+            const failure = invocationError(error);
+            ctx.setStatus({
+              code: SpanStatusCode.ERROR,
+              message: failure.message,
+            });
+            ctx.setAttributes(failure.attributes);
+            throw error;
           }
-
-          // Set region from environment
-          const region = process.env.AWS_REGION;
-          if (region) {
-            ctx.setAttribute('cloud.region', region);
-          }
-
-          // Create handler with context access and execute
-          const handler = factory(ctx);
-          return handler(event, lambdaContext);
         },
       );
-    };
 
     const execute = (): Promise<TResult> =>
-      parentContext
-        ? context.with(parentContext, executeWithTracing)
-        : executeWithTracing();
+      parentContext ? context.with(parentContext, run) : run();
 
     if (config?.flush === false) return execute();
 
-    // Flush on both paths: the root span ends inside executeWithTracing, and
-    // Lambda freezes on return, so this is the last chance to export it.
-    // flush() rejects on timeout and already logs it; telemetry must never
-    // fail the invocation or replace the handler's own error.
+    // Lambda freezes the sandbox on return, so the invocation span leaves
+    // here or not until the next invocation. A failed flush is already
+    // logged and must not change the handler's outcome.
     try {
       return await execute();
     } finally {

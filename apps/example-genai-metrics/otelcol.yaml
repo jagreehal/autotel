@@ -194,8 +194,6 @@ connectors:
           value: Double(span.attributes["gen_ai.response.time_to_first_chunk"])
 
 processors:
-  batch:
-
   # signal_to_metrics emits delta temporality. Prometheus stores cumulative, so
   # convert before export or every write is rejected.
   deltatocumulative:
@@ -205,6 +203,10 @@ exporters:
     endpoint: lgtm:4317
     tls:
       insecure: true
+    # Batch in the exporter, after the queue. The batch processor is deprecated.
+    sending_queue:
+      batch:
+        enabled: true
 
   debug:
     verbosity: basic
@@ -213,7 +215,6 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
       exporters: [signal_to_metrics, otlp_grpc/lgtm]
 
     metrics/derived:

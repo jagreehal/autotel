@@ -159,6 +159,34 @@ rather than a nice-to-have.
 - `src/span-exporter.ts`: two independent signal queues (traces, logs) sharing
   one blocked-request count, because that describes the network rather than the
   payload.
+- `src/page-hide.ts`: the one unload hook for both modes, on `window` for
+  `visibilitychange` (hidden) and `pagehide`. On `window` so it runs after
+  every `document` listener, an app's last spans included. The unload flush
+  is **newest first, in small requests**: lean beacons in 16 KB runs against a
+  shared budget under the browser's ~64 KiB keepalive quota, stopping at the
+  first refusal and keeping the older records; full mode turns off the batch
+  processor's own hide flush (`disableAutoFlushOnDocumentHide`) and, in
+  `flushOnHide` (`src/full-export.ts`), sends a ~12 KB newest batch ahead of
+  the rest. One oversized request is refused or cancelled whole.
+- `src/url-privacy.ts`: query and fragment off URL attributes by default
+  (`url.full`, `http.url`, `http.target`, `http.referrer`,
+  `browser.document.url.full`; `url.query`/`url.fragment` dropped; URLs in
+  `exception.*` text and the status message). Full mode runs it as a span
+  processor ahead of enrichers and exporters; lean mode strips at
+  `recordSpan`'s caller. `captureUrlQuery: true` opts out.
+- `src/route.ts` + `src/routes.ts` (`autotel-web/routes`): a `route` reader
+  stamps `app.screen.name` (canonical) beside identity, on spans at start
+  (full) or record (lean), logs and events. The router readers are typed
+  structurally, read the URL rather than router state (a back navigation moves
+  the URL before loaders finish), cache per URL, and report `/*` for no
+  match, never the URL. Clicks, frustration and engagement set
+  `app.screen.name` themselves, so they read `screenName()` (route, else
+  path); a raw path there would override the route, since caller attributes
+  win over ambient ones.
+- `src/long-tasks.ts`: `app.jank` from long-animation-frame where the browser
+  supports it, with `app.jank.blocking_duration` and
+  `app.jank.longest_script.*` (durations in seconds, like `app.jank.period`;
+  URL stripped, redacted, capped), else from `longtask`.
 
 ## Invariants
 
@@ -218,6 +246,9 @@ rather than a nice-to-have.
   attributes. Spread after, it overwrote the id on `session.end` with the
   session that had just started — inverting the one fact that event exists to
   state.
+- **One error object is one report.** `recordException` keeps a `WeakSet` of
+  error objects, so `captureException(e); throw e` and `console.error(e)`
+  followed by a throw are not counted twice.
 - **Nothing is dropped before it is delivered.** `sendBeacon` returns `false`
   when it refuses a payload; clear the queue only when it returns `true`.
   Retry exhaustion discards the exhausted batch alone — a batch under retry is

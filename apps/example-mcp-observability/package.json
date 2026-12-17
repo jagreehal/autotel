@@ -13,10 +13,10 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
+    "@opentelemetry/auto-instrumentations-node": "^0.85.0",
     "autotel": "workspace:*",
-    "@opentelemetry/auto-instrumentations-node": "^0.83.1",
-    "express": "^5.3.0",
-    "dotenv": "^18.0.8"
+    "dotenv": "^18.0.8",
+    "express": "^5.3.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

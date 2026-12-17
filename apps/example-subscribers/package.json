@@ -12,7 +12,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@opentelemetry/auto-instrumentations-node": "^0.83.1",
+    "@opentelemetry/auto-instrumentations-node": "^0.85.0",
     "autotel": "workspace:*",
     "autotel-posthog": "workspace:*",
     "autotel-subscribers": "workspace:*",

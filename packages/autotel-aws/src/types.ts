@@ -11,18 +11,33 @@ import type { SpanContext } from '@opentelemetry/api';
 export interface LambdaEvent {
   headers?: Record<string, string>;
   Records?: Array<{
+    messageId?: string;
+    eventSource?: string;
+    eventSourceARN?: string;
+    /** Lambda delivers these in lower camel case; the SQS API does not. */
     messageAttributes?: Record<
       string,
-      { DataType: string; StringValue?: string }
+      { dataType: string; stringValue?: string }
     >;
     Sns?: {
+      MessageId?: string;
+      TopicArn?: string;
       MessageAttributes?: Record<string, { Type: string; Value?: string }>;
     };
     kinesis?: {
       data?: string;
     };
+    /** SQS: the message, or the SNS notification envelope without raw delivery. */
+    body?: string;
+    /** SQS system attributes; `AWSTraceHeader` is X-Ray's context. */
+    attributes?: { AWSTraceHeader?: string };
   }>;
+  /** EventBridge envelope. */
+  id?: string;
+  source?: string;
+  'detail-type'?: string;
   _autotel_trace_context?: SpanContext;
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- a Lambda event is whatever its trigger sends; this type names only the fields autotel reads, and the rest pass through to the handler untouched
   [key: string]: unknown;
 }
 
@@ -53,6 +68,7 @@ export interface AWSCommandMetadata {
 export interface AWSServiceConfig {
   region?: string;
   endpoint?: string;
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- passed through to the AWS SDK client config, whose options autotel does not own
   [key: string]: unknown;
 }
 

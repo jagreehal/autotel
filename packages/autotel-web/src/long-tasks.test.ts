@@ -1,16 +1,20 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupLongTaskObserver } from './long-tasks';
 import { captureEvents, eventsNamed } from './test-events';
 
 class FakeObserver {
   static last: FakeObserver | undefined;
+  static supportedEntryTypes = ['longtask'];
+  static observed: string | undefined;
   constructor(
     private readonly callback: (list: { getEntries: () => unknown[] }) => void,
   ) {
     FakeObserver.last = this;
   }
-  observe(): void {}
+  observe(options: { type: string }): void {
+    FakeObserver.observed = options.type;
+  }
   disconnect(): void {}
   emit(entries: unknown[]): void {
     this.callback({ getEntries: () => entries });
@@ -18,13 +22,14 @@ class FakeObserver {
 }
 
 describe('long tasks', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
     captureEvents();
-    (globalThis as { PerformanceObserver?: unknown }).PerformanceObserver =
-      FakeObserver;
-    (
-      window as unknown as { PerformanceObserver?: unknown }
-    ).PerformanceObserver = FakeObserver;
+    FakeObserver.supportedEntryTypes = ['longtask'];
+    vi.stubGlobal('PerformanceObserver', FakeObserver);
   });
 
   it('emits the canonical app.jank event', () => {
@@ -64,5 +69,39 @@ describe('long tasks', () => {
     expect(
       eventsNamed('app.jank')[0].attributes['app.jank.duration'],
     ).toBeUndefined();
+  });
+
+  it('names the longest script of a long animation frame, where supported', () => {
+    FakeObserver.supportedEntryTypes = ['longtask', 'long-animation-frame'];
+    setupLongTaskObserver({
+      debug: false,
+      redactor: (value) => value.replaceAll(/user-\d+/g, '[id]'),
+    });
+    expect(FakeObserver.observed).toBe('long-animation-frame');
+    FakeObserver.last!.emit([
+      {
+        duration: 180,
+        blockingDuration: 120,
+        scripts: [
+          { duration: 20, sourceURL: 'https://app.example.com/a.js' },
+          {
+            duration: 140,
+            sourceURL: 'https://app.example.com/b.js?token=s3cret',
+            sourceFunctionName: 'render',
+            invoker: 'BUTTON#user-4821.onclick',
+            invokerType: 'event-listener',
+          },
+        ],
+      },
+    ]);
+    expect(eventsNamed('app.jank')[0].attributes).toMatchObject({
+      'app.jank.period': 0.18,
+      'app.jank.blocking_duration': 0.12,
+      'app.jank.longest_script.duration': 0.14,
+      'app.jank.longest_script.url': 'https://app.example.com/b.js',
+      'app.jank.longest_script.function': 'render',
+      'app.jank.longest_script.invoker': 'BUTTON#[id].onclick',
+      'app.jank.longest_script.invoker_type': 'event-listener',
+    });
   });
 });
