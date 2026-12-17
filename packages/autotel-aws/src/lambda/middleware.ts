@@ -42,45 +42,19 @@ import {
   SpanStatusCode,
 } from '@opentelemetry/api';
 import type { Span, Context as OtelContext } from '@opentelemetry/api';
+import { flush } from 'autotel';
 import type { LambdaEvent } from '../types';
 import type { LambdaInstrumentationConfig } from '../config';
-import { parentContextOf, detectTriggerType } from './context-extractor';
-import { buildLambdaAttributes } from '../attributes';
+import { parentContextOf } from './context-extractor';
+import {
+  invocationError,
+  invocationSpan,
+  responseAttributes,
+} from './invocation';
 
-// Symbol to store span on request object
 const SPAN_SYMBOL = Symbol.for('autotel-aws.span');
 const CONTEXT_SYMBOL = Symbol.for('autotel-aws.context');
 
-// Track cold starts per function instance
-const coldStartMap = new Map<string, boolean>();
-
-/**
- * Maximum error message length to prevent span attribute bloat
- */
-const MAX_ERROR_MESSAGE_LENGTH = 500;
-
-/**
- * Truncate error message to prevent span bloat
- */
-function truncateErrorMessage(message: string): string {
-  if (message.length <= MAX_ERROR_MESSAGE_LENGTH) {
-    return message;
-  }
-  return `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH)}... (truncated)`;
-}
-
-/**
- * Extract AWS account ID from Lambda ARN
- */
-function extractAccountIdFromArn(arn: string): string | undefined {
-  const arnParts = arn.split(':');
-  if (arnParts.length >= 5) {
-    return arnParts[4];
-  }
-  return undefined;
-}
-
-// Extended request type with our symbols
 interface TracingRequest<
   TEvent = LambdaEvent,
   TResult = unknown,
@@ -116,70 +90,40 @@ interface TracingRequest<
  * - `cloud.provider` - 'aws'
  * - `cloud.region` - AWS region
  * - `cloud.account.id` - AWS account ID (extracted from ARN)
+ *
+ * An SQS, SNS or EventBridge event makes it a CONSUMER span with `messaging.*`
+ * attributes, in the producer's trace.
  */
 export function tracingMiddleware(
   config?: LambdaInstrumentationConfig<LambdaEvent>,
 ): MiddlewareObj<LambdaEvent, unknown, Error, AWSLambdaContext> {
   const tracer = otelTrace.getTracer('autotel-aws');
 
+  /**
+   * Ends the invocation span and, unless `flush: false`, exports it before
+   * Lambda freezes the sandbox on return. A failed flush is already logged
+   * and must never fail the invocation or replace the handler's own error.
+   */
+  const end = async (span: Span): Promise<void> => {
+    span.end();
+    if (config?.flush !== false) await flush().catch(() => {});
+  };
+
   return {
     before: async (request: TracingRequest) => {
       const { event, context: lambdaContext } = request;
-      const functionName = lambdaContext.functionName;
-
-      // Detect cold start
-      const isColdStart = !coldStartMap.has(functionName);
-      if (isColdStart) {
-        coldStartMap.set(functionName, true);
-      }
-
-      // Extract parent trace context from event
-      const extractedContext = parentContextOf(
-        event,
-        config?.extractTraceContext,
-      );
-
-      // Detect trigger type
-      const trigger = detectTriggerType(event);
-
-      // Create parent context if available
-      const parentContext = extractedContext ?? context.active();
-
-      // Start span with parent context
+      const parentContext =
+        parentContextOf(event, config?.extractTraceContext) ?? context.active();
+      const invocation = invocationSpan(event, lambdaContext);
       const span = tracer.startSpan(
-        `lambda.${functionName}`,
-        {
-          attributes: buildLambdaAttributes({
-            awsRequestId: lambdaContext.awsRequestId,
-            functionName,
-            functionVersion: lambdaContext.functionVersion,
-            coldStart: isColdStart,
-            trigger,
-          }),
-        },
+        invocation.name,
+        { kind: invocation.kind, attributes: invocation.attributes },
         parentContext,
       );
-
-      // Extract and set account ID from ARN
-      const accountId = extractAccountIdFromArn(
-        lambdaContext.invokedFunctionArn,
-      );
-      if (accountId) {
-        span.setAttribute('cloud.account.id', accountId);
-      }
-
-      // Set region from environment
-      const region = process.env.AWS_REGION;
-      if (region) {
-        span.setAttribute('cloud.region', region);
-      }
-
-      // Store span and context on request for later use
       request[SPAN_SYMBOL] = span;
       request[CONTEXT_SYMBOL] = otelTrace.setSpan(parentContext, span);
 
-      // Set the context as active for the handler execution
-      // This ensures child spans created during handler execution are linked
+      // Child spans the handler starts join the invocation span.
       return new Promise<void>((resolve) => {
         context.with(request[CONTEXT_SYMBOL]!, () => {
           resolve();
@@ -191,26 +135,12 @@ export function tracingMiddleware(
       const span = request[SPAN_SYMBOL];
       if (!span) return;
 
-      // Capture response if configured
-      if (config?.captureResponse && request.response != null) {
-        try {
-          const responseJson = JSON.stringify(request.response);
-          if (responseJson.length <= 4096) {
-            span.setAttribute('lambda.response', responseJson);
-          } else {
-            span.setAttribute('lambda.response.truncated', true);
-            span.setAttribute('lambda.response.size', responseJson.length);
-          }
-        } catch {
-          span.setAttribute('lambda.response.serialization_failed', true);
-        }
+      if (config?.captureResponse) {
+        span.setAttributes(responseAttributes(request.response));
       }
-
-      // Set success status
       span.setStatus({ code: SpanStatusCode.OK });
 
-      // End the span
-      span.end();
+      await end(span);
     },
 
     onError: async (request: TracingRequest) => {
@@ -219,33 +149,16 @@ export function tracingMiddleware(
 
       const error = request.error;
       if (error) {
-        // Record error details
-        const errorMessage = error.message || String(error);
+        const failure = invocationError(error);
         span.setStatus({
           code: SpanStatusCode.ERROR,
-          message: truncateErrorMessage(errorMessage),
+          message: failure.message,
         });
-
-        // Add exception attributes
-        span.setAttribute('exception.type', error.name || 'Error');
-        span.setAttribute(
-          'exception.message',
-          truncateErrorMessage(errorMessage),
-        );
-
-        if (error.stack) {
-          span.setAttribute(
-            'exception.stacktrace',
-            error.stack.slice(0, MAX_ERROR_MESSAGE_LENGTH),
-          );
-        }
-
-        // Record exception event
+        span.setAttributes(failure.attributes);
         span.recordException(error);
       }
 
-      // End the span
-      span.end();
+      await end(span);
     },
   };
 }
@@ -278,6 +191,7 @@ export const LambdaMiddleware = tracingMiddleware;
 export function getSpanFromRequest(
   request: Request<any, any, any, any>,
 ): Span | undefined {
+  // SAFETY: the symbol key is optional, and only tracingMiddleware writes it.
   return (request as TracingRequest)[SPAN_SYMBOL];
 }
 
@@ -290,5 +204,6 @@ export function getSpanFromRequest(
 export function getContextFromRequest(
   request: Request<any, any, any, any>,
 ): OtelContext | undefined {
+  // SAFETY: the symbol key is optional, and only tracingMiddleware writes it.
   return (request as TracingRequest)[CONTEXT_SYMBOL];
 }

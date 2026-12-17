@@ -92,6 +92,31 @@ describe('client span names', () => {
     const [span] = exporterSide.seen;
     expect(span!.name).toBe('GET /clients/:id/orders/:id');
     expect(span!.attributes['url.template']).toBe('/clients/:id/orders/:id');
+    // The query is where tokens live; it stays out of every processor's view.
+    expect(span!.attributes['url.full']).toBe(
+      'https://api.example.com/clients/42/orders/ord_9f2k',
+    );
+  });
+
+  it('keeps the query when captureUrlQuery is on', () => {
+    const exporterSide = recorder();
+    initFull({
+      service: 'web',
+      spanProcessor: exporterSide,
+      captureUrlQuery: true,
+    });
+
+    otelTrace
+      .getTracer('instrumentation-fetch')
+      .startSpan('GET', {
+        kind: SpanKind.CLIENT,
+        attributes: { 'url.full': 'https://api.example.com/search?q=shoes' },
+      })
+      .end();
+
+    expect(exporterSide.seen[0]!.attributes['url.full']).toBe(
+      'https://api.example.com/search?q=shoes',
+    );
   });
 
   it('keeps the method alone for a path with no id in it', () => {

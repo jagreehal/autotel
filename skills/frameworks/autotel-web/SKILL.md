@@ -41,7 +41,9 @@ initFull({
   urlIdPatterns: [/^ord_\w+$/], // more segments named :id in `GET /orders/:id` (ObjectId, UUID, numbers built in)
   captureErrors: true, // unhandled errors (default: true)
   captureWebVitals: true, // LCP, INP, CLS, FCP, TTFB (default: true)
-  captureLongTasks: false, // main thread blocking tasks (default: false, opt-in)
+  captureLongTasks: false, // app.jank for long frames (default: false, opt-in)
+  captureUrlQuery: false, // keep query strings in URL attributes (default: false)
+  route: reactRouterRoute({ routes, matchRoutes }), // app.screen.name on every record
 });
 ```
 
@@ -205,7 +207,7 @@ are gone.
 | ------------ | -------------------------------------------------------------------------------------------------------- |
 | click        | `app.widget.click` + `app.widget.name` / `.id` / `app.screen.name` / `app.screen.coordinate.x`,`.y`      |
 | web vital    | `browser.web_vital` (one event per metric) + `browser.web_vital.name` / `.value` / `.rating`             |
-| long task    | `app.jank` + `app.jank.threshold`, `app.jank.duration`                                                   |
+| long frame   | `app.jank` + `app.jank.period`, `.threshold`, `.blocking_duration`, `.longest_script.*`                  |
 | request      | span `{method} {url.template}` (full) / `browser {url.template}` (lean); ids become `:id`                |
 | exception    | span `exception` (caught) or `unhandled_error`; `error.type`, `chunk_load_error` for failed chunks       |
 | session      | `session.id`, `session.previous_id`; `session.start` / `session.end` events                              |
@@ -236,6 +238,20 @@ as `[&_svg]:shrink-0` are dropped) and stays within 100 characters, so add a
 `data-testid` to make an element's target readable. `attributeRedactor` applies
 to selectors and URLs. `app.jank.period` and `app.jank.threshold` are in **seconds**:
 the browser's 50ms long-task threshold is `0.05`.
+
+### Routes as `app.screen.name`
+
+`route` takes a reader that returns the route template. `autotel-web/routes`
+has `reactRouterRoute`, `tanStackRouterRoute` and `vueRouterRoute`, with no
+router dependency. Spans, logs, events, clicks and engagement carry the
+template, and web vitals keep the screen their navigation started on. Suggest
+it whenever a dashboard groups by page: a raw path makes one row per id.
+
+### URL attributes
+
+`url.full`, `http.url`, `http.target` and `http.referrer` keep origin and
+path. `url.query` and `url.fragment` are dropped, and full mode strips URLs
+inside exception text. `captureUrlQuery: true` keeps the query.
 
 ### Frustration signals (dead and rage clicks)
 
@@ -483,7 +499,8 @@ networks".
 Correct: the exporter already retries a timeout, `429` and `502`/`503`/`504`
 with jittered backoff (waiting as long as `Retry-After` asks, up to 10 minutes),
 queues while offline, caps at 1000 spans, and uses `sendBeacon` only on unload (it reports no
-outcome, so there is nothing to retry against). A request that dies before any
+outcome, so there is nothing to retry against). On unload it sends the newest
+spans first, in requests that fit the browser's ~64 KiB quota. A request that dies before any
 HTTP status while the browser is online is treated as **blocked**, not broken —
 that is an ad blocker or CORS — and after three the exporter waits for an
 `online` event rather than retrying something that will never work.
@@ -491,4 +508,4 @@ that is an ad blocker or CORS — and after three the exporter waits for an
 
 ## Version
 
-Targets autotel-web v1.11.0. Lean mode has no `@opentelemetry/*` runtime dependencies. Full mode (`autotel-web/full`) depends on `@opentelemetry/sdk-trace`, `@opentelemetry/exporter-trace-otlp-http`, and related packages (all bundled in the package, no separate install needed). Node.js 22+ for testing; browser targets all modern browsers.
+Targets autotel-web 4.2. Lean mode has no `@opentelemetry/*` runtime dependencies. Full mode (`autotel-web/full`) depends on `@opentelemetry/sdk-trace`, `@opentelemetry/exporter-trace-otlp-http`, and related packages (all bundled in the package, no separate install needed). Node.js 22+ for testing; browser targets all modern browsers.

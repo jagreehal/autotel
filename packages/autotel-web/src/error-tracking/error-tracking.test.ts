@@ -179,6 +179,16 @@ describe('captureException', () => {
     setupErrorTracking({ debug: false });
   });
 
+  it('reports an error once when it is captured and then rethrown', () => {
+    const error = new Error('once');
+    captureException(error);
+    window.dispatchEvent(new ErrorEvent('error', { error, message: 'once' }));
+
+    expect(mockStartActiveSpan).toHaveBeenCalledTimes(1);
+    captureException(new Error('once'));
+    expect(mockStartActiveSpan).toHaveBeenCalledTimes(2);
+  });
+
   it('manually captures an error', () => {
     captureException(new Error('manual'));
 

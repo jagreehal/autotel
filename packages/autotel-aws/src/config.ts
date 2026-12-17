@@ -89,11 +89,14 @@ export interface LambdaInstrumentationConfig<TEvent = unknown> {
   /**
    * Extract trace context from the event.
    *
-   * `true` reads the places AWS puts it: API Gateway headers, SQS/SNS message
-   * attributes, X-Ray. Pass a function when the protocol carries it somewhere
-   * else, e.g. MCP's W3C context in the JSON body's `params._meta`: return a
-   * W3C carrier (`traceparent`, and `tracestate`/`baggage` if present), or
-   * `undefined` to fall back to the built-in extraction.
+   * `true` reads the places AWS puts it: API Gateway headers (any case),
+   * SQS/SNS message attributes, the SNS envelope SQS delivers without raw
+   * message delivery, EventBridge `detail._traceContext`, and X-Ray from the
+   * `X-Amzn-Trace-Id` header or SQS's `AWSTraceHeader`. W3C wins over X-Ray. Pass a function when
+   * the protocol carries it somewhere else, e.g. MCP's W3C context in the JSON
+   * body's `params._meta`: return a W3C carrier (`traceparent`, and
+   * `tracestate`/`baggage` if present), or `undefined` to fall back to the
+   * built-in extraction.
    * @default true
    */
   extractTraceContext?: boolean | ((event: TEvent) => TraceCarrier | undefined);

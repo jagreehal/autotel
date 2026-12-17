@@ -29,7 +29,7 @@ import {
 } from './session';
 // Type only: the sink is injected so this module never imports the emitters.
 import type { EventTrace } from './emit-event';
-import { getIdentityAttributes } from './identity';
+import { ambientAttributes } from './ambient';
 import { otlpEndpointFor, type OtlpSignal } from './otlp-endpoint';
 import { sampleByKey } from './sampling';
 import { RESOURCE, SESSION } from './semconv';
@@ -248,7 +248,7 @@ export function recordSpan(
   // identifies the service, and a value that changes every 30 minutes there
   // would fragment it in every backend that keys on resource identity.
   const merged = {
-    ...getIdentityAttributes(),
+    ...ambientAttributes(),
     ...attrs,
     ...getSessionAttributes(),
   };
@@ -424,13 +424,62 @@ export interface FlushOptions {
    * outcome. For unload only.
    */
   beacon?: boolean;
+  /**
+   * Bytes the beacons of this flush may use, across both signals. The
+   * browser allows about 64 KiB of beacons and keepalive requests in flight
+   * per page, and full mode needs some of it for its own span flush.
+   * @default 60_000
+   */
+  beaconBudget?: number;
 }
+
+/**
+ * Largest beacon request. Small requests let the newest records go first and
+ * the rest follow until the browser's quota runs out, where one request for
+ * the whole queue is refused outright once it passes the quota.
+ */
+const BEACON_CHUNK_BYTES = 16_000;
 
 export function flushSpans(options?: FlushOptions): void {
-  for (const signal of SIGNALS) flushSignal(signal, options);
+  const budget = { left: options?.beaconBudget ?? 60_000 };
+  for (const signal of SIGNALS) flushSignal(signal, options, budget);
 }
 
-function flushSignal(signal: OtlpSignal, options?: FlushOptions): void {
+function byteSize(text: string): number {
+  return new Blob([text]).size;
+}
+
+/**
+ * Splits `records` into runs of at most `maxBytes` serialized, newest run
+ * first, as `[start, end)` index pairs. A record bigger than `maxBytes` is a
+ * run of its own.
+ */
+export function newestRuns(
+  records: unknown[],
+  maxBytes: number,
+): Array<[number, number]> {
+  const runs: Array<[number, number]> = [];
+  let end = records.length;
+  while (end > 0) {
+    let start = end - 1;
+    let bytes = byteSize(JSON.stringify(records[start]));
+    while (start > 0) {
+      const next = byteSize(JSON.stringify(records[start - 1]));
+      if (bytes + next > maxBytes) break;
+      bytes += next;
+      start -= 1;
+    }
+    runs.push([start, end]);
+    end = start;
+  }
+  return runs;
+}
+
+function flushSignal(
+  signal: OtlpSignal,
+  options: FlushOptions | undefined,
+  budget: { left: number },
+): void {
   if (exportEndpoint === undefined || !enabledSignals.has(signal)) return;
   const queue = queues[signal];
   if (queue.pending.length === 0 && !queue.retryBatch?.length) return;
@@ -439,21 +488,33 @@ function flushSignal(signal: OtlpSignal, options?: FlushOptions): void {
   if (options?.beacon) {
     // Everything still owed, including a batch mid-backoff: unload is the last
     // chance either will get, and the retry timer will never fire again.
-    const owed = [...(queue.retryBatch ?? []), ...queue.pending];
-    const blob = new Blob([payloadFor(signal, owed)], {
-      type: 'application/json',
-    });
-    // `sendBeacon` refuses a payload over the browser's limit, or when its own
-    // queue is full, and says so by returning false. Clearing first would turn
-    // that refusal into silent loss at the one moment — unload — with no second
-    // chance. Absent entirely (older browsers, some sandboxes) reads the same.
-    const accepted = globalThis.navigator?.sendBeacon?.(url, blob) === true;
-    if (accepted) {
-      queue.pending = [];
-      queue.retryBatch = undefined;
-    } else if (debug) {
+    const retry = queue.retryBatch ?? [];
+    const owed = [...retry, ...queue.pending];
+    // Newest first, in requests small enough to share the browser's keepalive
+    // quota: the newest records are the ones nearest whatever ended the
+    // visit, and one request for the whole queue is refused outright once it
+    // passes the quota. `sendBeacon` refuses a payload over the limit, or when
+    // its own queue is full, and says so by returning false; what it refused
+    // stays queued, since clearing first would turn that refusal into silent
+    // loss. Absent entirely (older browsers, some sandboxes) reads the same.
+    let kept = owed.length;
+    for (const [start, end] of newestRuns(owed, BEACON_CHUNK_BYTES)) {
+      const body = payloadFor(signal, owed.slice(start, end));
+      const size = byteSize(body);
+      if (size > budget.left) break;
+      const blob = new Blob([body], { type: 'application/json' });
+      if (globalThis.navigator?.sendBeacon?.(url, blob) !== true) break;
+      budget.left -= size;
+      kept = start;
+    }
+    // `owed` is the retry batch then the pending queue, and only its oldest
+    // `kept` records were not sent.
+    const retryKept = retry.slice(0, Math.min(kept, retry.length));
+    queue.retryBatch = retryKept.length > 0 ? retryKept : undefined;
+    queue.pending = queue.pending.slice(0, Math.max(0, kept - retry.length));
+    if (kept > 0 && debug) {
       console.warn(
-        `[autotel-web] sendBeacon refused ${owed.length} ${signal} record(s); keeping them queued`,
+        `[autotel-web] sendBeacon refused ${kept} ${signal} record(s); keeping them queued`,
       );
     }
     return;
@@ -575,7 +636,7 @@ export function recordLog(
     // stated outright must win. `session.end` names the session that ended, and
     // stamping the current one over it inverts the record's whole meaning.
     attributes: otlpAttributes({
-      ...getIdentityAttributes(),
+      ...ambientAttributes(),
       ...getSessionAttributes(),
       ...attributes,
     }),
@@ -607,7 +668,7 @@ export function recordEvent(
     severityNumber: SEVERITY.info.number,
     severityText: SEVERITY.info.text,
     attributes: otlpAttributes({
-      ...getIdentityAttributes(),
+      ...ambientAttributes(),
       ...getSessionAttributes(),
       'event.name': name,
       ...attributes,

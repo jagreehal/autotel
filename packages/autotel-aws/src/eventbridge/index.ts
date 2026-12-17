@@ -22,15 +22,12 @@
  * });
  * ```
  *
- * @example Extract context in Lambda triggered by EventBridge
+ * @example Lambda triggered by EventBridge
  * ```typescript
- * import { extractEventBridgeContext } from 'autotel-aws/eventbridge';
  * import { wrapHandler } from 'autotel-aws/lambda';
  *
+ * // wrapHandler joins the publisher's trace from the event detail
  * export const handler = wrapHandler(async (event) => {
- *   // Extract trace context from EventBridge event detail
- *   const parentContext = extractEventBridgeContext(event);
- *
  *   // Process the event
  *   const { orderId, customerId } = event.detail;
  *   await processOrder(orderId, customerId);
@@ -62,7 +59,12 @@
  */
 
 import { trace, type TraceContext, withTracing } from 'autotel';
-import { context, propagation, SpanStatusCode } from '@opentelemetry/api';
+import {
+  context,
+  propagation,
+  SpanStatusCode,
+  trace as otelTrace,
+} from '@opentelemetry/api';
 import type { SpanContext } from '@opentelemetry/api';
 import { buildEventBridgeAttributes } from '../attributes';
 import { wrapSDKClient } from '../common/sdk-wrapper';
@@ -121,7 +123,7 @@ export interface EventBridgePublisherConfig {
 /**
  * Event to publish via EventBridgePublisher
  */
-export interface EventBridgeEvent<T = Record<string, unknown>> {
+export interface EventBridgeEvent<T = object> {
   /**
    * Event detail type (e.g., 'OrderCreated', 'UserSignedUp')
    */
@@ -151,18 +153,18 @@ export interface EventBridgeEvent<T = Record<string, unknown>> {
 /**
  * Trace context fields injected into EventBridge detail
  */
-interface TraceContextFields {
+type TraceContextFields = {
   _traceContext?: {
     traceparent: string;
     tracestate?: string;
     baggage?: string;
   };
-}
+};
 
 /**
  * EventBridge event structure (Lambda event format)
  */
-export interface EventBridgeLambdaEvent {
+export interface EventBridgeLambdaEvent<T extends object = object> {
   version?: string;
   id?: string;
   'detail-type'?: string;
@@ -171,7 +173,7 @@ export interface EventBridgeLambdaEvent {
   time?: string;
   region?: string;
   resources?: string[];
-  detail?: Record<string, unknown> & TraceContextFields;
+  detail?: T & TraceContextFields;
 }
 
 // ============================================================================
@@ -203,7 +205,7 @@ export interface EventBridgeLambdaEvent {
  * }));
  * ```
  */
-export function injectEventBridgeContext<T extends Record<string, unknown>>(
+export function injectEventBridgeContext<T extends object>(
   detail: T,
 ): T & TraceContextFields {
   const carrier: Record<string, string> = {};
@@ -244,42 +246,17 @@ export function injectEventBridgeContext<T extends Record<string, unknown>>(
  * };
  * ```
  */
-export function extractEventBridgeContext(
-  event: EventBridgeLambdaEvent,
+export function extractEventBridgeContext<T extends object>(
+  event: EventBridgeLambdaEvent<T>,
 ): SpanContext | undefined {
-  if (!event.detail || typeof event.detail !== 'object') {
-    return undefined;
-  }
-
-  const traceContext = event.detail._traceContext;
+  const traceContext = event.detail?._traceContext;
   if (!traceContext?.traceparent) {
     return undefined;
   }
 
-  // Use W3C Trace Context propagator to extract
-  const carrier: Record<string, string> = {
-    traceparent: traceContext.traceparent,
-    ...(traceContext.tracestate && { tracestate: traceContext.tracestate }),
-    ...(traceContext.baggage && { baggage: traceContext.baggage }),
-  };
-
-  const extractedContext = propagation.extract(context.active(), carrier);
-  const span = extractedContext.getValue(
-    Symbol.for('OpenTelemetry Context Key SPAN'),
+  return otelTrace.getSpanContext(
+    propagation.extract(context.active(), traceContext),
   );
-
-  // Handle both Span and SpanContext
-  if (span && typeof span === 'object') {
-    if ('spanContext' in span && typeof span.spanContext === 'function') {
-      return span.spanContext() as SpanContext;
-    }
-    // Might already be a SpanContext
-    if ('traceId' in span && 'spanId' in span) {
-      return span as SpanContext;
-    }
-  }
-
-  return undefined;
 }
 
 /**
@@ -297,10 +274,12 @@ export function extractEventBridgeContext(
  * // { orderId: '123' }
  * ```
  */
-export function stripEventBridgeContext<T extends Record<string, unknown>>(
+export function stripEventBridgeContext<T extends object>(
   detail: T,
 ): Omit<T, '_traceContext'> {
+  // SAFETY: the field is optional, so a detail without it destructures the same.
   const { _traceContext: _, ...rest } = detail as T & TraceContextFields;
+  // SAFETY: rest is T without the one key removed above.
   return rest as Omit<T, '_traceContext'>;
 }
 
@@ -348,6 +327,7 @@ export function traceEventBridge(config: TraceEventBridgeConfig) {
     fn: (ctx: TraceContext) => (...args: TArgs) => Promise<TReturn>,
   ): (...args: TArgs) => Promise<TReturn> {
     // Use autotel's trace() which properly handles the factory pattern
+    // SAFETY: withTracing keeps the wrapped function's arguments and result.
     return withTracing({ name: `eventbridge.${config.detailType}` })(
       (ctx: TraceContext) =>
         async (...args: TArgs): Promise<TReturn> => {
@@ -434,6 +414,7 @@ export class EventBridgePublisher<
     EventBridgePublisherConfig;
 
   constructor(client: TClient, config: EventBridgePublisherConfig) {
+    // SAFETY: wrapSDKClient returns a proxy of the client it is given.
     this.client = wrapSDKClient(client as any, config.service) as TClient;
     this.config = {
       eventBusName: 'default',
@@ -448,7 +429,7 @@ export class EventBridgePublisher<
    * @param event - Event to publish
    * @returns Promise with event ID (if successful)
    */
-  async putEvent<T extends Record<string, unknown>>(
+  async putEvent<T extends object>(
     event: EventBridgeEvent<T>,
   ): Promise<{
     eventId?: string;
@@ -519,7 +500,7 @@ export class EventBridgePublisher<
    * @param events - Array of events to publish (max 10 per API call)
    * @returns Promise with successful and failed event results
    */
-  async putEvents<T extends Record<string, unknown>>(
+  async putEvents<T extends object>(
     events: EventBridgeEvent<T>[],
   ): Promise<{
     successful: Array<{ eventId?: string; detailType: string }>;
@@ -572,6 +553,7 @@ export class EventBridgePublisher<
 
         if (result.Entries) {
           for (const [index, entry] of result.Entries.entries()) {
+            // SAFETY: PutEventsResultEntry, whose fields are all optional.
             const typedEntry = entry as {
               EventId?: string;
               ErrorCode?: string;
@@ -628,7 +610,7 @@ export class EventBridgePublisher<
    * @param event - Event with source override
    * @returns Promise with event ID
    */
-  async putEventWithSource<T extends Record<string, unknown>>(
+  async putEventWithSource<T extends object>(
     event: EventBridgeEvent<T> & { source: string },
   ): Promise<{
     eventId?: string;

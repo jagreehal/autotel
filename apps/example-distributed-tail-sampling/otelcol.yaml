@@ -32,9 +32,6 @@ processors:
           status_codes: [ERROR]
   # #endregion tail-sampling
 
-  batch:
-    timeout: 1s
-
 exporters:
   # Stands in for a real backend. src/index.ts reads this back and prints what
   # survived, grouped by trace.
@@ -48,7 +45,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [tail_sampling, batch]
+      processors: [tail_sampling]
       exporters: [file, debug]
 
   telemetry:

@@ -8,6 +8,7 @@
  * without knowing which it is looking at.
  */
 
+import { screenName } from './route';
 import { emitEvent } from './emit-event';
 import { APP, AUTOTEL_WEB, WEB_EVENT } from './semconv';
 
@@ -43,20 +44,30 @@ export function widgetName(element: Element): string {
 }
 
 /** Attributes describing a click on `element`, canonical names throughout. */
+/** A click's attributes. A type, not an interface, so it fits an event's attribute map. */
+export type ClickAttributes = {
+  [APP.WIDGET_NAME]: string;
+  [AUTOTEL_WEB.WIDGET_TAG]: string;
+  [APP.SCREEN_NAME]: string;
+  [APP.WIDGET_ID]?: string;
+  [APP.SCREEN_COORDINATE_X]?: number;
+  [APP.SCREEN_COORDINATE_Y]?: number;
+};
+
 export function clickAttributes(
   element: Element,
   event: { clientX?: number; clientY?: number },
-): Record<string, string | number> {
-  const attributes: Record<string, string | number> = {
+): ClickAttributes {
+  const attributes: ClickAttributes = {
     [APP.WIDGET_NAME]: widgetName(element),
     [AUTOTEL_WEB.WIDGET_TAG]: element.tagName.toLowerCase(),
-    [APP.SCREEN_NAME]: globalThis.location?.pathname ?? '',
+    [APP.SCREEN_NAME]: screenName(),
   };
   if (element.id) attributes[APP.WIDGET_ID] = element.id;
-  if (typeof event.clientX === 'number') {
+  if (event.clientX !== undefined) {
     attributes[APP.SCREEN_COORDINATE_X] = event.clientX;
   }
-  if (typeof event.clientY === 'number') {
+  if (event.clientY !== undefined) {
     attributes[APP.SCREEN_COORDINATE_Y] = event.clientY;
   }
   return attributes;

@@ -183,6 +183,22 @@ describe('traceparent propagation and the browser span', () => {
     });
   });
 
+  it('keeps the query string out of the span unless asked', async () => {
+    init({ service: 'spa', endpoint: COLLECTOR });
+    await patchedFetch()('https://api.myapp.com/reset?token=s3cret#x');
+    expect(attributesOf(exportedSpans()[0]!)['url.full']).toBe(
+      'https://api.myapp.com/reset',
+    );
+  });
+
+  it('keeps it with captureUrlQuery', async () => {
+    init({ service: 'spa', endpoint: COLLECTOR, captureUrlQuery: true });
+    await patchedFetch()('https://api.myapp.com/search?q=shoes');
+    expect(attributesOf(exportedSpans()[0]!)['url.full']).toBe(
+      'https://api.myapp.com/search?q=shoes',
+    );
+  });
+
   it('records a span with the ids it propagated when it may propagate', async () => {
     init({ service: 'spa', endpoint: COLLECTOR });
 

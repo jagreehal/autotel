@@ -20,6 +20,9 @@ let isInitialized = false;
 let rateLimiter = new RateLimiter();
 let config: ErrorTrackingConfig = {};
 let cleanupFns: (() => void)[] = [];
+// One error object is one report: `captureException(e); throw e` reaches the
+// window handler with the same object, and so does `console.error(e)`.
+let reported = new WeakSet<object>();
 
 /** The PostHog browser SDK, as this module uses it. */
 interface PostHogLike {
@@ -31,7 +34,11 @@ function hasPostHog(): boolean {
   // any type we control; only captureException is read, and only after this
   // probe finds it.
   const g = globalThis as { posthog?: PostHogLike };
-  return !!(g.posthog && typeof g.posthog.captureException === 'function');
+  return !!(
+    g.posthog &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- probing a script-tag SDK's global, which no type describes
+    typeof g.posthog.captureException === 'function'
+  );
 }
 
 const LOCAL_HOSTS = new Set([
@@ -65,6 +72,7 @@ function isChunkLoadError(type: string, message: string): boolean {
 }
 
 function recordException(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- a thrown value can be anything; buildExceptionList decodes it
   error: unknown,
   mechanismType: ExceptionMechanism['type'],
 ): void {
@@ -72,6 +80,11 @@ function recordException(
     if (config.debug) {
       console.debug('[autotel-web] Skipped exception on a local origin');
     }
+    return;
+  }
+
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- only an object can be remembered in a WeakSet; a thrown string is reported each time
+  if (typeof error === 'object' && error !== null && reported.has(error)) {
     return;
   }
 
@@ -106,6 +119,11 @@ function recordException(
     }
     return;
   }
+
+  // Marked only once it is sure to be recorded: an error that was rate
+  // limited or suppressed has not been reported, and may be later.
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- only an object can be remembered in a WeakSet; a thrown string is reported each time
+  if (typeof error === 'object' && error !== null) reported.add(error);
 
   // A chunk that failed to load is one issue however many call sites and
   // bundle hashes it shows up with, so it gets one type and one fingerprint.
@@ -248,6 +266,7 @@ export function setupErrorTracking(cfg: ErrorTrackingConfig): void {
  * Manually capture an exception.
  * Use this for caught errors you want to track.
  */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- apps pass whatever their catch caught
 export function captureException(error: unknown): void {
   recordException(error, 'manual');
 }
@@ -257,4 +276,5 @@ export function resetErrorTrackingForTesting(): void {
   cleanupFns.forEach((fn) => fn());
   cleanupFns = [];
   isInitialized = false;
+  reported = new WeakSet();
 }

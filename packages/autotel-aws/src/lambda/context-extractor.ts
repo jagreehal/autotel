@@ -2,10 +2,16 @@
  * Extract trace context from Lambda events
  */
 
-import { context, propagation, trace } from '@opentelemetry/api';
-import type { Context, SpanContext } from '@opentelemetry/api';
+import {
+  context,
+  defaultTextMapGetter,
+  propagation,
+  trace,
+} from '@opentelemetry/api';
+import type { Attributes, Context, SpanContext } from '@opentelemetry/api';
 import type { LambdaEvent } from '../types';
-import type { LambdaInstrumentationConfig } from '../config';
+import type { LambdaInstrumentationConfig, TraceCarrier } from '../config';
+import { AWS_ATTRS } from '../attributes';
 import { AWSXRayPropagator } from '@opentelemetry/propagator-aws-xray';
 
 /**
@@ -13,8 +19,9 @@ import { AWSXRayPropagator } from '@opentelemetry/propagator-aws-xray';
  *
  * Supports:
  * - API Gateway (W3C Trace Context headers)
- * - SQS (message attributes)
+ * - SQS (message attributes, the SNS envelope in the body, `AWSTraceHeader`)
  * - SNS (message attributes)
+ * - EventBridge (`detail._traceContext`, as `EventBridgePublisher` injects it)
  * - X-Ray header (Lambda integration)
  * - Step Functions (payload context)
  */
@@ -25,90 +32,116 @@ export function extractTraceContext(
   return extracted ? trace.getSpanContext(extracted) : undefined;
 }
 
-/** Keep the full context internally so baggage survives extraction. */
+const XRAY_HEADER = 'x-amzn-trace-id';
+
+type TraceField = keyof TraceCarrier;
+
+/** A W3C carrier read through `get`, or `undefined` without a traceparent. */
+function w3cCarrier(
+  get: (field: TraceField) => string | undefined,
+): TraceCarrier | undefined {
+  const traceparent = get('traceparent');
+  if (!traceparent) return undefined;
+  return {
+    traceparent,
+    tracestate: get('tracestate'),
+    baggage: get('baggage'),
+  };
+}
+
+/**
+ * A header whatever its case: REST API Gateway passes the client's casing
+ * through (`X-Amzn-Trace-Id`), while HTTP APIs and ALB lower-case it.
+ */
+function header(
+  headers: Record<string, string> | undefined,
+  name: string,
+): string | undefined {
+  if (!headers) return undefined;
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === name) return value;
+  }
+  return undefined;
+}
+
+/** The parts of an SNS notification envelope read here. */
+interface SnsEnvelope {
+  Type?: string;
+  MessageAttributes?: Record<string, { Value?: string }>;
+}
+
+/**
+ * SNS to SQS without raw message delivery (the default) hands the consumer
+ * the whole SNS notification as the SQS body, with the producer's message
+ * attributes inside it and none on the SQS record.
+ */
+function snsEnvelopeCarrier(
+  body: string | undefined,
+): TraceCarrier | undefined {
+  if (!body?.includes('"MessageAttributes"')) return undefined;
+  let envelope: SnsEnvelope;
+  try {
+    // SAFETY: only optional string fields are read, after the Type check;
+    // the propagator ignores a traceparent that is not a valid string.
+    envelope = JSON.parse(body) as SnsEnvelope;
+  } catch {
+    return undefined;
+  }
+  if (envelope?.Type !== 'Notification') return undefined;
+  return w3cCarrier((field) => envelope.MessageAttributes?.[field]?.Value);
+}
+
+function fromW3C(carrier: TraceCarrier): Context {
+  return propagation.extract(context.active(), carrier);
+}
+
+function fromXRay(value: string): Context {
+  return new AWSXRayPropagator().extract(
+    context.active(),
+    { [XRAY_HEADER]: value },
+    defaultTextMapGetter,
+  );
+}
+
+/**
+ * Keep the full context internally so baggage survives extraction. W3C
+ * context wins over X-Ray wherever both are present.
+ */
 function extractEventContext(event: LambdaEvent): Context | undefined {
-  // API Gateway - W3C Trace Context
-  if (event.headers?.traceparent) {
-    const carrier: Record<string, string> = {};
-    if (event.headers.traceparent)
-      carrier.traceparent = event.headers.traceparent;
-    if (event.headers.tracestate) carrier.tracestate = event.headers.tracestate;
-    if (event.headers.baggage) carrier.baggage = event.headers.baggage;
+  // API Gateway / ALB
+  const headers = w3cCarrier((field) => header(event.headers, field));
+  if (headers) return fromW3C(headers);
 
-    const extractedContext = propagation.extract(context.active(), carrier);
-    return extractedContext;
+  // SQS (message attributes, or an SNS envelope in the body) and SNS. A batch
+  // joins its first message's trace.
+  const record = event.Records?.[0];
+  if (record) {
+    const carrier =
+      w3cCarrier((field) => record.messageAttributes?.[field]?.stringValue) ??
+      w3cCarrier((field) => record.Sns?.MessageAttributes?.[field]?.Value) ??
+      snsEnvelopeCarrier(record.body);
+    if (carrier) return fromW3C(carrier);
+    // SQS carries X-Ray as a system attribute, not a message attribute.
+    const awsTraceHeader = record.attributes?.AWSTraceHeader;
+    if (awsTraceHeader) return fromXRay(awsTraceHeader);
   }
 
-  // SQS - message attributes
-  if (event.Records?.[0]?.messageAttributes?.traceparent) {
-    const record = event.Records[0];
-    if (!record.messageAttributes) return undefined;
-
-    const carrier: Record<string, string> = {};
-    if (record.messageAttributes.traceparent?.StringValue) {
-      carrier.traceparent = record.messageAttributes.traceparent.StringValue;
+  // EventBridge: the publisher's context in the detail
+  if (event['detail-type']) {
+    // SAFETY: detail is the publisher's own JSON. Only an optional field is
+    // read, and the propagator ignores a traceparent that is not a valid string.
+    const detail = event.detail as
+      { _traceContext?: TraceCarrier } | null | undefined;
+    if (detail?._traceContext?.traceparent) {
+      return fromW3C(detail._traceContext);
     }
-    if (record.messageAttributes.tracestate?.StringValue) {
-      carrier.tracestate = record.messageAttributes.tracestate.StringValue;
-    }
-    if (record.messageAttributes.baggage?.StringValue) {
-      carrier.baggage = record.messageAttributes.baggage.StringValue;
-    }
-
-    const extractedContext = propagation.extract(context.active(), carrier);
-    return extractedContext;
-  }
-
-  // SNS - message attributes
-  if (event.Records?.[0]?.Sns?.MessageAttributes?.traceparent) {
-    const sns = event.Records[0].Sns;
-    if (!sns.MessageAttributes) return undefined;
-
-    const carrier: Record<string, string> = {};
-    if (sns.MessageAttributes.traceparent?.Value) {
-      carrier.traceparent = sns.MessageAttributes.traceparent.Value;
-    }
-    if (sns.MessageAttributes.tracestate?.Value) {
-      carrier.tracestate = sns.MessageAttributes.tracestate.Value;
-    }
-    if (sns.MessageAttributes.baggage?.Value) {
-      carrier.baggage = sns.MessageAttributes.baggage.Value;
-    }
-
-    const extractedContext = propagation.extract(context.active(), carrier);
-    return extractedContext;
   }
 
   // X-Ray header (Lambda integration)
-  if (event.headers?.['x-amzn-trace-id']) {
-    const xrayPropagator = new AWSXRayPropagator();
-    const carrier: Record<string, string> = {
-      'x-amzn-trace-id': event.headers['x-amzn-trace-id'],
-    };
+  const xray = header(event.headers, XRAY_HEADER);
+  if (xray) return fromXRay(xray);
 
-    // AWSXRayPropagator.extract() requires a getter function
-    // Use a simple getter for Record<string, string>
-    const getter = {
-      get(
-        carrier: Record<string, string>,
-        key: string,
-      ): string | string[] | undefined {
-        return carrier[key];
-      },
-      keys(carrier: Record<string, string>): string[] {
-        return Object.keys(carrier);
-      },
-    };
-
-    const extractedContext = xrayPropagator.extract(
-      context.active(),
-      carrier,
-      getter,
-    );
-    return extractedContext;
-  }
-
-  // Step Functions - payload context
+  // Step Functions: the context in the payload
   if (event._autotel_trace_context) {
     return trace.setSpanContext(context.active(), event._autotel_trace_context);
   }
@@ -142,12 +175,58 @@ export function detectTriggerType(
     return 'datasource';
   }
 
-  // EventBridge / Scheduled
-  if (event.source === 'aws.events' || event['detail-type']) {
+  // EventBridge schedule
+  if (event.source === 'aws.events') {
     return 'timer';
   }
 
+  // EventBridge event
+  if (event['detail-type']) {
+    return 'pubsub';
+  }
+
   return 'other';
+}
+
+/**
+ * Messaging attributes for an invocation that delivers messages (SQS, SNS,
+ * EventBridge), or `undefined` for any other. Their presence is what makes the
+ * invocation span a CONSUMER span.
+ */
+export function messageConsumerAttributes(
+  event: LambdaEvent,
+): Attributes | undefined {
+  const process = {
+    'messaging.operation.name': 'process',
+    'messaging.operation.type': 'process',
+  };
+
+  const records = event.Records;
+  const first = records?.[0];
+  if (records && (first?.eventSource === 'aws:sqs' || first?.Sns)) {
+    const arn = first.Sns ? first.Sns.TopicArn : first.eventSourceARN;
+    return {
+      ...process,
+      'messaging.system': first.Sns ? 'aws_sns' : 'aws_sqs',
+      'messaging.destination.name': arn?.split(':').pop(),
+      ...(records.length === 1
+        ? { 'messaging.message.id': first.Sns?.MessageId ?? first.messageId }
+        : { 'messaging.batch.message_count': records.length }),
+    };
+  }
+
+  if (event['detail-type'] && event.source !== 'aws.events') {
+    // No destination: the event does not say which bus it came through.
+    return {
+      ...process,
+      'messaging.system': 'aws_eventbridge',
+      'messaging.message.id': event.id,
+      [AWS_ATTRS.EVENTBRIDGE_SOURCE]: event.source,
+      [AWS_ATTRS.EVENTBRIDGE_DETAIL_TYPE]: event['detail-type'],
+    };
+  }
+
+  return undefined;
 }
 
 /**

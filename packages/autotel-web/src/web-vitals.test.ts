@@ -1,10 +1,38 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
-import { reportWebVital, webVitalTarget } from './web-vitals';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  reportWebVital,
+  resetWebVitalScreensForTesting,
+  webVitalTarget,
+} from './web-vitals';
+import { setRouteName } from './route';
 import { captureEvents, eventsNamed } from './test-events';
 
 describe('web vitals', () => {
   beforeEach(() => captureEvents());
+  afterEach(() => {
+    setRouteName(undefined);
+    resetWebVitalScreensForTesting();
+  });
+
+  it("files a navigation's vitals under the screen it showed first", () => {
+    let route = '/projects/:id';
+    setRouteName(() => route);
+    reportWebVital({ name: 'LCP', value: 1, rating: 'good' }, false);
+    // The user moved on before the page hid and CLS reported.
+    route = '/settings';
+    reportWebVital({ name: 'CLS', value: 0.1, rating: 'good' }, false);
+    reportWebVital(
+      { name: 'LCP', value: 2, rating: 'good', navigationId: 2 },
+      false,
+    );
+
+    expect(
+      eventsNamed('browser.web_vital').map(
+        (e) => e.attributes['app.screen.name'],
+      ),
+    ).toEqual(['/projects/:id', '/projects/:id', '/settings']);
+  });
 
   it('emits the canonical browser.web_vital event per metric', () => {
     reportWebVital(

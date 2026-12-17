@@ -78,6 +78,17 @@ describe('canonical OpenTelemetry names', () => {
     });
   });
 
+  it('pins the app.jank extensions', () => {
+    expect(AUTOTEL_WEB).toMatchObject({
+      JANK_BLOCKING_DURATION: 'app.jank.blocking_duration',
+      JANK_LONGEST_SCRIPT_URL: 'app.jank.longest_script.url',
+      JANK_LONGEST_SCRIPT_FUNCTION: 'app.jank.longest_script.function',
+      JANK_LONGEST_SCRIPT_INVOKER: 'app.jank.longest_script.invoker',
+      JANK_LONGEST_SCRIPT_INVOKER_TYPE: 'app.jank.longest_script.invoker_type',
+      JANK_LONGEST_SCRIPT_DURATION: 'app.jank.longest_script.duration',
+    });
+  });
+
   it('keeps autotel extensions under their canonical event prefix', () => {
     // An extension that squats on a canonical name is worse than one that is
     // obviously ours, so every key here must extend a name the spec owns.

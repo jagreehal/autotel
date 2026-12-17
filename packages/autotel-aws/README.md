@@ -53,7 +53,7 @@ export const handler = wrapHandler(async (event, context) => {
 
 ### Trace Context From the Payload
 
-`extractTraceContext` reads API Gateway headers, SQS/SNS message attributes and X-Ray by default. When the caller's W3C context travels in the payload, such as MCP's `params._meta`, pass a function that returns the carrier. Return `undefined` to fall back to the built-in extraction. Baggage flows into the invocation and downstream calls.
+`extractTraceContext` reads API Gateway headers (in any case), SQS/SNS message attributes, the SNS notification SQS delivers as the body when raw message delivery is off, EventBridge `detail._traceContext`, and X-Ray from `X-Amzn-Trace-Id` or SQS's `AWSTraceHeader` by default. W3C context wins over X-Ray. When the caller's W3C context travels in the payload, such as MCP's `params._meta`, pass a function that returns the carrier. Return `undefined` to fall back to the built-in extraction. Baggage flows into the invocation and downstream calls.
 
 ```typescript
 import { wrapHandler } from 'autotel-aws/lambda';
@@ -357,16 +357,11 @@ await publisher.putEvents([
 ### Lambda Invoked by EventBridge
 
 ```typescript
-import {
-  extractEventBridgeContext,
-  stripEventBridgeContext,
-} from 'autotel-aws/eventbridge';
+import { stripEventBridgeContext } from 'autotel-aws/eventbridge';
 import { wrapHandler } from 'autotel-aws/lambda';
 
+// wrapHandler joins the publisher's trace from the event detail
 export const handler = wrapHandler(async (event) => {
-  // Extract parent trace context from EventBridge detail
-  const parentContext = extractEventBridgeContext(event);
-
   // Process without trace context fields
   const cleanDetail = stripEventBridgeContext(event.detail);
   await processEvent(cleanDetail);
@@ -837,6 +832,7 @@ All instrumentation follows [OpenTelemetry AWS Semantic Conventions](https://ope
 - `faas.name`, `faas.version`, `faas.invocation.id`
 - `faas.coldstart`, `faas.trigger`
 - `cloud.provider`, `cloud.region`, `cloud.account.id`
+- An SQS, SNS or EventBridge event makes the invocation a `CONSUMER` span with `messaging.*` attributes. A batch joins the trace of its first message.
 
 **AWS SDK:**
 

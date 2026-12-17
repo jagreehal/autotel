@@ -40,7 +40,7 @@
     "autotel-genai": "workspace:^"
   },
   "devDependencies": {
-    "@opentelemetry/sdk-trace": "^3.1.1",
+    "@opentelemetry/sdk-trace": "^3.2.0",
     "@types/node": "^26.6.5",
     "autotel-genai": "workspace:*",
     "tsdown": "^0.23.1",

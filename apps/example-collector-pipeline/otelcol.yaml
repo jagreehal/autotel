@@ -53,8 +53,6 @@ processors:
         probabilistic:
           sampling_percentage: 25
 
-  batch:
-
 connectors:
   # Counts every request that survives the filter, before tail_sampling throws
   # traces away. Charts built on this metric stay accurate at any sample rate.
@@ -83,6 +81,10 @@ exporters:
     endpoint: oteltui:4317
     tls:
       insecure: true
+    # Batch in the exporter, after the queue. The batch processor is deprecated.
+    sending_queue:
+      batch:
+        enabled: true
 
   # Prints a one-line summary per batch so `docker compose logs otelcol` shows
   # how many spans survived.
@@ -98,7 +100,7 @@ service:
 
     traces/store:
       receivers: [forward]
-      processors: [tail_sampling, batch]
+      processors: [tail_sampling]
       exporters: [otlp_grpc/tui, debug]
 
     metrics/derived:

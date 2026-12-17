@@ -52,7 +52,7 @@ export const handler = wrapHandler(async (event, context) => {
 });
 ```
 
-Automatically sets: `faas.name`, `faas.version`, `faas.invocation.id`, `faas.coldstart`, `faas.trigger`, `cloud.provider`, `cloud.region`, `cloud.account.id`.
+Automatically sets: `faas.name`, `faas.version`, `faas.invocation.id`, `faas.coldstart`, `faas.trigger`, `cloud.provider`, `cloud.region`, `cloud.account.id`. An SQS, SNS or EventBridge event makes it a `CONSUMER` span with `messaging.*` attributes, in the producer's trace.
 
 **With trace context access (`traceLambda`):**
 
@@ -69,11 +69,11 @@ export const handler = traceLambda((ctx) => async (event, lambdaContext) => {
 
 **LambdaInstrumentationConfig options:**
 
-| Option                | Default | Description                                                                                                                                                                                      |
-| --------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `captureResponse`     | `false` | Serialise response into `lambda.response` attribute (capped at 4 096 bytes)                                                                                                                      |
-| `extractTraceContext` | `true`  | Extract W3C / X-Ray trace context from the incoming event. Pass `(event) => carrier` to read it from elsewhere (e.g. MCP `_meta` in the body); `undefined` falls back to the built-in extraction |
-| `service`             | —       | Override service name                                                                                                                                                                            |
+| Option                | Default | Description                                                                                                                                                                                                                                                                                                                                            |
+| --------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `captureResponse`     | `false` | Serialise response into `lambda.response` attribute (capped at 4 096 bytes)                                                                                                                                                                                                                                                                            |
+| `extractTraceContext` | `true`  | Extract W3C / X-Ray trace context: API Gateway headers in any case, SQS/SNS message attributes, the SNS envelope in an SQS body, EventBridge `detail._traceContext`, `X-Amzn-Trace-Id` and SQS `AWSTraceHeader`. Pass `(event) => carrier` to read it from elsewhere (e.g. MCP `_meta` in the body); `undefined` falls back to the built-in extraction |
+| `service`             | —       | Override service name                                                                                                                                                                                                                                                                                                                                  |
 
 ### AWS SDK v3 instrumentation
 

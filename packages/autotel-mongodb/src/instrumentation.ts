@@ -98,10 +98,14 @@ export function traceMongoCommands<T extends MongoInstrumentation>(
         // The span is named after this.
         attributes[COLLECTION] = collectionOf(first) ?? attributes[COLLECTION];
         const command = toCommand(passed, operation, attributes[COLLECTION]);
-        if (!command) return attributes;
-        attributes[COLLECTION] =
-          commandCollection(command) ?? attributes[COLLECTION];
-        if (owned) attributes['db.query.text'] = commandText(command);
+        if (command) {
+          attributes[COLLECTION] =
+            commandCollection(command) ?? attributes[COLLECTION];
+          if (owned) attributes['db.query.text'] = commandText(command);
+        }
+        // Commands go through `$cmd`, a namespace and not a collection.
+        // instrumentation-mongodb 0.80 drops it on driver 4; this matches driver 3.
+        if (attributes[COLLECTION] === '$cmd') delete attributes[COLLECTION];
       } catch {
         // The command runs either way; the span keeps what it has.
       }

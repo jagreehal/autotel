@@ -27,6 +27,25 @@ export const handler = wrapHandler(async (event, context) => {
 });
 ```
 
+### Message events
+
+An invocation that delivers SQS, SNS or EventBridge messages is a `CONSUMER`
+span in the producer's trace, with `messaging.system`,
+`messaging.operation.type: process`, `messaging.destination.name` and
+`messaging.message.id` (or `messaging.batch.message_count` for a batch). A
+batch joins the trace of its first message. EventBridge schedules stay
+`faas.trigger: timer`.
+
+`wrapHandler`, `traceLambda` and `tracingMiddleware` read the parent from:
+
+- API Gateway and ALB headers, in any case
+- SQS and SNS message attributes, including the SNS notification SQS delivers when raw message delivery is off
+- EventBridge `detail._traceContext`, as `EventBridgePublisher` writes it
+- X-Ray, from `X-Amzn-Trace-Id` or the SQS `AWSTraceHeader` attribute
+
+W3C context wins over X-Ray. All three entry points flush before Lambda freezes
+the sandbox unless you pass `flush: false`.
+
 ### Zero-Config
 
 ```typescript

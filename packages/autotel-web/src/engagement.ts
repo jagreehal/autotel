@@ -13,6 +13,7 @@
  * named under `browser.page.*` beside the conventions that do exist.
  */
 
+import { screenName } from './route';
 import { emitEvent } from './emit-event';
 import { APP } from './semconv';
 
@@ -65,7 +66,8 @@ export function setupEngagement(config: EngagementConfig): () => void {
 
   function startView(): void {
     view = {
-      path: globalThis.location?.pathname ?? '',
+      // Taken when the view starts: the report goes out after the route moved.
+      path: screenName(),
       startedAt: Date.now(),
       maxScrollY: 0,
       maxScrollHeight: 0,

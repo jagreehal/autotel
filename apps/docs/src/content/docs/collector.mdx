@@ -209,7 +209,7 @@ service:
 
     traces/store:
       receivers: [forward]
-      processors: [tail_sampling, batch]
+      processors: [tail_sampling]
       exporters: [otlp_grpc/backend]
 
     metrics/derived:
@@ -219,6 +219,18 @@ service:
 
 The `forward` connector exists to feed the second traces pipeline, since `count`
 emits metrics and passes no spans along.
+
+There is no `batch` processor. It is deprecated, and batching now happens in the
+exporter, after its queue:
+
+```yaml
+exporters:
+  otlp_grpc/backend:
+    endpoint: backend:4317
+    sending_queue:
+      batch:
+        enabled: true
+```
 
 ## Run it
 
