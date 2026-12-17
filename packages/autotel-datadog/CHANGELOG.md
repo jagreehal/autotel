@@ -1,5 +1,12 @@
 # autotel-datadog
 
+## 1.0.6
+
+### Patch Changes
+
+- Updated dependencies [681412f]
+  - autotel-web@4.2.0
+
 ## 1.0.5
 
 ### Patch Changes

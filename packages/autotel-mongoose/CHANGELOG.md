@@ -1,5 +1,14 @@
 # autotel-mongoose
 
+## 32.2.10
+
+### Patch Changes
+
+- Updated dependencies [681412f]
+  - autotel@9.11.1
+  - autotel-mongodb@0.2.2
+  - autotel-db@0.1.3
+
 ## 32.2.9
 
 ### Patch Changes
