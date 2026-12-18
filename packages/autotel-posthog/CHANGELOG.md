@@ -1,5 +1,13 @@
 # autotel-posthog
 
+## 15.1.2
+
+### Patch Changes
+
+- Updated dependencies [512c29e]
+  - autotel@9.12.0
+  - autotel-subscribers@60.0.21
+
 ## 15.1.1
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # autotel-cloudflare
 
+## 19.0.22
+
+### Patch Changes
+
+- autotel-genai@1.0.5
+
 ## 19.0.21
 
 ### Patch Changes

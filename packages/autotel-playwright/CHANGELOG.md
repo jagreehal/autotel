@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.3
+
+### Patch Changes
+
+- Updated dependencies [512c29e]
+  - autotel@9.12.0
+
 ## 0.7.2
 
 ### Patch Changes
