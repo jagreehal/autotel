@@ -7,6 +7,8 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "sideEffects": [
+    "./dist/matchers.js",
+    "./dist/matchers.cjs",
     "./dist/setup.js",
     "./dist/setup.cjs"
   ],
@@ -19,6 +21,26 @@
       "require": {
         "types": "./dist/index.d.cts",
         "default": "./dist/index.cjs"
+      }
+    },
+    "./collector": {
+      "import": {
+        "types": "./dist/collector.d.ts",
+        "default": "./dist/collector.js"
+      },
+      "require": {
+        "types": "./dist/collector.d.cts",
+        "default": "./dist/collector.cjs"
+      }
+    },
+    "./matchers": {
+      "import": {
+        "types": "./dist/matchers.d.ts",
+        "default": "./dist/matchers.js"
+      },
+      "require": {
+        "types": "./dist/matchers.d.cts",
+        "default": "./dist/matchers.cjs"
       }
     },
     "./reporter": {
@@ -53,14 +75,15 @@
     "dev": "tsdown --watch",
     "type-check": "tsc --noEmit",
     "test": "vitest run",
-    "test:compat": "vitest run --config integration/vitest.config.ts",
+    "test:compat": "vitest run --config integration/vitest.config.ts && vitest run --config integration/native/vitest.config.ts",
     "test:stories": "vitest run --config vitest.stories.config.ts",
     "test:watch": "vitest",
     "lint": "oxlint -c oxlint.json --disable-nested-config src",
     "clean": "rimraf dist"
   },
   "dependencies": {
-    "autotel": "workspace:*"
+    "autotel": "workspace:*",
+    "autotel-schema": "workspace:*"
   },
   "peerDependencies": {
     "vitest": ">=5.0.0"
@@ -72,6 +95,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
+    "autotel-devtools": "workspace:*",
     "executable-stories-formatters": "1.27.0",
     "executable-stories-vitest": "8.11.1",
     "tsdown": "^0.23.1",

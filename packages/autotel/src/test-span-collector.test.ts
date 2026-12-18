@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { ReadableSpan } from '@opentelemetry/sdk-trace';
 import { SpanStatusCode } from '@opentelemetry/api';
 import { TestSpanCollector } from './test-span-collector';
 
@@ -12,8 +13,10 @@ function makeSpan(opts: {
   duration?: [number, number];
   statusCode?: number;
   statusMessage?: string;
-  attributes?: Record<string, unknown>;
+  attributes?: ReadableSpan['attributes'];
+  links?: Array<{ context: { traceId: string; spanId: string } }>;
 }) {
+  // SAFETY: these are the only fields the collector reads.
   return {
     spanContext: () => ({ traceId: opts.traceId, spanId: opts.spanId }),
     parentSpanContext: opts.parentSpanId
@@ -27,6 +30,7 @@ function makeSpan(opts: {
       message: opts.statusMessage ?? '',
     },
     attributes: opts.attributes ?? {},
+    links: opts.links,
   } as any;
 }
 
@@ -60,6 +64,17 @@ describe('TestSpanCollector', () => {
     const traceB = collector.drainTrace('trace-b', 'span-2');
     expect(traceB).toHaveLength(1);
     expect(traceB[0]!.name).toBe('op2');
+  });
+
+  it('keeps the spans a span links to', () => {
+    const collector = new TestSpanCollector();
+    const producer = { traceId: 'other', spanId: 'publish' };
+    const options = { traceId: 't', spanId: 's', name: 'consume' };
+    collector.export(
+      [makeSpan({ ...options, links: [{ context: producer }] })],
+      vi.fn(),
+    );
+    expect(collector.drainTrace('t', 's')[0]?.links).toEqual([producer]);
   });
 
   it('drainTrace returns only descendants of rootSpanId', () => {

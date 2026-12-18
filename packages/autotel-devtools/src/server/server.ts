@@ -294,6 +294,8 @@ export class DevtoolsServer {
     const merged = existing ?? trace;
     let newSpans = trace.spans;
     if (existing) {
+      // The limit drops the trace that has waited longest for a span.
+      this.traces = [...this.traces.filter((t) => t !== existing), existing];
       const existingSpanIds = new Set(existing.spans.map((s) => s.spanId));
       newSpans = [];
       for (const span of trace.spans) {

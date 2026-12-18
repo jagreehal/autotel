@@ -44,6 +44,8 @@ import type { EmittedAttributeValue } from './validate.js';
 export interface ScenarioSpan {
   spanId: string;
   parentSpanId?: string;
+  /** Spans this one links to, as a queue consumer in its own trace links to its producer. */
+  links?: ReadonlyArray<{ spanId: string }>;
   name: string;
   status: 'ok' | 'error' | 'unset';
   attributes?: Record<string, EmittedAttributeValue>;
@@ -102,9 +104,11 @@ export interface ScenarioEventSpec {
   cardinality?: string | Cardinality;
   /**
    * Expected terminal status. Defaults to non-error: an `error` status on an
-   * event not declared `status: 'error'` is a definitive violation.
+   * event not declared `status: 'error'` is a definitive violation. An event
+   * declared `status: 'error'` ends with it at least once; other attempts may
+   * succeed, as a retry does. `'any'` accepts either status on every span.
    */
-  status?: 'ok' | 'error';
+  status?: 'ok' | 'error' | 'any';
   description?: string;
 }
 
@@ -131,7 +135,9 @@ export interface ScenarioSpec {
   /**
    * Required ancestor→descendant edges by span name. Ancestor — not immediate
    * parent — so a framework span inserted between the two does not break the
-   * contract (canonicalisation: infrastructure spans are not behaviour).
+   * contract (canonicalisation: infrastructure spans are not behaviour). A
+   * span link counts as an edge too: a queue consumer that starts its own trace
+   * links to the producer instead of being its child.
    */
   edges?: ReadonlyArray<readonly [string, string]>;
   /** Edges that may appear but are not required. Documented, never enforced. */
@@ -144,7 +150,8 @@ export type ScenarioViolationCode =
   | 'missing_event'
   | 'cardinality_violation'
   | 'missing_edge'
-  | 'unexpected_error';
+  | 'unexpected_error'
+  | 'missing_error';
 
 /** A definitive (breaking) discrepancy between observed spans and the scenario. */
 export interface ScenarioViolation {
@@ -236,7 +243,7 @@ export function validateScenarioSpec(name: string, spec: ScenarioSpec): void {
     }
     if (eventSpec.status !== undefined) {
       assert(
-        eventSpec.status === 'ok' || eventSpec.status === 'error',
+        ['ok', 'error', 'any'].includes(eventSpec.status),
         `${scope} event "${event}" has invalid status "${eventSpec.status}"`,
       );
     }
@@ -264,7 +271,12 @@ export function isScenarioClosed(
     }
     case 'root-span-closed': {
       // Only finished spans reach a collector, so a present root = a closed root.
-      return spans.some((s) => !s.parentSpanId);
+      // A consumer that links to a span here continues the flow; it is no root.
+      const ids = new Set(spans.map((s) => s.spanId));
+      return spans.some(
+        (s) =>
+          !s.parentSpanId && !s.links?.some((link) => ids.has(link.spanId)),
+      );
     }
     case 'terminal-event': {
       return spans.some((s) => s.name === completion.event);
@@ -272,20 +284,30 @@ export function isScenarioClosed(
   }
 }
 
-/** True when `span` has an ancestor named `ancestorName` within `byId`. */
+/** The spans that led to this one: its parent, then what it links to. */
+function causesOf({
+  parentSpanId,
+  links = [],
+}: ScenarioSpan): ReadonlyArray<{ spanId: string }> {
+  return parentSpanId ? [{ spanId: parentSpanId }, ...links] : links;
+}
+
+/** True when `span` descends from `ancestorName`, through parents or links. */
 function hasAncestorNamed(
   span: ScenarioSpan,
   ancestorName: string,
   byId: ReadonlyMap<string, ScenarioSpan>,
 ): boolean {
   const seen = new Set<string>();
-  let parentId = span.parentSpanId;
-  while (parentId && !seen.has(parentId)) {
-    seen.add(parentId);
-    const parent = byId.get(parentId);
-    if (!parent) return false;
-    if (parent.name === ancestorName) return true;
-    parentId = parent.parentSpanId;
+  const queue = [span];
+  for (const current of queue) {
+    for (const { spanId } of causesOf(current)) {
+      const cause = byId.get(spanId);
+      if (!cause || seen.has(cause.spanId)) continue;
+      if (cause.name === ancestorName) return true;
+      seen.add(cause.spanId);
+      queue.push(cause);
+    }
   }
   return false;
 }
@@ -302,7 +324,8 @@ export interface EvaluateScenarioOptions {
  *
  * Definitive at any time (no closure needed): an unexpected error status, a
  * `max` cardinality exceeded. Meaningful only after closure: a missing event,
- * a `min` cardinality not reached, a missing required edge.
+ * a `min` cardinality not reached, a missing required edge, a declared error
+ * status that never occurred.
  */
 export function evaluateScenario(
   spec: ScenarioSpec,
@@ -321,7 +344,8 @@ export function evaluateScenario(
 
   // Unexpected error status — definitive even while the flow is open.
   for (const span of spans) {
-    if (span.status === 'error' && spec.events[span.name]?.status !== 'error') {
+    const declared = spec.events[span.name]?.status;
+    if (span.status === 'error' && declared !== 'error' && declared !== 'any') {
       violations.push({
         code: 'unexpected_error',
         event: span.name,
@@ -340,6 +364,19 @@ export function evaluateScenario(
         code: 'cardinality_violation',
         event,
         message: `"${event}" observed ${count}×, contract allows at most ${max}`,
+      });
+    }
+    // A declared error has to occur: once is enough, so a retry may succeed.
+    if (
+      closed &&
+      count > 0 &&
+      eventSpec.status === 'error' &&
+      !spans.some((s) => s.name === event && s.status === 'error')
+    ) {
+      violations.push({
+        code: 'missing_error',
+        event,
+        message: `"${event}" never ended with the error status the scenario declares`,
       });
     }
     // Absence is definitive only after closure.
@@ -544,16 +581,16 @@ export function proposeScenario(
     }
   }
 
-  // Immediate parent→child name pairs; present in every run → required edge.
+  // Immediate parent→child (or linked) name pairs; present in every run → required edge.
   const edgeRuns = new Map<string, number>();
   for (const run of runs) {
     const byId = new Map(run.map((s) => [s.spanId, s]));
     const pairs = new Set<string>();
     for (const span of run) {
-      const parent = span.parentSpanId
-        ? byId.get(span.parentSpanId)
-        : undefined;
-      if (parent) pairs.add(`${parent.name} ${span.name}`);
+      for (const { spanId } of causesOf(span)) {
+        const parent = byId.get(spanId);
+        if (parent) pairs.add(`${parent.name} ${span.name}`);
+      }
     }
     for (const pair of pairs) edgeRuns.set(pair, (edgeRuns.get(pair) ?? 0) + 1);
   }

@@ -5,6 +5,12 @@ export default defineConfig({
     environment: 'node',
     // stories/ has its own config: it needs a setup file that calls init(),
     // and it writes the report. Run it with `pnpm test:stories`.
-    exclude: ['**/node_modules/**', '**/dist/**', 'stories/**'],
+    // integration/native turns on Vitest's own tracing: `pnpm test:compat`.
+    exclude: [
+      '**/node_modules/**',
+      '**/dist/**',
+      'stories/**',
+      'integration/native/**',
+    ],
   },
 });

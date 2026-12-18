@@ -189,18 +189,25 @@ export function buildSNSAttributes(operation: {
   };
 }
 
+const KINESIS_OPERATION_TYPE = {
+  put: 'send',
+  get: 'receive',
+  process: 'process',
+} as const;
+
 /**
  * Build Kinesis span attributes
  */
 export function buildKinesisAttributes(operation: {
   streamName: string;
   shardId?: string;
-  operation: 'put' | 'get';
+  operation: 'put' | 'get' | 'process';
 }) {
   return {
     'messaging.system': 'aws_kinesis',
     [AWS_ATTRS.KINESIS_STREAM_NAME]: operation.streamName,
-    'messaging.operation.type': operation.operation,
+    'messaging.operation.name': operation.operation,
+    'messaging.operation.type': KINESIS_OPERATION_TYPE[operation.operation],
     ...(operation.shardId && {
       [AWS_ATTRS.KINESIS_SHARD_ID]: operation.shardId,
     }),
@@ -235,6 +242,12 @@ export function buildEventBridgeAttributes(operation: {
   detailType: string;
 }) {
   return {
+    'messaging.system': 'aws_eventbridge',
+    'messaging.operation.type': 'send',
+    'messaging.destination.name': operation.eventBus.replace(
+      /^arn:.*:event-bus\//,
+      '',
+    ),
     [AWS_ATTRS.EVENTBRIDGE_EVENT_BUS]: operation.eventBus,
     [AWS_ATTRS.EVENTBRIDGE_SOURCE]: operation.source,
     [AWS_ATTRS.EVENTBRIDGE_DETAIL_TYPE]: operation.detailType,

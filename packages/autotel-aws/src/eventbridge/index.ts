@@ -511,12 +511,14 @@ export class EventBridgePublisher<
     }>;
     failedEntryCount: number;
   }> {
+    const detailTypes = new Set(events.map((event) => event.detailType));
+    const [detailType = 'batch'] = detailTypes.size === 1 ? detailTypes : [];
     return trace.run(`eventbridge.PutEvents.batch`, async (ctx) => {
       ctx.setAttributes(
         buildEventBridgeAttributes({
           eventBus: this.config.eventBusName || 'default',
           source: this.config.source,
-          detailType: 'batch',
+          detailType,
         }),
       );
       ctx.setAttribute('aws.eventbridge.batch_size', events.length);

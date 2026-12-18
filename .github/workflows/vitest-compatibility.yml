@@ -36,6 +36,7 @@ jobs:
       - name: Build autotel packages used by integration test
         run: |
           pnpm --filter autotel build
+          pnpm --filter autotel-schema build
           pnpm --filter autotel-vitest build
 
       # Runs against the workspace's own Vitest (^4.1.10), so the version under

@@ -64,13 +64,13 @@ describe('parseCardinality', () => {
 
   it('passes canonical ranges through and validates them', () => {
     expect(parseCardinality({ min: 1, max: 4 })).toEqual({ min: 1, max: 4 });
-    expect(() => parseCardinality({ min: 3, max: 1 })).toThrowError(/max/);
-    expect(() => parseCardinality({ min: -1 })).toThrowError(/min/);
+    expect(() => parseCardinality({ min: 3, max: 1 })).toThrow(/max/);
+    expect(() => parseCardinality({ min: -1 })).toThrow(/min/);
   });
 
   it('rejects gibberish', () => {
-    expect(() => parseCardinality('a few')).toThrowError(/unparseable/);
-    expect(() => parseCardinality('3..1')).toThrowError(/max < min/);
+    expect(() => parseCardinality('a few')).toThrow(/unparseable/);
+    expect(() => parseCardinality('3..1')).toThrow(/max < min/);
   });
 });
 
@@ -91,7 +91,7 @@ describe('validateScenarioSpec / defineContract integration', () => {
         completion: { mode: 'root-span-closed', observationBudgetMs: 100 },
         events: {},
       }),
-    ).toThrowError(/at least one event/);
+    ).toThrow(/at least one event/);
   });
 
   it('rejects a missing or invalid completion boundary', () => {
@@ -103,13 +103,13 @@ describe('validateScenarioSpec / defineContract integration', () => {
         completion: { mode: 'sometime' as never, observationBudgetMs: 100 },
         events: { a: {} },
       }),
-    ).toThrowError(/completion mode/);
+    ).toThrow(/completion mode/);
     expect(() =>
       validateScenarioSpec('bad', {
         completion: { mode: 'root-span-closed', observationBudgetMs: 0 },
         events: { a: {} },
       }),
-    ).toThrowError(/positive number/);
+    ).toThrow(/positive number/);
     // SAFETY: as above - forcing past the compiler is what exercises the runtime
     // check that a terminal-event completion must name its event.
     expect(() =>
@@ -120,7 +120,7 @@ describe('validateScenarioSpec / defineContract integration', () => {
         } as never,
         events: { a: {} },
       }),
-    ).toThrowError(/non-empty event/);
+    ).toThrow(/non-empty event/);
     expect(() =>
       validateScenarioSpec('bad', {
         completion: {
@@ -130,7 +130,7 @@ describe('validateScenarioSpec / defineContract integration', () => {
         },
         events: { a: {} },
       }),
-    ).toThrowError(/positive number/);
+    ).toThrow(/positive number/);
   });
 
   it('rejects an unparseable cardinality with the event named', () => {
@@ -139,7 +139,7 @@ describe('validateScenarioSpec / defineContract integration', () => {
         completion: { mode: 'root-span-closed', observationBudgetMs: 100 },
         events: { a: { cardinality: 'several' } },
       }),
-    ).toThrowError(/event "a".*unparseable/s);
+    ).toThrow(/event "a".*unparseable/s);
   });
 
   it('rejects edges referencing undeclared events', () => {
@@ -149,7 +149,7 @@ describe('validateScenarioSpec / defineContract integration', () => {
         events: { a: {} },
         edges: [['a', 'ghost']],
       }),
-    ).toThrowError(/undeclared event/);
+    ).toThrow(/undeclared event/);
   });
 });
 
@@ -170,6 +170,17 @@ describe('isScenarioClosed', () => {
       false,
     );
     expect(isScenarioClosed(spec, [span('a')])).toBe(true);
+  });
+
+  it('stays open on a consumer that links into an unfinished flow', () => {
+    const spec: ScenarioSpec = {
+      completion: { mode: 'root-span-closed', observationBudgetMs: 100 },
+      events: { a: {} },
+    };
+    const sent = span('a', { parentSpanId: 'unfinished-root' });
+    const consumer = span('b', { links: [{ spanId: sent.spanId }] });
+    expect(isScenarioClosed(spec, [sent, consumer])).toBe(false);
+    expect(isScenarioClosed(spec, [span('root'), sent, consumer])).toBe(true);
   });
 
   it('never closes in-process for externally-reconciled', () => {
@@ -266,6 +277,46 @@ describe('evaluateScenario — three-state outcomes', () => {
     expect(result.outcome).toBe('conformant');
   });
 
+  it('a declared status:error event has to fail once, and may then succeed', () => {
+    const spec: ScenarioSpec = {
+      completion: { mode: 'root-span-closed', observationBudgetMs: 100 },
+      events: { charge: { cardinality: 'at most 3', status: 'error' } },
+    };
+    const attempt = (spanId: string, status: 'ok' | 'error') =>
+      span('charge', { spanId, parentSpanId: 'id-root-0', status });
+
+    const retried = [span('root'), attempt('1', 'error'), attempt('2', 'ok')];
+    expect(evaluateScenario(spec, retried).outcome).toBe('conformant');
+
+    const succeeded = evaluateScenario(spec, [
+      span('root'),
+      attempt('1', 'ok'),
+    ]);
+    expect(succeeded.violations).toEqual([
+      expect.objectContaining({ code: 'missing_error', event: 'charge' }),
+    ]);
+    // An attempt that fails may still arrive while the flow is open.
+    expect(evaluateScenario(spec, [attempt('1', 'ok')]).violations).toEqual([]);
+  });
+
+  it("a status:'any' event may fail, succeed or do both", () => {
+    const spec: ScenarioSpec = {
+      completion: { mode: 'root-span-closed', observationBudgetMs: 100 },
+      events: { charge: { cardinality: 'at most 3', status: 'any' } },
+    };
+    const attempt = (spanId: string, status: 'ok' | 'error') =>
+      span('charge', { spanId, parentSpanId: 'id-root-0', status });
+
+    for (const attempts of [
+      [attempt('1', 'ok')],
+      [attempt('1', 'error')],
+      [attempt('1', 'error'), attempt('2', 'ok')],
+    ]) {
+      const result = evaluateScenario(spec, [span('root'), ...attempts]);
+      expect(result.outcome).toBe('conformant');
+    }
+  });
+
   it('max cardinality exceeded is definitive even while open', () => {
     const result = evaluateScenario(transferAccept, [
       span('transfer.request', { spanId: 'root' }),
@@ -310,6 +361,29 @@ describe('evaluateScenario — three-state outcomes', () => {
     expect(result.violations.filter((v) => v.code === 'missing_edge')).toEqual(
       [],
     );
+  });
+
+  it('follows links, so a consumer in its own trace still satisfies the edge', () => {
+    const result = evaluateScenario(transferAccept, [
+      span('transfer.request', { spanId: 'root' }),
+      span('publish', { spanId: 'pub', parentSpanId: 'root' }),
+      span('consume', { spanId: 'con', links: [{ spanId: 'pub' }] }),
+      span('transfer.validate', { spanId: 'v1', parentSpanId: 'con' }),
+      span('transfer.queued', { spanId: 'q1', parentSpanId: 'con' }),
+    ]);
+    expect(result.outcome).toBe('conformant');
+  });
+
+  it('terminates when links and parents form a cycle', () => {
+    const result = evaluateScenario(transferAccept, [
+      span('transfer.request', { spanId: 'root' }),
+      span('transfer.validate', { spanId: 'a', links: [{ spanId: 'b' }] }),
+      span('transfer.queued', { spanId: 'b', parentSpanId: 'a' }),
+    ]);
+    expect(result.violations.map((v) => v.code)).toEqual([
+      'missing_edge',
+      'missing_edge',
+    ]);
   });
 
   it('a required edge missing after closure is a violation', () => {
@@ -417,7 +491,7 @@ describe('checkScenario — polling with an observation budget', () => {
           },
           { budgetMs: 100, pollIntervalMs: 100 },
         ),
-      ).rejects.toThrowError('collector unavailable');
+      ).rejects.toThrow('collector unavailable');
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
@@ -526,6 +600,16 @@ describe('proposeScenario — record → propose → commit', () => {
     );
   });
 
+  it('a link between two spans is proposed as an edge', () => {
+    const { scenario } = proposeScenario([
+      [
+        span('publish', { spanId: 'pub' }),
+        span('consume', { spanId: 'con', links: [{ spanId: 'pub' }] }),
+      ],
+    ]);
+    expect(scenario.edges).toEqual([['publish', 'consume']]);
+  });
+
   it('edges present in every run are required; sometimes-present are optional', () => {
     const { scenario } = proposeScenario([run(true), run(false)]);
     expect(scenario.edges).toContainEqual([
@@ -586,11 +670,11 @@ describe('proposeScenario — record → propose → commit', () => {
   });
 
   it('requires at least one run', () => {
-    expect(() => proposeScenario([])).toThrowError(/at least one/);
+    expect(() => proposeScenario([])).toThrow(/at least one/);
   });
 
   it('rejects an empty recorded run rather than proposing an uncloseable scenario', () => {
-    expect(() => proposeScenario([[], run(false)])).toThrowError(
+    expect(() => proposeScenario([[], run(false)])).toThrow(
       /run 1 has no recorded spans/,
     );
   });

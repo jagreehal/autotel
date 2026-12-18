@@ -350,6 +350,14 @@ stays, with a comment at each site saying that TypeScript's own operator is
 what the code needs. About a dozen sites, including `enrichSpans`' `onFailure`
 result (attributes or a reason) in `packages/autotel-web/src/join.ts`.
 
+The same holds for a name, pattern or query in `autotel-devtools/testing`
+(`matchesSpan`, `waitForDistributedTrace`), a Kinesis record that is text or an
+object (`injectContext` in `autotel-aws/kinesis`), a message target that is a name or a
+set of attributes in `autotel-vitest/matchers`, and a cardinality that is a
+shorthand string or a range in `autotel-schema`'s `scenario.ts`. The other
+`typeof` checks in `scenario.ts` are `validateScenarioSpec`, a hand-written
+validator for contracts written in plain JavaScript.
+
 ### Documents of any shape: `no-runtime-typeof`, `no-unknown-parameters`, `no-unsafe-dictionary-type`, `no-unknown-returns`, `no-shape-in-symbol-names`
 
 `autotel-datacontract-mongo/src/index.ts` reads whatever a collection holds. A MongoDB document has no schema to parse into: finding one is what the audit does. `bsonTypeOf` and `toPlain` decide each value's BSON type with `typeof` and `_bsontype`, documents travel as `Record<string, unknown>`, and `toPlain` returns `unknown` because a value can come back as any JSON-like type. `profileRecords` and the batch checks in `autotel-datacontract/src/profile.ts` take records the same way. `PropertyShape` is `autotel-datacontract`'s public name for an ODCS property's type information, used across the package. The tests keep `Record<string, unknown>` for documents and one `as unknown as boolean` where Mongoose's types leave out the function form of `required()`.

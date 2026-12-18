@@ -68,7 +68,7 @@ export const loadUser = withTracing({ name: 'user.load' })(
 | `autotel-devtools`          | `createDevtools()`, `DevtoolsServer`, exporters, types                                                                                                         |
 | `autotel-devtools/server`   | `DevtoolsServer`, OTLP parsing (`parseOtlpTraces`, `parseOtlpLogs`), HTTP routes (`attachDevtoolsRoutes`, `createDevtoolsHttpServer`), telemetry-limit helpers |
 | `autotel-devtools/exporter` | `DevtoolsSpanExporter` (standalone)                                                                                                                            |
-| `autotel-devtools/testing`  | `waitForSpan`, `findSpans`, `fetchSpans`, `clearTraces` over the receiver's readback                                                                           |
+| `autotel-devtools/testing`  | `waitForSpan`, `waitForDistributedTrace`, `findSpans`, `fetchSpans`, `clearTraces` over the receiver's readback                                                |
 
 ## Server Endpoints
 
@@ -150,14 +150,14 @@ Registered against `document.modelContext` directly — no library, no runtime d
 
 ## Environment Variables
 
-| Variable                   | Default     | Purpose                       |
-| -------------------------- | ----------- | ----------------------------- |
-| `AUTOTEL_DEVTOOLS_PORT`    | `4318`      | Server port                   |
-| `AUTOTEL_DEVTOOLS_HOST`    | `127.0.0.1` | Bind host                     |
-| `AUTOTEL_DEVTOOLS_TITLE`   | —           | Dashboard title               |
-| `AUTOTEL_MAX_TRACE_COUNT`  | `100`       | Max traces retained in memory |
-| `AUTOTEL_MAX_LOG_COUNT`    | `100`       | Max logs retained             |
-| `AUTOTEL_MAX_METRIC_COUNT` | `100`       | Max metric points retained    |
+| Variable                   | Default     | Purpose                                                    |
+| -------------------------- | ----------- | ---------------------------------------------------------- |
+| `AUTOTEL_DEVTOOLS_PORT`    | `4318`      | Server port                                                |
+| `AUTOTEL_DEVTOOLS_HOST`    | `127.0.0.1` | Bind host                                                  |
+| `AUTOTEL_DEVTOOLS_TITLE`   | —           | Dashboard title                                            |
+| `AUTOTEL_MAX_TRACE_COUNT`  | `100`       | Max traces retained in memory, most recently updated first |
+| `AUTOTEL_MAX_LOG_COUNT`    | `100`       | Max logs retained                                          |
+| `AUTOTEL_MAX_METRIC_COUNT` | `100`       | Max metric points retained                                 |
 
 ## CLI
 
@@ -205,6 +205,8 @@ it('stores the order', async () => {
   expect(span.attributes['db.system']).toBe('postgresql');
 });
 ```
+
+`waitForDistributedTrace(traceId, { until, settleMs, timeoutMs })` returns the spans a trace caused, following links to consumers that started their own trace. It throws if the trace is still growing at `timeoutMs`, or if the receiver dropped spans it had returned: raise `AUTOTEL_MAX_TRACE_COUNT` on a busy receiver. For a batch handler such as KafkaJS `eachBatch`, pass a linked per-message span as `until`. Assert on the result with `autotel-vitest/matchers`.
 
 `waitForSpan` and `findSpans` take a caller's `signal`. On timeout, `waitForSpan` lists what the trace received. `GET /v1/logs` returns held logs with each record's `traceId` and `spanId`.
 

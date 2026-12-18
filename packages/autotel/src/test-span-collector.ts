@@ -71,6 +71,8 @@ export type SerializedSpan = {
   attributes?: Record<string, SerializableValue>;
   /** Server or client side of a call: readers counting what a server handled need it. */
   kind?: 'internal' | 'server' | 'client' | 'producer' | 'consumer';
+  /** Spans this one links to, as a queue consumer links to its producer. */
+  links?: Array<{ traceId: string; spanId: string }>;
   /** Span events (exceptions, console messages), when the span has any. */
   events?: Array<{
     name: string;
@@ -169,7 +171,9 @@ function hrTimeToMs(hr: [number, number]): number {
  * scalar, or a list whose entries are all the same kind of scalar. Anything
  * else - a mixed list, an empty one - is left out of the serialized span.
  */
-function asSerializable(value: unknown): SerializableValue | undefined {
+function asSerializable(
+  value: ReadableSpan['attributes'][string],
+): SerializableValue | undefined {
   const scalar = asScalar(value);
   if (scalar !== undefined) return scalar;
   if (!Array.isArray(value) || value.length === 0) return undefined;
@@ -177,7 +181,7 @@ function asSerializable(value: unknown): SerializableValue | undefined {
 }
 
 function serializeAttributes(
-  attributes: Record<string, unknown> | undefined,
+  attributes: ReadableSpan['attributes'] | undefined,
 ): Record<string, SerializableValue> | undefined {
   const attrs: Record<string, SerializableValue> = {};
   for (const [k, v] of Object.entries(attributes ?? {})) {
@@ -190,14 +194,20 @@ function serializeAttributes(
 export function serializeSpan(span: ReadableSpan): SerializedSpan {
   const attributes = serializeAttributes(span.attributes);
   const events = (span.events ?? []).map((event) => {
-    const eventAttributes = serializeAttributes(event.attributes);
-    return {
+    const serialized: NonNullable<SerializedSpan['events']>[number] = {
       name: event.name,
       timeMs: hrTimeToMs(event.time),
-      ...(eventAttributes ? { attributes: eventAttributes } : {}),
     };
+    const eventAttributes = serializeAttributes(event.attributes);
+    if (eventAttributes) serialized.attributes = eventAttributes;
+    return serialized;
   });
-  return {
+  const links = (span.links ?? []).map(({ context }) => ({
+    traceId: context.traceId,
+    spanId: context.spanId,
+  }));
+  const kind = SPAN_KINDS[span.kind];
+  const serialized: SerializedSpan = {
     spanId: span.spanContext().spanId,
     parentSpanId: span.parentSpanContext?.spanId || undefined,
     name: span.name,
@@ -210,8 +220,10 @@ export function serializeSpan(span: ReadableSpan): SerializedSpan {
           ? 'ok'
           : 'unset',
     statusMessage: span.status.message || undefined,
-    ...(SPAN_KINDS[span.kind] ? { kind: SPAN_KINDS[span.kind] } : {}),
     attributes,
-    ...(events.length > 0 ? { events } : {}),
   };
+  if (kind) serialized.kind = kind;
+  if (links.length > 0) serialized.links = links;
+  if (events.length > 0) serialized.events = events;
+  return serialized;
 }

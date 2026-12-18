@@ -9,13 +9,15 @@ import {
   type Context,
   type Span,
 } from 'autotel';
-import {
+import type {
+  SerializedSpan,
   TestSpanCollector,
-  type SerializedSpan,
 } from 'autotel/test-span-collector';
 import { SimpleSpanProcessor } from 'autotel/processors';
 
 import type { RunnerTaskResult, TaskMeta, TestAnnotation } from 'vitest';
+
+import { otelTestCollector } from './collector';
 
 declare module 'vitest' {
   interface TaskMeta {
@@ -26,25 +28,6 @@ declare module 'vitest' {
 
 const TRACER_NAME = 'vitest-tests';
 const TRACER_VERSION = '0.1.0';
-
-/**
- * The collector the fixture drains onto `task.meta.otelSpans`.
- *
- * OpenTelemetry SDK 2.x removed `addSpanProcessor`, so on 2.x a processor can
- * only be registered when the provider is built. Hand this collector to
- * `init()` in your setup file so the fixture has spans to drain:
- *
- * ```ts
- * import { SimpleSpanProcessor } from 'autotel/processors';
- * import { otelTestCollector } from 'autotel-vitest';
- *
- * init({
- *   service: 'unit-tests',
- *   spanProcessors: [new SimpleSpanProcessor({ exporter: otelTestCollector })],
- * });
- * ```
- */
-export const otelTestCollector = new TestSpanCollector();
 
 interface TracerProviderWithProcessor {
   addSpanProcessor(processor: SimpleSpanProcessor): void;
@@ -135,9 +118,14 @@ export interface StartedTestSpan {
  */
 export function startTestSpan(task: OtelTestTask): StartedTestSpan {
   ensureCollector();
+  // Vitest's own tracing (experimental.openTelemetry) runs every test of a run
+  // in one trace. Each test keeps a trace of its own and links to Vitest's span.
+  const runner = otelTrace.getSpanContext(otelContext.active());
   const span = getTracer(TRACER_NAME, TRACER_VERSION).startSpan(
     `test:${task.name}`,
     {
+      root: true,
+      links: runner ? [{ context: runner }] : [],
       attributes: {
         'test.name': task.name,
         'test.file': task.file?.name ?? '',
