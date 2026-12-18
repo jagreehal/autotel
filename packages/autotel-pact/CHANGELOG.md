@@ -1,5 +1,12 @@
 # autotel-pact
 
+## 25.0.39
+
+### Patch Changes
+
+- Updated dependencies [512c29e]
+  - autotel@9.12.0
+
 ## 25.0.38
 
 ### Patch Changes
