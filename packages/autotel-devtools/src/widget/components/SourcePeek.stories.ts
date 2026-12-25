@@ -32,7 +32,10 @@ type Story = StoryObj<typeof meta>;
 
 /** The usual case: context either side of the failing line. */
 export const MidFile: Story = {
-  args: { window: MID_FILE, onopen: () => {} },
+  args: {
+    window: MID_FILE,
+    editorHref: 'vscode://file/proj/src/carrier.ts:42',
+  },
 };
 
 /** No editor deep-link available, so the button is absent. */
@@ -49,7 +52,7 @@ export const AtStartOfFile: Story = {
       startLine: 1,
       lines: ["import { init } from 'autotel';", 'init({ service: "api" });'],
     },
-    onopen: () => {},
+    editorHref: 'vscode://file/proj/src/carrier.ts:42',
   },
 };
 
@@ -66,7 +69,7 @@ export const DeeplyIndented: Story = {
         '            throw new Error("giving up after " + attempt);',
       ],
     },
-    onopen: () => {},
+    editorHref: 'vscode://file/proj/src/carrier.ts:42',
   },
 };
 

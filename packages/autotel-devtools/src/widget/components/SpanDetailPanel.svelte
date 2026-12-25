@@ -3,6 +3,7 @@
   import { tryParseJsonContainer } from '../utils/json';
   import { formatClock } from '../timeFormat';
   import { timeZoneSignal } from '../store.svelte';
+  import { asBoolean, asNumber, asString } from '../attrs';
 
   import {
     isAppAttribute,
@@ -10,8 +11,13 @@
     isSensitiveAttribute,
   } from '../utils/keyAttributes';
 
+  interface ValueType {
+    label: string;
+    cls: string;
+  }
+
   /** Type label + badge color class for an attribute value. */
-  function valueTypeInfo(v: unknown): { label: string; cls: string } {
+  function valueTypeInfo(v: AttributeValue | undefined): ValueType {
     if (v === null || v === undefined)
       return { label: 'null', cls: 'bg-hover text-fg-subtle border-line' };
     if (Array.isArray(v))
@@ -19,17 +25,17 @@
         label: 'array',
         cls: 'bg-amber-500/15 text-amber-600 border-amber-500/30',
       };
-    if (typeof v === 'string')
+    if (asString(v) !== undefined)
       return {
         label: 'string',
         cls: 'bg-green-500/15 text-green-600 border-green-500/30',
       };
-    if (typeof v === 'number')
+    if (asNumber(v) !== undefined)
       return {
         label: 'number',
         cls: 'bg-blue-500/15 text-blue-600 border-blue-500/30',
       };
-    if (typeof v === 'boolean')
+    if (asBoolean(v) !== undefined)
       return {
         label: 'boolean',
         cls: 'bg-purple-500/15 text-purple-600 border-purple-500/30',
@@ -69,6 +75,7 @@
   import ExpandableSection from './ExpandableSection.svelte';
   import { matchesNeedle } from '../utils/textMatch';
   import JsonTree from './JsonTree.svelte';
+  import EditorSelect from './EditorSelect.svelte';
   import IdRow from './IdRow.svelte';
   import CopyButton from './CopyButton.svelte';
   import { curlFromSpan } from '../utils/curl';
@@ -79,21 +86,14 @@
   import {
     logsSignal,
     editorSchemeSignal,
-    setEditorScheme,
     setSelectedTrace,
     openSpanInWaterfall,
-    type EditorSchemeValue,
   } from '../store.svelte';
   import { buildCodeLocation } from '../utils/codeLocation';
+  import { logText } from '../../server/log-text';
   import { extractDbInfo, highlightSql } from '../utils/dbInfo';
   import { prettyStatement } from '../utils/queries';
   import { DbPlanDetail } from '../db-panels';
-
-  const EDITOR_OPTIONS: { value: EditorSchemeValue; label: string }[] = [
-    { value: 'vscode', label: 'VS Code' },
-    { value: 'cursor', label: 'Cursor' },
-    { value: 'webstorm', label: 'WebStorm' },
-  ];
 
   interface Props {
     span: SpanData;
@@ -551,17 +551,7 @@
           <span class="text-xs font-medium text-fg-muted flex-1">
             Code Location
           </span>
-          <select
-            value={editorSchemeSignal.value}
-            onchange={(e) =>
-              setEditorScheme(e.currentTarget.value as EditorSchemeValue)}
-            class="text-[10px] bg-subtle border border-line rounded px-1 py-0.5 text-fg-muted"
-            title="Editor to open source files in"
-          >
-            {#each EDITOR_OPTIONS as opt (opt.value)}
-              <option value={opt.value}>{opt.label}</option>
-            {/each}
-          </select>
+          <EditorSelect />
         </div>
         <a
           href={codeLocation.href}
@@ -907,10 +897,7 @@
                   : sev === 'WARN'
                     ? 'text-warning'
                     : 'text-fg-subtle'}
-              {@const body =
-                typeof log.body === 'string'
-                  ? log.body
-                  : JSON.stringify(log.body)}
+              {@const body = logText(log)}
               <div
                 class={cn(
                   'text-xs p-2 rounded border',

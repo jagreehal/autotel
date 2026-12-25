@@ -140,6 +140,200 @@ describe('CLI', () => {
     await expectDevtoolsOn(reportedPort(output));
   });
 
+  describe('run', () => {
+    function run(args: string[], env: Record<string, string> = {}) {
+      return new Promise<{
+        code: number | null;
+        stdout: string;
+        stderr: string;
+      }>((resolve) => {
+        const child = spawn(process.execPath, [CLI_PATH, 'run', ...args], {
+          cwd: PKG_DIR,
+          env: { ...process.env, ...env },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        proc = child;
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (d) => (stdout += d));
+        child.stderr.on('data', (d) => (stderr += d));
+        child.on('close', (code) => resolve({ code, stdout, stderr }));
+      });
+    }
+    const port = () => String(9723 + Math.floor(Math.random() * 100));
+    const grpc = ['--grpc-port', '0'];
+    // What an exporter does, reading only the environment it was given.
+    const SEND = `fetch(process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ resourceLogs: [{ scopeLogs: [{ logRecords: [{ body: { stringValue: 'hi' } }] }] }] }),
+    }).then(() => { console.log('app output'); process.exit(3); })`;
+
+    it('points the app here, over an endpoint already in the shell', async () => {
+      const result = await run(
+        ['-p', port(), ...grpc, '--verify', '--', process.execPath, '-e', SEND],
+        { OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: 'http://127.0.0.1:1/v1/logs' },
+      );
+      expect(result.stderr).toContain('received 0 spans, 1 logs');
+      // The app's own output and exit code pass through untouched.
+      expect(result.stdout).toBe('app output\n');
+      expect(result.code).toBe(3);
+    });
+
+    it('fails --verify when nothing arrived, and only then', async () => {
+      const silent = ['--', process.execPath, '-e', ''];
+      const verified = await run([
+        '-p',
+        port(),
+        ...grpc,
+        '--verify',
+        ...silent,
+      ]);
+      expect(verified.code).toBe(1);
+      expect(verified.stderr).toContain('no telemetry arrived');
+      expect((await run(['-p', port(), ...grpc, ...silent])).code).toBe(0);
+    });
+
+    it('counts what arrived even when retention drops as much', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'devtools-run-'));
+      const sendTrace = (
+        id: string,
+      ) => `fetch(process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [{
+          traceId: '${id.repeat(32)}', spanId: '${id.repeat(16)}', name: 'work', kind: 1,
+          startTimeUnixNano: String(BigInt(Date.now()) * 1000000n),
+          endTimeUnixNano: String(BigInt(Date.now() + 1) * 1000000n),
+        }] }] }] }),
+      })`;
+      const options = ['--db', join(dir, 'runs.sqlite'), '--max-traces', '1'];
+      try {
+        for (const id of ['a', 'b']) {
+          const result = await run([
+            '-p',
+            port(),
+            ...grpc,
+            ...options,
+            '--verify',
+            '--',
+            process.execPath,
+            '-e',
+            sendTrace(id),
+          ]);
+          expect(result.stderr).toContain('received 1 spans');
+          expect(result.code).toBe(0);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('passes on a SIGINT sent to it alone, and waits for the app', async () => {
+      const app = `process.on('SIGINT', () => setTimeout(() => {
+        console.log('flushed'); process.exit(7);
+      }, 100));
+      setInterval(() => {}, 1000); console.log('ready');`;
+      const finished = run([
+        '-p',
+        port(),
+        ...grpc,
+        '--',
+        process.execPath,
+        '-e',
+        app,
+      ]);
+      await waitForOutput(proc!, 'ready', 10_000);
+      proc!.kill('SIGINT');
+      const result = await finished;
+      expect(result.stdout).toBe('ready\nflushed\n');
+      expect(result.code).toBe(7);
+    });
+
+    // The shell stays between the CLI and the server, as npm does.
+    const server = (script: string) => [
+      '--',
+      'sh',
+      '-c',
+      '"$0" -e "$1"; true',
+      process.execPath,
+      `console.log(process.pid); setInterval(() => {}, 1000); ${script}`,
+    ];
+    const isRunning = (pid: string) => {
+      try {
+        return process.kill(Number(pid), 0);
+      } catch {
+        return false;
+      }
+    };
+
+    it('passes a server at its first telemetry and stops all of it', async () => {
+      const result = await run([
+        '-p',
+        port(),
+        ...grpc,
+        '--verify',
+        '--timeout',
+        '10',
+        ...server(SEND.replace('process.exit(3);', '')),
+      ]);
+      expect(result.stderr).toContain('telemetry arrived, stopping the app');
+      expect(result.stderr).toContain('1 logs');
+      expect(result.code).toBe(0);
+      expect(isRunning(result.stdout.split('\n')[0]!)).toBe(false);
+    });
+
+    it('fails a server that stays quiet for the whole timeout', async () => {
+      const result = await run([
+        '-p',
+        port(),
+        ...grpc,
+        '--verify',
+        '--timeout',
+        '1',
+        ...server(''),
+      ]);
+      expect(result.stderr).toContain('nothing arrived in 1s');
+      expect(result.code).toBe(1);
+      expect(isRunning(result.stdout.trim())).toBe(false);
+    });
+
+    it('keeps the exit code of an app that ends before the timeout', async () => {
+      const result = await run([
+        '-p',
+        port(),
+        ...grpc,
+        '--verify',
+        '--timeout',
+        '10',
+        '--',
+        process.execPath,
+        '-e',
+        'process.exit(4)',
+      ]);
+      expect(result.code).toBe(4);
+    });
+
+    it('refuses a timeout it cannot use', async () => {
+      const app = ['--', process.execPath, '-e', ''];
+      for (const flags of [
+        ['--timeout', '5'],
+        ['--verify', '--timeout'],
+        ['--verify', '--timeout', 'soon'],
+      ]) {
+        const result = await run([...flags, ...app]);
+        expect(result.code).toBe(2);
+        expect(result.stderr).toContain('--timeout takes a number of seconds');
+      }
+    });
+
+    it('explains itself without a command', async () => {
+      const result = await run(['--verify']);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain('run [options] [--verify] -- <command>');
+    });
+  });
+
   it('rejects invalid port with non-zero exit', async () => {
     const child = spawn(process.execPath, [CLI_PATH, 'not-a-port'], {
       cwd: PKG_DIR,

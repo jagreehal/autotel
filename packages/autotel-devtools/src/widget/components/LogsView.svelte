@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { LogData } from '../types';
+  import { logText } from '../../server/log-text';
 
   type SeverityFilter = 'all' | 'error' | 'warn' | 'info';
 
@@ -20,15 +21,6 @@
     return 'info';
   }
 
-  function logBodyText(body: string | Record<string, unknown>): string {
-    if (typeof body === 'string') return body;
-    try {
-      return JSON.stringify(body);
-    } catch {
-      return String(body);
-    }
-  }
-
   function logJson(log: LogData): string {
     try {
       return JSON.stringify(
@@ -44,7 +36,7 @@
         2,
       );
     } catch {
-      return logBodyText(log.body);
+      return logText(log);
     }
   }
 
@@ -61,7 +53,7 @@
       if (severity === 'info' && rank !== 'info') return false;
     }
     return matchesNeedle(query.toLowerCase(), [
-      logBodyText(log.body),
+      logText(log),
       log.severityText,
       log.resourceName,
       log.traceId,
@@ -224,7 +216,7 @@
 </script>
 
 {#snippet logRow(log: LogData)}
-  {@const body = logBodyText(log.body)}
+  {@const body = logText(log)}
   {@const toneText = severityToneText(log)}
   {@const accentBar = severityAccentBar(log)}
   {@const isOpen = expanded.has(log.id)}

@@ -22,6 +22,7 @@ import {
   GitCompare,
   ScanSearch,
   Wrench,
+  Gauge,
 } from '@lucide/svelte';
 import type { TabType } from './types';
 import { VIEWS } from './views/registry';
@@ -39,6 +40,7 @@ const ALL_TABS: readonly TabDef[] = [
   { id: 'flow', label: 'Flow', icon: Workflow },
   { id: 'resources', label: 'Resources', icon: Boxes },
   { id: 'queries', label: 'Queries', icon: DatabaseZap },
+  { id: 'web-vitals', label: 'Web Vitals', icon: Gauge },
   { id: 'service-map', label: 'Service Map', icon: Network },
   { id: 'metrics', label: 'Metrics', icon: BarChart },
   { id: 'logs', label: 'Logs', icon: FileText },

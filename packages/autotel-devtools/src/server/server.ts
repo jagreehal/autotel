@@ -168,6 +168,8 @@ export class DevtoolsServer {
   readonly issueEngine: IssueEngine;
   /** Live semconv validation over what was ingested (needs `weaver` on PATH). */
   readonly validation: Validator = createValidator();
+  /** Everything OTLP delivered since start, whatever retention has dropped since. */
+  readonly received = { spans: 0, logs: 0, metrics: 0 };
 
   /** Issue state: status, occurrences, destinations, automations, runs. */
   get issueStore() {
@@ -440,17 +442,21 @@ export class DevtoolsServer {
     if (signal === 'traces') {
       const traces = parseOtlpTraces(payload);
       this.addTraces(traces);
+      for (const trace of traces) this.received.spans += trace.spans.length;
       return traces.length;
     }
     if (signal === 'logs') {
       const logs = parseOtlpLogs(payload);
       this.addLogs(logs);
       this.ingestAgentEvents(parseOtlpAgentEvents(payload));
+      this.received.logs += logs.length;
       return logs.length;
     }
     this.ingestAgentMetrics(parseOtlpMetrics(payload));
     this.ingestMetricStreams(parseOtlpMetricStreams(payload));
-    return countOtlpMetrics(payload);
+    const metrics = countOtlpMetrics(payload);
+    this.received.metrics += metrics;
+    return metrics;
   }
 
   /** Fold decoded agent log events into sessions and broadcast the full set. */

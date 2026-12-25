@@ -11,22 +11,24 @@ import {
   type Destination,
   type IssueStatus,
 } from '../issues';
+import { asString } from '../widget/attrs';
+import { asObject, type JsonObject } from '../widget/utils/json-fields';
 import { allowSensitiveRequest } from './origin-guard';
 import { BadRequest, readJsonBody, sendJson } from './otlp';
 import type { DevtoolsServer } from './server';
 
 const DAY = 86_400_000;
-const STATUSES = new Set<IssueStatus>(['active', 'resolved', 'ignored']);
+const STATUSES: readonly IssueStatus[] = ['active', 'resolved', 'ignored'];
 const REDACTED = '••••';
 
-const REQUIRED: Record<Destination['type'], string[]> = {
-  webhook: ['url'],
-  'claude-code': ['routineId', 'token'],
-  cursor: ['url'],
-  devin: ['orgId', 'token'],
-  slack: ['url'],
-  pagerduty: ['routingKey'],
-};
+const REQUIRED = new Map<Destination['type'], string[]>([
+  ['webhook', ['url']],
+  ['claude-code', ['routineId', 'token']],
+  ['cursor', ['url']],
+  ['devin', ['orgId', 'token']],
+  ['slack', ['url']],
+  ['pagerduty', ['routingKey']],
+]);
 const SECRET_FIELDS = ['secret', 'token', 'authorization', 'routingKey', 'url'];
 
 function isRedacted(value: string): boolean {
@@ -37,11 +39,13 @@ function isRedacted(value: string): boolean {
   }
 }
 
-function record(value: unknown): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new BadRequest('Expected a JSON object');
-  }
-  return value as Record<string, unknown>;
+function required(object: JsonObject | undefined): JsonObject {
+  if (!object) throw new BadRequest('Expected a JSON object');
+  return object;
+}
+
+async function readObject(req: IncomingMessage): Promise<JsonObject> {
+  return required(asObject(await readJsonBody(req)));
 }
 
 function isHttpsOrLoopback(url: string): boolean {
@@ -62,57 +66,58 @@ function isHttpsOrLoopback(url: string): boolean {
  * back the redacted placeholder it was shown.
  */
 function parseDestination(
-  body: Record<string, unknown>,
+  body: JsonObject,
   existing: Destination | undefined,
 ): Destination {
+  // SAFETY: a type that is not one of these has no entry, and is refused below.
   const type = body.type as Destination['type'];
-  if (!(type in REQUIRED))
+  const requiredFields = REQUIRED.get(type);
+  if (!requiredFields)
     throw new BadRequest(`Unknown destination type: ${String(type)}`);
-  const merged: Record<string, unknown> = { ...body };
+  const merged: JsonObject = { ...body };
   for (const field of SECRET_FIELDS) {
-    const value = merged[field];
     // URLs carry the placeholder percent-encoded in their query.
-    if (typeof value === 'string' && isRedacted(value) && existing) {
-      merged[field] = (existing as unknown as Record<string, unknown>)[field];
+    if (existing && isRedacted(asString(merged[field]) ?? '')) {
+      merged[field] = asObject(existing)?.[field];
     }
   }
   // Headers come back redacted one by one: keep each stored value the client
   // left as the placeholder, take any it changed or added.
   if (merged.headers !== undefined) {
-    const sent = record(merged.headers);
+    const sent = required(asObject(merged.headers));
     const stored = existing?.type === 'webhook' ? (existing.headers ?? {}) : {};
     merged.headers = Object.fromEntries(
       Object.entries(sent)
         .map(([name, value]) => [
           name,
-          typeof value === 'string' && value.includes(REDACTED)
-            ? stored[name]
-            : String(value),
+          asString(value)?.includes(REDACTED) ? stored[name] : String(value),
         ])
         .filter(([, value]) => value !== undefined),
     );
   }
-  for (const field of REQUIRED[type]) {
-    if (typeof merged[field] !== 'string' || merged[field] === '') {
+  for (const field of requiredFields) {
+    if (!asString(merged[field])) {
       throw new BadRequest(`${type} destination needs ${field}`);
     }
   }
-  if (typeof merged.url === 'string' && !isHttpsOrLoopback(merged.url)) {
+  const url = asString(merged.url);
+  if (url !== undefined && !isHttpsOrLoopback(url)) {
     throw new BadRequest('Destination URL must be https (or http on loopback)');
   }
+  // SAFETY: every field this type requires was checked to be a string above.
   return {
     ...merged,
     type,
-    id: typeof merged.id === 'string' && merged.id ? merged.id : randomUUID(),
-    name: typeof merged.name === 'string' && merged.name ? merged.name : type,
+    id: asString(merged.id) || randomUUID(),
+    name: asString(merged.name) || type,
   } as Destination;
 }
 
 function parseAutomation(
-  body: Record<string, unknown>,
+  body: JsonObject,
   devtools: DevtoolsServer,
 ): Automation {
-  const trigger = record(body.trigger);
+  const trigger = required(asObject(body.trigger));
   let parsedTrigger: Automation['trigger'];
   if (trigger.type === 'threshold') {
     const count = Number(trigger.count);
@@ -136,21 +141,14 @@ function parseAutomation(
     throw new BadRequest(`Unknown destination: ${destinationId}`);
   }
   return {
-    id: typeof body.id === 'string' && body.id ? body.id : randomUUID(),
-    name:
-      typeof body.name === 'string' && body.name
-        ? body.name
-        : parsedTrigger.type,
+    id: asString(body.id) || randomUUID(),
+    name: asString(body.name) || parsedTrigger.type,
     trigger: parsedTrigger,
     destinationId,
     enabled: body.enabled !== false,
-    ...(Array.isArray(body.services)
-      ? {
-          services: body.services.filter(
-            (s): s is string => typeof s === 'string',
-          ),
-        }
-      : {}),
+    services: Array.isArray(body.services)
+      ? body.services.filter((service) => asString(service) !== undefined)
+      : undefined,
   };
 }
 
@@ -179,18 +177,17 @@ export async function handleIssueRoutes(
     const issueMatch = /^\/api\/issues\/([^/]+)(\/status|\/send)?$/.exec(path);
 
     if (req.method === 'GET' && path === '/api/issues') {
-      const status = url.searchParams.get('status') as IssueStatus | null;
+      const status = STATUSES.find(
+        (known) => known === url.searchParams.get('status'),
+      );
+      const quietMs = url.searchParams.get('quietMs');
       sendJson(res, 200, {
         issues: store.list({
           ...window,
-          ...(status && STATUSES.has(status) ? { status } : {}),
-          ...(url.searchParams.get('service')
-            ? { service: url.searchParams.get('service')! }
-            : {}),
+          status,
+          service: url.searchParams.get('service') || undefined,
           limit: Number(url.searchParams.get('limit') ?? 100),
-          ...(url.searchParams.get('quietMs')
-            ? { quietMs: Number(url.searchParams.get('quietMs')) }
-            : {}),
+          quietMs: quietMs ? Number(quietMs) : undefined,
         }),
       });
       return true;
@@ -204,30 +201,55 @@ export async function handleIssueRoutes(
         return true;
       }
       if (req.method === 'GET' && !action) {
-        const issue = store.get(fingerprint, window.start, window.end)!;
+        const issue = store.get(fingerprint, window.start, window.end);
+        const occurrence = store.latestOccurrence(
+          fingerprint,
+          url.searchParams.has('end') ? window.end : undefined,
+        );
+        // A later occurrence is not an answer about an earlier window.
+        if (!issue || !occurrence) {
+          sendJson(res, 404, { error: 'No stored occurrence by that time' });
+          return true;
+        }
         sendJson(res, 200, {
-          ...devtools.issueEngine.payload(issue, 'manual'),
+          ...devtools.issueEngine.payload(issue, 'manual', occurrence),
           occurrences: store.occurrences(fingerprint).slice(-20).reverse(),
           runs: store.runs({ fingerprint }),
         });
         return true;
       }
       if (req.method === 'POST' && action === '/status') {
-        const status = record(await readJsonBody(req)).status as IssueStatus;
-        if (!STATUSES.has(status))
+        const wanted = (await readObject(req)).status;
+        const status = STATUSES.find((known) => known === wanted);
+        if (!status)
           throw new BadRequest('status must be active, resolved or ignored');
         store.setStatus(fingerprint, status, now);
         sendJson(res, 200, { fingerprint, status });
         return true;
       }
       if (req.method === 'POST' && action === '/send') {
-        const destinationId = String(
-          record(await readJsonBody(req)).destinationId ?? '',
-        );
+        const body = await readObject(req);
+        const destinationId = String(body.destinationId ?? '');
         if (!devtools.issueEngine.hasDestination(destinationId)) {
           throw new BadRequest(`Unknown destination: ${destinationId}`);
         }
-        const run = await devtools.issueEngine.send(fingerprint, destinationId);
+        const sendWindow =
+          body.end === undefined
+            ? undefined
+            : { start: Number(body.start ?? 0), end: Number(body.end) };
+        if (
+          sendWindow &&
+          !(
+            Number.isFinite(sendWindow.start) && Number.isFinite(sendWindow.end)
+          )
+        ) {
+          throw new BadRequest('start and end must be epoch milliseconds');
+        }
+        const run = await devtools.issueEngine.send(
+          fingerprint,
+          destinationId,
+          sendWindow,
+        );
         sendJson(res, 200, { run });
         return true;
       }
@@ -240,9 +262,9 @@ export async function handleIssueRoutes(
       return true;
     }
     if (path === '/api/issue-destinations' && req.method === 'POST') {
-      const body = record(await readJsonBody(req));
-      const existing =
-        typeof body.id === 'string' ? store.getDestination(body.id) : undefined;
+      const body = await readObject(req);
+      const id = asString(body.id);
+      const existing = id === undefined ? undefined : store.getDestination(id);
       const destination = parseDestination(body, existing);
       store.saveDestination(destination);
       sendJson(res, 200, { destination: redactDestination(destination) });
@@ -263,10 +285,7 @@ export async function handleIssueRoutes(
       return true;
     }
     if (path === '/api/issue-automations' && req.method === 'POST') {
-      const automation = parseAutomation(
-        record(await readJsonBody(req)),
-        devtools,
-      );
+      const automation = parseAutomation(await readObject(req), devtools);
       store.saveAutomation(automation);
       sendJson(res, 200, { automation });
       return true;
@@ -281,12 +300,8 @@ export async function handleIssueRoutes(
     if (path === '/api/issue-runs' && req.method === 'GET') {
       sendJson(res, 200, {
         runs: store.runs({
-          ...(url.searchParams.get('fingerprint')
-            ? { fingerprint: url.searchParams.get('fingerprint')! }
-            : {}),
-          ...(url.searchParams.get('automationId')
-            ? { automationId: url.searchParams.get('automationId')! }
-            : {}),
+          fingerprint: url.searchParams.get('fingerprint') || undefined,
+          automationId: url.searchParams.get('automationId') || undefined,
         }),
       });
       return true;

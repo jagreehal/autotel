@@ -5,11 +5,14 @@
   // The loader is injected rather than built here so this component never needs
   // to know the receiver's URL — and so tests and stories can hand it a fake
   // without intercepting the network.
+  import { untrack } from 'svelte';
   import StackFrameList from './StackFrameList.svelte';
   import SourcePeek from './SourcePeek.svelte';
   import { parseStackTrace, type StackFrame } from '../../server/parse-stack';
   import type { SourceWindow } from '../../server/source-file';
   import type { SourceLoader } from '../source-client';
+  import { editorSchemeSignal } from '../store.svelte';
+  import { buildHref } from '../utils/codeLocation';
 
   interface Props {
     stackTrace: string;
@@ -20,7 +23,10 @@
 
   let { stackTrace, loadSource, context = 4 }: Props = $props();
 
-  const frames = $derived(parseStackTrace(stackTrace));
+  // The caller's error object is replaced on every update. Going through the
+  // text keeps these frames, and the reader's pick, until the stack changes.
+  const stack = $derived(stackTrace);
+  const frames = $derived(parseStackTrace(stack));
 
   let selected = $state<StackFrame | null>(null);
   let sourceWindow = $state<SourceWindow | null>(null);
@@ -32,6 +38,37 @@
   // a `$state` proxy, so `selected !== frame` is true even for the same frame
   // and would discard every response.
   let latestRequest = 0;
+
+  // Open on the line that threw: the innermost app frame is what the reader
+  // came for. Quiet when it cannot be read, since nobody asked for it yet.
+  $effect(() => {
+    const first = frames.find((frame) => frame.kind === 'app');
+    const request = ++latestRequest;
+    selected = null;
+    sourceWindow = null;
+    hasLoaded = false;
+    if (!first) return;
+    // Untracked: only a new stack starts over, not new props around it.
+    void untrack(() => loadSource(first, context)).then((loaded) => {
+      if (!loaded || request !== latestRequest) return;
+      selected = first;
+      sourceWindow = loaded;
+      hasLoaded = true;
+    });
+  });
+
+  // The receiver shows paths relative to its root, so the link needs the
+  // frame's own path, and only an absolute one opens in an editor.
+  const editorHref = $derived(
+    selected && /^(?:\/|[A-Za-z]:[\\/])/.test(selected.file)
+      ? buildHref(
+          editorSchemeSignal.value,
+          selected.file,
+          selected.line,
+          selected.column,
+        )
+      : undefined,
+  );
 
   async function select(frame: StackFrame) {
     selected = frame;
@@ -55,7 +92,7 @@
 
     {#if hasLoaded}
       <div class="overflow-hidden rounded border border-line">
-        <SourcePeek window={sourceWindow} />
+        <SourcePeek window={sourceWindow} {editorHref} />
       </div>
     {/if}
   </div>

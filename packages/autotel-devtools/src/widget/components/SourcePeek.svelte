@@ -5,15 +5,16 @@
   // point is that they match the file on disk, so `startLine` drives them.
   import type { SourceWindow } from '../../server/source-file';
   import { cn } from '../utils/cn';
+  import EditorSelect from './EditorSelect.svelte';
 
   interface Props {
     /** `null` when the path escaped the project root or the file was unreadable. */
     window: SourceWindow | null;
-    /** Absent when the host cannot deep-link to an editor. */
-    onopen?: (window: SourceWindow) => void;
+    /** Editor deep-link. Absent when the frame's path on disk is not known. */
+    editorHref?: string;
   }
 
-  let { window: sourceWindow, onopen }: Props = $props();
+  let { window: sourceWindow, editorHref }: Props = $props();
 </script>
 
 {#if sourceWindow === null}
@@ -29,14 +30,15 @@
       <span class="font-mono text-[11px] text-fg-subtle"
         >{sourceWindow.file}:{sourceWindow.line}</span
       >
-      {#if onopen}
-        <button
-          type="button"
-          onclick={() => onopen?.(sourceWindow)}
-          class="rounded px-1.5 py-0.5 text-[11px] text-accent hover:bg-hover"
-        >
-          Open in editor
-        </button>
+      {#if editorHref}
+        <span class="flex items-center gap-1.5">
+          <a
+            href={editorHref}
+            class="rounded px-1.5 py-0.5 text-[11px] text-accent hover:bg-hover"
+            >Open in editor</a
+          >
+          <EditorSelect />
+        </span>
       {/if}
     </div>
 

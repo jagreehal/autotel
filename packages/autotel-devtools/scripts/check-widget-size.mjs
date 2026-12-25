@@ -52,7 +52,9 @@ const budgets = [
   // previous request (full-page only): 774,197 / 230,388 measured.
   // +6 KB raw / +1 KB gzip for all-flag log cohorts (including off and second
   // flags), exact span outcomes, and their evidence links: 780,255 / 231,157.
-  { file: 'fullpage.global.js', raw: 781_000, gzip: 232_000 },
+  // +9 KB raw / +3.5 KB gzip for the Web Vitals tab, the steps and logs around
+  // an error, and "Copy for AI" (the issue brief): 788,770 / 234,824 measured.
+  { file: 'fullpage.global.js', raw: 790_000, gzip: 235_500 },
 ];
 
 let failed = false;

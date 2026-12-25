@@ -35,13 +35,14 @@ pnpm test:dist          # Built ESM smoke test + widget raw/gzip budgets
 
 - **`src/issues/` is the one definition of an issue** (fingerprint, occurrence rules, grouping, automation triggers, destination payloads), browser-safe and exported as `autotel-devtools/issues`. The Errors-tab aggregator, the issue engine and autotel-mcp all use it; never add a second fingerprint.
 - `src/server/issue-engine.ts` runs ingest → occurrence → `IssueStore` (`store/issues.ts`, additive tables on the same sqlite file) → automations. Stacks are source-mapped in place (`sourcemap.ts`, `node:module` SourceMap, reads only inside configured roots) before anything stores or shows them.
+- **A payload describes one occurrence**, the last at or before the range asked for (`IssueStore.latestOccurrence`). The Errors tab passes the range of the group on screen, so `ErrorAggregator` and `IssueStore.record` must date an occurrence the same way as its trace grows.
 - Routes live in `issues-http.ts` behind the same origin guard; destination credentials never leave the server (`redactDestination`, redacted placeholders keep the stored value on edit).
-- Triage UI (`IssueActions`, `IssueAutomations`) comes through `src/widget/issue-panels.ts`, swapped for `.lean.ts` in the embedded bundle to stay inside its size budget.
+- Triage UI (`IssueActions`, `IssueAutomations`, `IssueTrail`) comes through `src/widget/issue-panels.ts`, swapped for `.lean.ts` in the embedded bundle to stay inside its size budget.
 
 ## Key Files
 
 - `src/index.ts`: Main entry, `createDevtools()` factory
-- `src/cli.ts`: CLI binary (`npx autotel-devtools`); includes the `claude` subcommand that starts the receiver and launches Claude Code wired to it
+- `src/cli.ts`: CLI binary (`npx autotel-devtools`); includes `run -- <command>`, which starts the receiver and an app pointed at it, and `claude`, which does the same for Claude Code
 - `src/server/`: WebSocket server, HTTP routes, OTLP parsing, exporters (`exporter.ts`, `log-exporter.ts`, `remote-exporter.ts`), error aggregation, telemetry limits, resource utils
 - `src/widget/`: Svelte 5 UI components, runes-backed signal store, WebSocket client, custom element
 
@@ -67,7 +68,8 @@ pnpm test:dist          # Built ESM smoke test + widget raw/gzip budgets
 
 - **`src/widget/timeWindow.ts`**: one window for every tab. Presets are stored as _intents_ (`{type:'preset',preset:'15m'}`) so they keep tracking now; custom ranges store their bounds. **"All" means nobody chose a window**: a view may fit its own data then, and must not crop any other window, because an empty 15-minute window is the answer rather than a rendering problem.
 - **`src/widget/liveTail.ts`**: freezing is a _consequence_ of what you did (typed / scrolled / selected / bounded the window), so there is no toggle to manage. The store tracks each reason on its own, so clearing a selection while a query is active does not resume the stream. `resumed` clears every reason.
-- **`TraceLogs.svelte`** lists a trace's logs under the waterfall. It reads every page from the store, merges the live buffer by log id, and re-reads when the trace's live ids change. That re-read is queued behind any read in flight, never restarting it, and ids rather than a count drive it because the capped buffer swaps lines at a constant count.
+- **`TraceLogs.svelte`** lists a trace's logs under the waterfall. It reads the store through `followLogs` and merges the live buffer by log id.
+- **`followLogs.svelte.ts`** reads every page a log query matches and re-reads when the matching live ids change. That re-read is queued behind any read in flight, never restarting it, and ids rather than a count drive it because the capped buffer swaps lines at a constant count. `TraceLogs` and `WebVitalsView` share it; use it for any view built from stored logs.
 - **`src/widget/signalQuery.svelte.ts`** ties these together. Three behaviours are load-bearing: a superseded response never lands (sequence number + abort), an error never blanks the list (last good page stays, problem shown alongside), and the server origin is resolved when each request starts because an embedded child may be constructed before its parent publishes the WebSocket URL.
 - Query bars complete built-in fields and attribute keys discovered through `GET /api/query/{traces|logs}/fields`. `attribute_values` supports value-first discovery, while `attribute_occurrences` is the indexed equality path. Completion and discovery are optional: a failure must never stop a query from running.
 
@@ -139,10 +141,9 @@ pnpm test:dist          # Built ESM smoke test + widget raw/gzip budgets
 - **Every clock routes through `timeFormat.ts`**, so one setting moves all of them, and `Intl` does the zone arithmetic (DST, half-hour offsets, changed rules) rather than any hand-rolled offset. The preference persists per viewer rather than riding in the URL: a shared link should open on the sender's _window_, which is what they are pointing at, but a reader in another region wants their own clock or UTC.
 - **The time window is global.** `timeWindowSignal` in the store, read by every controller and every derived view. A view that ignores it is worse than no window at all: the control says the range is narrowed and the screen disagrees. Derived views read `windowedTracesSignal` / `windowedErrorGroupsSignal`, never the raw signals. Error groups are matched by **overlap** (`lastSeen >= start && firstSeen <= end`), because a group spans a range and testing `firstSeen` alone hides an error that began before the window and is still happening.
 - **The WebSocket answers on both loopback listeners.** A loopback bind creates two listeners, one per IP family, because `localhost` resolves to `::1` on macOS and `127.0.0.1` elsewhere. `DevtoolsServer` therefore builds its `WebSocketServer` with `noServer` and owns the `upgrade` event, so `attachWebSocket` can point a second listener at the _same_ server: one client set, one broadcast. Two `WebSocketServer`s would give a client that only ever hears from one of them. **A caller of `listenLoopbackDualStack` must attach the WebSocket as well as the routes** — attaching only routes is what produced the original bug, where telemetry arrived over HTTP and the live tail silently never connected.
-- **Retention runs on a timer** (30s, `unref`'d, cleared on close). We exposed it and left it uncalled for a while, and the symptom, unbounded growth, shows up only after hours.
-- **The live tail and the store are both written on ingest**, and neither derives from the other: the tail is what a fresh client is handed and what streams over WS, the store is what queries and restarts read.
+- **Retention runs on a timer** (30s, `unref`'d, cleared on close).- **The live tail and the store are both written on ingest**, and neither derives from the other: the tail is what a fresh client is handed and what streams over WS, the store is what queries and restarts read.
 - Every UI component has a paired `*.stories.ts` (catalogue, no assertions) and `*.test.ts` (behaviour). A story that stubs a global must restore it. Use Storybook's `beforeEach`, which takes a teardown; a decorator that replaces `globalThis.fetch` and walks away leaks into every later story. A test that stubs a DOM accessor through `Object.defineProperty(document, …)` restores it by **deleting the own property** — putting the `Document.prototype` descriptor back leaves the stub sitting in front of it, and every test after it reads the stub instead of the DOM.
-- `scripts/check-widget-size.mjs` enforces the browser bundle budgets: embedded ≤ 515,000 raw / 150,700 gzip; full-page ≤ 781,000 raw / 232,000 gzip. Measure under Node 24, the release runtime, since gzip output varies by Node version. Raise them only when you have weighed the size against what it buys, never as routine build maintenance.
+- `scripts/check-widget-size.mjs` enforces the browser bundle budgets: embedded ≤ 515,000 raw / 150,700 gzip; full-page ≤ 790,000 raw / 235,500 gzip. Measure under Node 24, the release runtime, since gzip output varies by Node version. Raise them only when you have weighed the size against what it buys, never as routine build maintenance.
 
 ## Queries tab and query plans
 
@@ -155,6 +156,11 @@ pnpm test:dist          # Built ESM smoke test + widget raw/gzip budgets
 - **Setup advice follows the source, never a default.** `explainGuidance(scope, system)` keys on the span's instrumentation scope: `autotel-mongoose` and `autotel-drizzle` (Postgres) get their one-line setup, the official MongoDB driver plugin gets the manual `planFromExplain` path, and everything else is told plainly that nothing captures its plans. Never suggest a library that cannot explain the source.
 - **`db.plan.error` is shown as `readPlan` returns it,** which is sanitised (`autotel-db`'s `sanitizePlanError`): never display a raw error attribute.
 - Repetition within a trace is labelled **"Repeated ×N"** and described as a _possible_ N+1: a retry or a deliberate batch looks the same.
+
+## Web Vitals tab
+
+- Built from `browser.web_vital` log events (`utils/webVitals.ts`), read through `followLogs`. One measurement is reported again as it grows under the same `browser.web_vital.id`: only the newest report counts. Full-page only.
+- A log with no body is normal for an OTel event. Show it with `logText()` (`src/server/log-text.ts`), never `log.body` alone, and never write the name into the stored body.
 
 ## Comparison, coverage and reproduction
 

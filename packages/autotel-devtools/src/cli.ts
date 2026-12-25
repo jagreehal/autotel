@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // src/cli.ts
 import { createServer } from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
+import { constants } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DevtoolsServer } from './server/server';
@@ -38,10 +40,17 @@ function printHelp(): void {
     `autotel-devtools - Standalone OTLP receiver with web devtools UI
 
 Usage: autotel-devtools [port] [options]
+       autotel-devtools run [options] [--verify [--timeout <seconds>]] -- <command>
        autotel-devtools claude [claude args] [--print-env] [--log-prompts] [--log-api-bodies]
        autotel-devtools agents <enable|disable|status> [--target=claude-code,codex]
 
 Subcommands:
+  run -- <command>     Start the receiver AND your app, with OTEL_EXPORTER_OTLP_* pointed
+                       here. Stops when the app exits, with the app's exit code. Takes
+                       the options below; add --db to keep the telemetry.
+                         --verify       Exit 1 when the app sent no telemetry (for CI and agents)
+                         --timeout <s>  With --verify, for a server: stop it and exit 0 at the
+                                        first telemetry, or exit 1 after this many seconds
   claude               Start the receiver AND launch Claude Code wired to it
                        (HTTP/protobuf → this receiver, 1s intervals, session id on).
                        Open the "Agents" tab to watch sessions, tokens, cost,
@@ -98,6 +107,8 @@ Examples:
   npx autotel-devtools
   npx autotel-devtools 4319
   npx autotel-devtools -p 4319 -H 0.0.0.0
+  npx autotel-devtools run -- node app.js     # your app, no exporter config
+  npx autotel-devtools run --verify --timeout 30 -- npm run dev
   npx autotel-devtools claude                 # watch Claude Code in the Agents tab
   npx autotel-devtools claude --print-env     # just print the env (for MDM / VS Code)
   npx autotel-devtools agents enable          # every new Claude Code / Codex session, here
@@ -245,7 +256,9 @@ interface RunningReceiver {
   grpcAddress: string;
 }
 
-async function startReceiver(options: CliOptions): Promise<RunningReceiver> {
+async function startReceiver(
+  options: CliOptions & { verbose?: boolean },
+): Promise<RunningReceiver> {
   const httpServer = createServer();
   const loopbackOnly = hostHeaderIsLoopback(options.host);
   // Lets the Errors tab show the line that threw. See `resolveSourceRoot`.
@@ -264,7 +277,7 @@ async function startReceiver(options: CliOptions): Promise<RunningReceiver> {
   const wsServer = new DevtoolsServer({
     server: httpServer,
     host: options.host,
-    verbose: true,
+    verbose: options.verbose ?? true,
     dbPath: options.dbPath,
     maxTraces: options.maxTraces,
     maxDbBytes: options.maxDbBytes,
@@ -468,6 +481,153 @@ async function runClaudeSubcommand(argv: string[]): Promise<void> {
   });
 }
 
+/** Signal an app started as a process group, and say whether any of it is left. */
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals | 0): boolean {
+  if (child.pid === undefined) return false;
+  try {
+    // Windows has no process groups to address.
+    return process.kill(
+      process.platform === 'win32' ? child.pid : -child.pid,
+      signal,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Stop everything the command started: a dev server is often npm's grandchild. */
+async function stopGroup(child: ChildProcess): Promise<void> {
+  signalGroup(child, 'SIGTERM');
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && signalGroup(child, 0)) await sleep(50);
+  signalGroup(child, 'SIGKILL');
+}
+
+/** Take `--timeout <seconds>` out of `args`. NaN when its value is no use. */
+function takeTimeout(args: string[]): number | undefined {
+  const at = args.indexOf('--timeout');
+  if (at === -1) return undefined;
+  const [, value] = args.splice(at, 2);
+  const seconds = Number(value);
+  return seconds > 0 && seconds <= 86_400 ? seconds : Number.NaN;
+}
+
+/**
+ * `run [options] [--verify] -- <command>`: the app under this receiver, for as
+ * long as it lives. Its stdout stays its own, so everything here goes to stderr.
+ */
+async function runAppSubcommand(argv: string[]): Promise<void> {
+  const split = argv.indexOf('--');
+  const own = split === -1 ? argv : argv.slice(0, split);
+  const [command, ...args] = split === -1 ? [] : argv.slice(split + 1);
+  const timeout = takeTimeout(own);
+  const verify = own.includes('--verify');
+  const options = parseArgs(own);
+  if (!options) return;
+  const say = (line: string) =>
+    process.stderr.write(`[autotel-devtools] ${line}\n`);
+  if (!command) {
+    say('usage: autotel-devtools run [options] [--verify] -- <command>');
+    process.exit(2);
+  }
+  if (timeout !== undefined && !(verify && timeout > 0)) {
+    say('--timeout takes a number of seconds, and goes with --verify');
+    process.exit(2);
+  }
+
+  const receiver = await startReceiver({ ...options, verbose: false });
+  const { uiBase, wsServer } = receiver;
+  // Signal-specific settings beat the generic ones, so an endpoint in the
+  // shell would keep sending there. Pin all of them to this receiver.
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    OTEL_EXPORTER_OTLP_ENDPOINT: uiBase,
+    OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf',
+  };
+  for (const signal of ['TRACES', 'LOGS', 'METRICS']) {
+    env[`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`] =
+      `${uiBase}/v1/${signal.toLowerCase()}`;
+    env[`OTEL_EXPORTER_OTLP_${signal}_PROTOCOL`] = 'http/protobuf';
+  }
+
+  say(`UI: ${uiBase}`);
+  for (const warning of receiver.warnings) say(`⚠ ${warning}`);
+  if (verify && timeout === undefined)
+    say('checking when the app exits. For a server, add --timeout 30');
+
+  // With a timeout this command ends the app, so the app gets a process group
+  // to stop as one. That group can't read the terminal, so its stdin is a pipe
+  // left open: some dev servers quit when stdin ends.
+  const ownGroup = timeout !== undefined;
+  const child = spawn(command, args, {
+    stdio: [ownGroup ? 'pipe' : 'inherit', 'inherit', 'inherit'],
+    env,
+    detached: ownGroup && process.platform !== 'win32',
+  });
+  const forward = (signal: NodeJS.Signals) =>
+    ownGroup ? signalGroup(child, signal) : child.kill(signal);
+  // Stay up until the child exits, so what it flushes on the way out lands here.
+  // Ctrl-C in a terminal signals the child too, and many apps take a second
+  // SIGINT as "quit without flushing". Nothing says who sent the signal, so with
+  // a terminal attached the child gets time to exit before it is passed on.
+  const inTerminal = [process.stdin, process.stdout, process.stderr].some(
+    (stream) => stream.isTTY,
+  );
+  process.on('SIGINT', () => {
+    setTimeout(() => forward('SIGINT'), inTerminal && !ownGroup ? 2000 : 0);
+  });
+  process.on('SIGTERM', () => forward('SIGTERM'));
+  if (ownGroup) process.on('SIGHUP', () => forward('SIGHUP'));
+
+  // Arrivals, not stored rows: retention drops rows, and --db has old ones.
+  const { received } = wsServer;
+  const arrived = () => received.spans + received.logs + received.metrics > 0;
+
+  const exited = new Promise<number>((settle) => {
+    child.on('error', (error) => {
+      say(`could not start ${command}: ${error.message}`);
+      settle(127);
+    });
+    child.on('exit', (exitCode, signal) =>
+      settle(exitCode ?? 128 + (signal ? constants.signals[signal] : 0)),
+    );
+  });
+
+  let code: number | undefined;
+  if (timeout === undefined) {
+    code = await exited;
+  } else {
+    void exited.then((exitCode) => (code = exitCode));
+    const deadline = Date.now() + timeout * 1000;
+    while (code === undefined && !arrived() && Date.now() < deadline)
+      await sleep(50);
+    // An app that ended by itself keeps its exit code; one stopped here has
+    // passed or failed on what arrived.
+    if (code === undefined) {
+      const verified = arrived();
+      say(
+        verified
+          ? 'telemetry arrived, stopping the app'
+          : `nothing arrived in ${timeout}s, stopping the app`,
+      );
+      await stopGroup(child);
+      code = verified ? 0 : 1;
+    }
+  }
+
+  say(
+    `received ${received.spans} spans, ${received.logs} logs, ${received.metrics} metrics`,
+  );
+  await receiver.closeAll();
+  if (verify && !arrived()) {
+    say(
+      'no telemetry arrived. Is an OpenTelemetry SDK started, and does it flush before the process exits?',
+    );
+    process.exit(code || 1);
+  }
+  process.exit(code);
+}
+
 async function runAgentsSubcommand(argv: string[]): Promise<void> {
   const [action, ...rest] = argv;
   if (action === 'hook') {
@@ -528,6 +688,11 @@ async function main(): Promise<void> {
 
   if (argv[0] === 'agents') {
     await runAgentsSubcommand(argv.slice(1));
+    return;
+  }
+
+  if (argv[0] === 'run') {
+    await runAppSubcommand(argv.slice(1));
     return;
   }
 

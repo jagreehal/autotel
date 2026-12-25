@@ -5,6 +5,7 @@
  */
 
 import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attachDevtoolsRoutes } from '../http';
 import { DevtoolsServer } from '../server';
@@ -28,7 +29,8 @@ async function start(fetchImpl: typeof fetch = vi.fn()) {
   });
   attachDevtoolsRoutes(server, devtools);
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
-  const port = (server.address() as { port: number }).port;
+  // SAFETY: a server listening on a TCP port has an AddressInfo.
+  const port = (server.address() as AddressInfo).port;
   const base = `http://127.0.0.1:${port}`;
   const api = async (
     path: string,
@@ -41,11 +43,11 @@ async function start(fetchImpl: typeof fetch = vi.fn()) {
     const res = await fetch(`${base}${path}`, {
       method: init?.method ?? (init?.body ? 'POST' : 'GET'),
       headers: { 'content-type': 'application/json', ...init?.headers },
-      ...(init?.body ? { body: JSON.stringify(init.body) } : {}),
+      body: init?.body ? JSON.stringify(init.body) : undefined,
     });
     return {
       status: res.status,
-      body: (await res.json()) as Record<string, any>,
+      body: JSON.parse(await res.text()),
     };
   };
   return { base, api, devtools: devtools! };
@@ -57,7 +59,13 @@ const hex = (n: number, len: number) => n.toString(16).padStart(len, '0');
 
 async function fail(
   base: string,
-  opts: { at?: number; user?: string; traceId?: string; message?: string } = {},
+  opts: {
+    at?: number;
+    user?: string;
+    traceId?: string;
+    message?: string;
+    breadcrumbs?: string;
+  } = {},
 ) {
   counter += 1;
   const at = opts.at ?? Date.now();
@@ -92,6 +100,14 @@ async function fail(
                     value: { intValue: 500 },
                   },
                   { key: 'user.id', value: { stringValue: opts.user ?? 'u1' } },
+                  ...(opts.breadcrumbs
+                    ? [
+                        {
+                          key: 'exception.breadcrumbs',
+                          value: { stringValue: opts.breadcrumbs },
+                        },
+                      ]
+                    : []),
                 ],
                 events: [
                   {
@@ -283,19 +299,15 @@ describe('issues API', () => {
       body: any;
       headers: Record<string, string>;
     }> = [];
-    const fetchMock = vi.fn(
-      async (url: string | URL | Request, init?: RequestInit) => {
-        sent.push({
-          url: String(url),
-          body: JSON.parse(String(init?.body)),
-          headers: init?.headers as Record<string, string>,
-        });
-        return new Response('{}', { status: 200 });
-      },
-    );
-    const { base, api, devtools } = await start(
-      fetchMock as unknown as typeof fetch,
-    );
+    const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
+      sent.push({
+        url: String(url),
+        body: JSON.parse(String(init?.body)),
+        headers: Object.fromEntries(new Headers(init?.headers)),
+      });
+      return new Response('{}', { status: 200 });
+    });
+    const { base, api, devtools } = await start(fetchMock);
     const destination = (
       await api('/api/issue-destinations', {
         body: {
@@ -363,10 +375,10 @@ describe('issues API', () => {
   });
 
   it('runs a recurrence automation when an issue returns after the quiet period', async () => {
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }));
-    const { base, api, devtools } = await start(
-      fetchMock as unknown as typeof fetch,
+    const fetchMock = vi.fn<typeof fetch>(
+      async () => new Response('{}', { status: 500 }),
     );
+    const { base, api, devtools } = await start(fetchMock);
     const destination = (
       await api('/api/issue-destinations', {
         body: { type: 'slack', url: 'https://hooks.slack.com/services/x' },
@@ -396,6 +408,137 @@ describe('issues API', () => {
         attempts: 3,
         error: 'HTTP 500',
       },
+    ]);
+  });
+
+  it("carries the failing request's own steps and logs, oldest first", async () => {
+    const { base, api } = await start();
+    const at = Date.now();
+    const traceId = await fail(base, {
+      at,
+      breadcrumbs: JSON.stringify([
+        { timestamp: at - 10, category: 'ui', message: 'click Pay' },
+      ]),
+    });
+    const record = (offset: number, text: string, trace?: string) => ({
+      timeUnixNano: nano(at + offset),
+      severityText: 'INFO',
+      body: { stringValue: text },
+      traceId: trace,
+      spanId: trace && hex(1, 16),
+    });
+    await fetch(`${base}/v1/logs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                { key: 'service.name', value: { stringValue: 'api' } },
+              ],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  record(2, 'second', traceId),
+                  record(1, 'first', traceId),
+                  record(1, 'another request'),
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const list = await api('/api/issues');
+    const { body } = await api(
+      `/api/issues/${list.body.issues[0].fingerprint}`,
+    );
+    expect(body.breadcrumbs).toEqual([
+      { timestamp: at - 10, category: 'ui', message: 'click Pay' },
+    ]);
+    expect(body.logs.map((log: { body: string }) => log.body)).toEqual([
+      'first',
+      'second',
+    ]);
+  });
+
+  it('answers for the occurrence in the range asked about, not a later one', async () => {
+    const sent: string[] = [];
+    const { base, api } = await start(async (_url, init) => {
+      sent.push(String(init?.body));
+      return new Response('{}', { status: 200 });
+    });
+    const later = Date.now();
+    const earlier = later - 3 * 3_600_000;
+    const step = (at: number, message: string) =>
+      JSON.stringify([{ timestamp: at, message }]);
+    await fail(base, { at: earlier, breadcrumbs: step(earlier, 'old step') });
+    await fail(base, { at: later, breadcrumbs: step(later, 'new step') });
+
+    const { body: list } = await api('/api/issues');
+    const issue = `/api/issues/${list.issues[0].fingerprint}`;
+    const range = { start: earlier - 1000, end: earlier + 1000 };
+    const old = await api(`${issue}?start=${range.start}&end=${range.end}`);
+    expect(old.body.breadcrumbs[0].message).toBe('old step');
+    expect((await api(issue)).body.breadcrumbs[0].message).toBe('new step');
+    // Before anything happened there is no occurrence to describe.
+    expect((await api(`${issue}?end=${earlier - 1000}`)).status).toBe(404);
+
+    const { body } = await api('/api/issue-destinations', {
+      body: { type: 'webhook', url: 'https://hooks.example/issues' },
+    });
+    await api(`${issue}/send`, {
+      body: { destinationId: body.destination.id, ...range },
+    });
+    expect(sent[0]).toContain('old step');
+    expect(sent[0]).not.toContain('new step');
+  });
+
+  it('uses logs around a log-only occurrence in that range', async () => {
+    const { base, api } = await start();
+    const later = Date.now();
+    const earlier = later - 3_600_000;
+    const record = (at: number, severityNumber: number, text: string) => ({
+      timeUnixNano: nano(at),
+      severityNumber,
+      severityText: severityNumber >= 17 ? 'ERROR' : 'INFO',
+      body: { stringValue: text },
+    });
+    await fetch(`${base}/v1/logs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                { key: 'service.name', value: { stringValue: 'worker' } },
+              ],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  record(earlier - 10, 9, 'old context'),
+                  record(earlier, 17, 'queue crashed'),
+                  record(later - 10, 9, 'new context'),
+                  record(later, 17, 'queue crashed'),
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    const { body: list } = await api('/api/issues');
+    const { body } = await api(
+      `/api/issues/${list.issues[0].fingerprint}?start=${earlier}&end=${earlier}`,
+    );
+    expect(body.logs.map((log: { body: string }) => log.body)).toEqual([
+      'old context',
+      'queue crashed',
     ]);
   });
 

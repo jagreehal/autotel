@@ -1,22 +1,27 @@
 <script lang="ts">
   // Status and hand-off for one issue: resolve / ignore / reopen, send it to a
   // destination now, and the runs that already sent it.
-  import type { Destination, IssueStatus } from '../../issues';
+  import { issueBrief, type Destination, type IssueStatus } from '../../issues';
   import {
+    fetchIssue,
     fetchIssueRuns,
     sendIssue,
     setIssueStatus,
     type IssueRunSummary,
+    type SeenRange,
   } from '../issues-client';
 
   interface Props {
     fingerprint: string;
     status: IssueStatus;
+    /** Copy and send describe this range's last occurrence. */
+    seen: SeenRange;
     destinations: Destination[];
     onStatusChange: (status: IssueStatus) => void;
   }
 
-  let { fingerprint, status, destinations, onStatusChange }: Props = $props();
+  let { fingerprint, status, seen, destinations, onStatusChange }: Props =
+    $props();
 
   let runs = $state<IssueRunSummary[]>([]);
   let destinationId = $state('');
@@ -35,10 +40,21 @@
   async function send() {
     if (!destinationId) return;
     sending = true;
-    const result = await sendIssue(fingerprint, destinationId);
+    const result = await sendIssue(fingerprint, destinationId, seen);
     sending = false;
     message = result?.run?.status === 'succeeded' ? 'Sent' : 'Send failed';
     runs = await fetchIssueRuns(fingerprint);
+  }
+
+  async function copyForAi() {
+    const payload = await fetchIssue(fingerprint, seen);
+    try {
+      if (!payload) throw new Error('issue not available');
+      await navigator.clipboard.writeText(issueBrief(payload));
+      message = 'Copied';
+    } catch {
+      message = 'Could not copy';
+    }
   }
 
   const nameOf = (id: string) =>
@@ -63,6 +79,12 @@
       >
     {/if}
 
+    <button
+      class="px-2 py-1 rounded border border-line hover:bg-hover text-fg"
+      title="Copy the error, stack, steps and logs as a prompt for a coding agent"
+      onclick={copyForAi}>Copy for AI</button
+    >
+
     {#if destinations.length > 0}
       <select
         aria-label="Send to destination"
@@ -80,7 +102,7 @@
         onclick={send}>{sending ? 'Sending…' : 'Send'}</button
       >
     {/if}
-    {#if message}<span class="text-fg-subtle">{message}</span>{/if}
+    <span class="text-fg-subtle" role="status">{message}</span>
   </div>
 
   {#if runs.length > 0}
