@@ -36,13 +36,39 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
 node app.js
 ```
 
+Or start both with one command. `run` points every `OTEL_EXPORTER_OTLP_*`
+endpoint at the receiver, stops when your app stops, and exits with its exit
+code:
+
+```bash
+npx autotel-devtools run -- node app.js
+```
+
+Add `--verify` in CI, or when an agent checks its own instrumentation. The
+command then exits 1 if no telemetry arrived:
+
+```bash
+npx autotel-devtools run --verify -- npm test
+```
+
+For a server, add `--timeout`. The command stops the server and passes at the
+first telemetry, or exits 1 after that many seconds. Many servers send nothing
+until they handle a request, so send yours one while it waits:
+
+```bash
+npx autotel-devtools run --verify --timeout 30 -- npm run dev
+```
+
+Your app still needs an OpenTelemetry SDK. Pass `--db telemetry.sqlite` before
+the `--` to keep the telemetry after the app exits.
+
 An app that starts before the receiver prints one warning naming the endpoint
 and `npx autotel-devtools`.
 
 Open [http://localhost:4318](http://localhost:4318) for the dashboard. It
 includes a traces waterfall with each trace's logs under it, flame graph, log filtering by severity and
 resource, error aggregation with clickable stack frames
-([see below](#errors-and-source-peek)), service map, resources view, a **GenAI** view for
+([see below](#errors-and-source-peek)), [Web Vitals](#web-vitals), service map, resources view, a **GenAI** view for
 LLM and agent runs ([see below](#genai-runs)), and a **Security** lens that
 surfaces spans carrying the `security.*` schema (see
 [Security Observability](/autotel/integrations/security/)). Search debounces at
@@ -142,9 +168,16 @@ The **Errors** tab groups identical failures and renders each group's stack as a
 list of frames rather than a wall of text. Frames are labelled by where they come
 from: your code, `node_modules`, or `runtime` (Node internals such as `node:fs`).
 Only your own frames are clickable, because they are the only ones with a file in
-the project. Click one and the lines around the failure appear underneath, with
-the real line numbers. The raw stack is still there under **Raw stack**, with the
+the project. An open error starts on the innermost one, with the lines around the
+failure and their real line numbers. Click another frame to move there. **Open in
+editor** links to VS Code, Cursor, Zed or WebStorm when the frame has an absolute
+path. The raw stack is still there under **Raw stack**, with the
 copy button, when you want to paste the whole thing somewhere.
+
+**Around this error** lists what the user did and what the request logged, in
+order. The steps come from `exception.breadcrumbs`, which `autotel-web` records
+with `breadcrumbs: true`. **Copy for AI** copies the error, stack, steps and logs
+as a prompt for a coding agent. Both are in the full-page viewer.
 
 Stacks are read from `exception.stacktrace`, `exception.stack`, an `exception`
 span event, or `error.stack`. The last is what autotel's
@@ -174,6 +207,19 @@ const { exporter, close } = createDevtools({
   sourceRoot: process.cwd(), // default on a loopback bind; `false` disables
 });
 ```
+
+## Web Vitals
+
+The **Web Vitals** tab lists LCP, INP, CLS, FCP and TTFB for each page, from the
+`browser.web_vital` events [`autotel-web/full`](/autotel/tools/web/) sends. Each
+number is the median of the visits in the time window, rated on the
+[published thresholds](https://web.dev/articles/vitals). Select one to see the
+visits behind it, the element or resource the browser named, and the trace.
+
+Pages group by `app.screen.name` when you pass `autotel-web` a `route` reader,
+and by URL otherwise. INP and CLS arrive when you leave the page or switch tab.
+These are your visits on this machine, so use field data to judge what your users
+get. The tab is in the full-page viewer.
 
 ## GenAI runs
 
@@ -423,6 +469,7 @@ The standalone server exposes:
 | `/api/query/attributes` | GET    | Fields holding a value, or one field's values paired    |
 | `/api/analysis/compare` | POST   | Compare two cohorts of traces                           |
 | `/api/analysis/flags`   | GET    | Feature flag decisions by flag and answer               |
+| `/api/issues`           | GET    | Issues with status, counts and trend                    |
 | `/api/coverage`         | GET    | Entry points from `autotel map` against what arrived    |
 | `/`                     | GET    | Full-page dashboard UI                                  |
 | `/widget.js`            | GET    | Embeddable widget bundle                                |

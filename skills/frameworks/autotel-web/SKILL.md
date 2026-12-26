@@ -226,6 +226,8 @@ where your logs are, not in trace search — and never suggest emitting one as a
 zero-duration span: it is invisible to every event dashboard, and in lean mode
 (no tracer provider) it produces nothing at all.
 
+Locally, the Web Vitals tab in `autotel-devtools` shows these per page.
+
 `browser.web_vital` carries `name` lower-cased (`lcp`, not `LCP`) plus `value`,
 `delta` and `id`. Attribution says why a vital is slow: `target` (the LCP
 element, largest shift or INP target), phase durations in ms

@@ -16,11 +16,12 @@ import type {
 } from './types';
 import { buildResourceSummaries } from './utils/resources';
 import { readStored, writeStored } from './utils/persisted';
+import { EDITORS, type EditorScheme } from './utils/codeLocation';
 import type { TimeZonePreference } from './timeFormat';
 import {
   DEFAULT_SELECTION,
-  isUnbounded,
   resolveWindow,
+  toQueryWindow,
   type WindowSelection,
 } from './timeWindow';
 import { isGenAiSpan, findMcpServerToolHalves } from './genai/detect';
@@ -32,7 +33,7 @@ import {
 } from './genai/stitch';
 import type { GenAiSpan } from './genai/types';
 import type { SpanData } from './types';
-import { stringAttr } from './attrs';
+import { asString, stringAttr } from './attrs';
 import type { Shortcut } from './shortcuts';
 import {
   summarizeSessions,
@@ -89,17 +90,16 @@ export function cycleTheme() {
 // ===== Editor scheme (code-location deep links) =====
 // Which editor's URL scheme to use when turning `code.*` span attributes into
 // clickable source links. Persisted independently of widget layout state.
-export type EditorSchemeValue = 'vscode' | 'cursor' | 'webstorm';
 const EDITOR_SCHEME_KEY = 'autotel-devtools-editor';
 
-function readEditorScheme(): EditorSchemeValue {
+function readEditorScheme(): EditorScheme {
   const stored = readStored(EDITOR_SCHEME_KEY);
-  return stored === 'cursor' || stored === 'webstorm' ? stored : 'vscode';
+  return EDITORS.find((editor) => editor.value === stored)?.value ?? 'vscode';
 }
 
-export const editorSchemeSignal = signal<EditorSchemeValue>(readEditorScheme());
+export const editorSchemeSignal = signal<EditorScheme>(readEditorScheme());
 
-export function setEditorScheme(scheme: EditorSchemeValue) {
+export function setEditorScheme(scheme: EditorScheme) {
   editorSchemeSignal.value = scheme;
   writeStored(EDITOR_SCHEME_KEY, scheme);
 }
@@ -237,9 +237,11 @@ export const windowedTracesSignal = computed(() => {
   // history rather than the hundred traces still in the tail.
   if (workingSetStatusSignal.value === 'ready') return storeTracesSignal.value;
 
-  const window = resolveWindow(timeWindowSignal.value, Date.now());
-  if (isUnbounded(window)) return tracesSignal.value;
-  const { start, end } = window as { start: number; end: number };
+  const window = toQueryWindow(
+    resolveWindow(timeWindowSignal.value, Date.now()),
+  );
+  if (!window) return tracesSignal.value;
+  const { start, end } = window;
   return tracesSignal.value.filter(
     (trace) => trace.startTime >= start && trace.startTime <= end,
   );
@@ -604,9 +606,11 @@ export const windowedErrorGroupsSignal = computed(() => {
     return storeErrorGroupsSignal.value;
   }
 
-  const window = resolveWindow(timeWindowSignal.value, Date.now());
-  if (isUnbounded(window)) return errorGroupsSignal.value;
-  const { start, end } = window as { start: number; end: number };
+  const window = toQueryWindow(
+    resolveWindow(timeWindowSignal.value, Date.now()),
+  );
+  if (!window) return errorGroupsSignal.value;
+  const { start, end } = window;
   return errorGroupsSignal.value.filter(
     (group) => group.lastSeen >= start && group.firstSeen <= end,
   );
@@ -1034,8 +1038,8 @@ export function loadPersistedState() {
           horizontal: Number(state.panelSize.horizontal) || 560,
         };
       }
-      if (typeof state.timeZone === 'string')
-        timeZoneSignal.value = state.timeZone;
+      const timeZone = asString(state.timeZone);
+      if (timeZone !== undefined) timeZoneSignal.value = timeZone;
     }
   } catch (error) {
     console.error('[Autotel Devtools] Failed to load persisted state:', error);

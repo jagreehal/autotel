@@ -4,7 +4,12 @@
 // source loader: in embedded mode the page origin is the app's, not ours.
 // Every read degrades to an empty answer; writes report failure as `null`.
 
-import type { Automation, Destination, IssueStatus } from '../issues';
+import type {
+  Automation,
+  Destination,
+  IssuePayload,
+  IssueStatus,
+} from '../issues';
 
 export interface IssueSummary {
   fingerprint: string;
@@ -42,20 +47,35 @@ async function call<T>(
     const res = await fetchImpl(`${base}${path}`, {
       method: init?.method ?? (init?.body === undefined ? 'GET' : 'POST'),
       headers: { 'content-type': 'application/json' },
-      ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      body: init?.body === undefined ? undefined : JSON.stringify(init.body),
     });
     if (!res.ok) return null;
+    // SAFETY: the receiver is the same package at the same version, and each
+    // caller names the shape its route answers with.
     return (await res.json()) as T;
   } catch {
     return null;
   }
 }
 
+const weekAgo = () => Date.now() - 7 * 86_400_000;
+
+/** The occurrences an error group on screen covers. Its last is the one shown. */
+export interface SeenRange {
+  start: number;
+  end: number;
+}
+
+/** One issue with the trace, breadcrumbs and logs of the range's last occurrence. */
+export const fetchIssue = (fingerprint: string, { start, end }: SeenRange) =>
+  call<IssuePayload>(
+    `/api/issues/${encodeURIComponent(fingerprint)}?start=${start}&end=${end}`,
+  );
+
 /** Status by fingerprint, for every issue the receiver knows (a week back). */
 export async function fetchIssueStatuses(): Promise<Map<string, IssueSummary>> {
-  const start = Date.now() - 7 * 86_400_000;
   const body = await call<{ issues: IssueSummary[] }>(
-    `/api/issues?limit=500&start=${start}`,
+    `/api/issues?limit=500&start=${weekAgo()}`,
   );
   return new Map(
     (body?.issues ?? []).map((issue) => [issue.fingerprint, issue]),
@@ -70,11 +90,15 @@ export const setIssueStatus = (fingerprint: string, status: IssueStatus) =>
     },
   );
 
-export const sendIssue = (fingerprint: string, destinationId: string) =>
+export const sendIssue = (
+  fingerprint: string,
+  destinationId: string,
+  range: SeenRange,
+) =>
   call<{ run: IssueRunSummary | null }>(
     `/api/issues/${encodeURIComponent(fingerprint)}/send`,
     {
-      body: { destinationId },
+      body: { destinationId, ...range },
     },
   );
 

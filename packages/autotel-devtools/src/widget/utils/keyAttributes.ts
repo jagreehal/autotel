@@ -24,6 +24,8 @@ const KEY_ATTRIBUTES = [
   'rpc.method',
   'messaging.system',
   'messaging.destination.name',
+  'browser.web_vital.name',
+  'browser.web_vital.value',
   'gen_ai.operation.name',
   'gen_ai.request.model',
   'gen_ai.tool.name',

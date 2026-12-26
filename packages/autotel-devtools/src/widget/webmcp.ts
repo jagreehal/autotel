@@ -25,6 +25,9 @@ import {
   type QueryClientDeps,
 } from './query-client';
 import type { LogData, SpanData, TraceData } from './types';
+import { asString } from './attrs';
+import { numberField, stringField, type JsonObject } from './utils/json-fields';
+import { logText } from '../server/log-text';
 
 /**
  * The slice of WebMCP this module uses.
@@ -38,8 +41,8 @@ interface ModelContext {
     tool: {
       annotations?: { readOnlyHint?: boolean };
       description: string;
-      execute: (input: Record<string, unknown>) => Promise<string>;
-      inputSchema?: Record<string, unknown>;
+      execute: (input: JsonObject) => Promise<string>;
+      inputSchema?: JsonObject;
       name: string;
     },
     options?: { signal?: AbortSignal },
@@ -47,6 +50,8 @@ interface ModelContext {
 }
 
 function modelContext(): ModelContext | undefined {
+  // SAFETY: the field is optional, so a browser without WebMCP reads undefined;
+  // one with it has Chrome's shape, which ModelContext describes.
   return (document as { modelContext?: ModelContext }).modelContext;
 }
 
@@ -58,17 +63,22 @@ export interface ToolRegistry {
 
 interface ToolDef {
   description: string;
-  execute: (input: Record<string, unknown>) => Promise<unknown>;
-  input?: Record<string, unknown>;
+  /** Text as it is, or an object to serialise. */
+  execute: (input: JsonObject) => Promise<string | object>;
+  input?: JsonObject;
+}
+
+interface ToolDefs {
+  [name: string]: ToolDef;
 }
 
 /** Cap on rows any one call may return, whatever the agent asks for. */
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 20;
 
-function clampLimit(limit: unknown): number {
-  if (typeof limit !== 'number' || !Number.isFinite(limit))
-    return DEFAULT_LIMIT;
+function clampLimit(input: JsonObject): number {
+  const limit = numberField(input, 'limit');
+  if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_LIMIT;
   return Math.min(Math.max(Math.trunc(limit), 1), MAX_LIMIT);
 }
 
@@ -119,7 +129,7 @@ function summariseSpan(span: SpanData) {
 function summariseLog(log: LogData) {
   return {
     severity: log.severityText ?? 'UNSET',
-    body: typeof log.body === 'string' ? log.body : JSON.stringify(log.body),
+    body: logText(log),
     service: log.resourceName,
     traceId: log.traceId,
     at: new Date(log.timestamp).toISOString(),
@@ -158,20 +168,16 @@ function explain(
  * generic `UnknownError`; the handlers return their own failures, so this
  * catches only what they cannot, such as a bad timestamp reaching `toISOString`.
  */
-async function toToolResult(
-  def: ToolDef,
-  input: Record<string, unknown>,
-): Promise<string> {
+async function toToolResult(def: ToolDef, input: JsonObject): Promise<string> {
   try {
     const value = await def.execute(input ?? {});
-    if (typeof value === 'string') return value;
-    return JSON.stringify(value) ?? '';
+    return asString(value) ?? JSON.stringify(value) ?? '';
   } catch (error) {
     return `Error: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
-function toolDefs(deps: QueryClientDeps): Record<string, ToolDef> {
+function toolDefs(deps: QueryClientDeps): ToolDefs {
   return {
     autotel_query_traces: {
       description:
@@ -182,8 +188,8 @@ function toolDefs(deps: QueryClientDeps): Record<string, ToolDef> {
       execute: async (input) => {
         const result = await queryTraces(
           {
-            query: typeof input.query === 'string' ? input.query : '',
-            limit: clampLimit(input.limit),
+            query: stringField(input, 'query') ?? '',
+            limit: clampLimit(input),
           },
           deps,
         );
@@ -214,8 +220,7 @@ function toolDefs(deps: QueryClientDeps): Record<string, ToolDef> {
         // A JSON Schema is a description, not a validator, and nothing in the
         // browser enforces `required` — so an agent that skipped the argument
         // is told what to send rather than shown a query for `undefined`.
-        const traceId =
-          typeof input.traceId === 'string' ? input.traceId.trim() : '';
+        const traceId = stringField(input, 'traceId')?.trim();
         if (!traceId) {
           return 'traceId is required — take one from autotel_query_traces.';
         }
@@ -246,7 +251,7 @@ function toolDefs(deps: QueryClientDeps): Record<string, ToolDef> {
       },
       execute: async (input) => {
         const result = await queryErrors(
-          { query: typeof input.query === 'string' ? input.query : '' },
+          { query: stringField(input, 'query') ?? '' },
           deps,
         );
         if (result.status !== 'ok') return explain(result);
@@ -271,8 +276,8 @@ function toolDefs(deps: QueryClientDeps): Record<string, ToolDef> {
       execute: async (input) => {
         const result = await queryLogs(
           {
-            query: typeof input.query === 'string' ? input.query : '',
-            limit: clampLimit(input.limit),
+            query: stringField(input, 'query') ?? '',
+            limit: clampLimit(input),
           },
           deps,
         );

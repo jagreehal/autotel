@@ -17,9 +17,9 @@ import {
 } from './timeWindow';
 import type { TraceSortKey, SortDir, TraceStatusFilter } from './store.svelte';
 
-// A `Record` rather than a list so adding a tab without listing it here is a
-// type error: a missing id made `#tab=agents` silently open Traces.
-const TAB_SET: Record<TabType, true> = {
+// A `Record` rather than a list, so adding a tab without listing it here is a
+// type error.
+const TAB_SET = {
   traces: true,
   compare: true,
   coverage: true,
@@ -34,8 +34,11 @@ const TAB_SET: Record<TabType, true> = {
   flow: true,
   security: true,
   webmcp: true,
-};
-export const TAB_VALUES = Object.keys(TAB_SET) as readonly TabType[];
+  'web-vitals': true,
+} satisfies Record<TabType, true>;
+export const TAB_VALUES =
+  // SAFETY: `satisfies` above holds the keys to exactly the tab ids.
+  Object.keys(TAB_SET) as readonly TabType[];
 
 /** The tab shown when the hash names none. */
 export const DEFAULT_TAB: TabType = 'traces';

@@ -27,6 +27,7 @@ export {
   type IssueStatus,
   type GroupOptions,
 } from './group';
+export { parseBreadcrumbs, type Breadcrumb } from './breadcrumbs';
 export {
   firesOn,
   type Automation,

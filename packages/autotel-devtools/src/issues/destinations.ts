@@ -1,6 +1,7 @@
 // Where an issue goes, and the exact request each destination expects.
 // Browser-safe: `fetch` and `crypto.subtle` are globals in Node 24 and browsers.
 
+import type { Breadcrumb } from './breadcrumbs';
 import type { Issue } from './group';
 
 export type Destination =
@@ -54,7 +55,9 @@ export interface IssuePayload {
   issue: Issue;
   /** Latest occurrence's trace, compacted by the caller, if any. */
   trace?: unknown;
-  /** Logs around the latest occurrence. */
+  /** What the user did before the latest occurrence, oldest first. */
+  breadcrumbs?: Breadcrumb[];
+  /** The latest occurrence's logs, oldest first. */
   logs?: Array<{ timestamp: number; severity?: string; body: string }>;
   /** Link back to the issue in devtools, when the sender knows one. */
   url?: string;
@@ -68,16 +71,14 @@ export function redactDestination(destination: Destination): Destination {
       return {
         ...destination,
         url: redactQuery(destination.url, hidden),
-        ...(destination.secret ? { secret: hidden } : {}),
+        secret: destination.secret && hidden,
         // Custom headers are how webhooks authenticate (Authorization, API
         // keys): every value is a credential as far as a response is concerned.
-        ...(destination.headers
-          ? {
-              headers: Object.fromEntries(
-                Object.keys(destination.headers).map((name) => [name, hidden]),
-              ),
-            }
-          : {}),
+        headers:
+          destination.headers &&
+          Object.fromEntries(
+            Object.keys(destination.headers).map((name) => [name, hidden]),
+          ),
       };
     case 'claude-code':
     case 'devin':
@@ -86,7 +87,7 @@ export function redactDestination(destination: Destination): Destination {
       return {
         ...destination,
         url: redactQuery(destination.url, hidden),
-        ...(destination.authorization ? { authorization: hidden } : {}),
+        authorization: destination.authorization && hidden,
       };
     case 'slack':
       return { ...destination, url: destination.url.replace(/[^/]+$/, hidden) };
@@ -100,7 +101,8 @@ function redactQuery(url: string, hidden: string): string {
   try {
     const parsed = new URL(url);
     if (!parsed.search) return url;
-    for (const key of [...parsed.searchParams.keys()]) {
+    // A copy: `set` edits the list being walked.
+    for (const key of new Set(parsed.searchParams.keys())) {
       parsed.searchParams.set(key, hidden);
     }
     return parsed.toString();
@@ -130,6 +132,14 @@ export function issueBrief(payload: IssuePayload): string {
   }
   if (payload.url) lines.push(`Details: ${payload.url}`);
   if (issue.latestStack) lines.push('', 'Stack trace:', issue.latestStack);
+  if (payload.breadcrumbs && payload.breadcrumbs.length > 0) {
+    lines.push('', 'Steps before the error:');
+    for (const crumb of payload.breadcrumbs.slice(-20)) {
+      lines.push(
+        `${new Date(crumb.timestamp).toISOString()} ${crumb.category ?? ''} ${crumb.message}`,
+      );
+    }
+  }
   if (payload.logs && payload.logs.length > 0) {
     lines.push('', 'Logs around the latest occurrence:');
     for (const log of payload.logs.slice(-20)) {
@@ -172,19 +182,24 @@ export async function buildRequest(
   switch (destination.type) {
     case 'webhook': {
       const body = JSON.stringify({ ...payload, sentAt: now });
-      const headers: Record<string, string> = {
-        ...json,
-        ...destination.headers,
-      };
+      const headers = new Map(
+        Object.entries({ ...json, ...destination.headers }),
+      );
       if (destination.secret) {
         // Timestamp inside the signed material, so a captured request cannot
         // be replayed later with a fresh header.
         const timestamp = String(Math.floor(now / 1000));
-        headers['x-autotel-timestamp'] = timestamp;
-        headers['x-autotel-signature'] =
-          `sha256=${await hmacHex(destination.secret, `${timestamp}.${body}`)}`;
+        headers.set('x-autotel-timestamp', timestamp);
+        headers.set(
+          'x-autotel-signature',
+          `sha256=${await hmacHex(destination.secret, `${timestamp}.${body}`)}`,
+        );
       }
-      return { url: destination.url, headers, body };
+      return {
+        url: destination.url,
+        headers: Object.fromEntries(headers),
+        body,
+      };
     }
     case 'claude-code':
       return {
@@ -197,17 +212,16 @@ export async function buildRequest(
         },
         body: JSON.stringify({ text: issueBrief(payload) }),
       };
-    case 'cursor':
+    case 'cursor': {
+      const headers = new Map(Object.entries(json));
+      if (destination.authorization)
+        headers.set('authorization', destination.authorization);
       return {
         url: destination.url,
-        headers: {
-          ...json,
-          ...(destination.authorization
-            ? { authorization: destination.authorization }
-            : {}),
-        },
+        headers: Object.fromEntries(headers),
         body: JSON.stringify({ ...payload, text: issueBrief(payload) }),
       };
+    }
     case 'devin':
       return {
         url: `https://api.devin.ai/v3/organizations/${encodeURIComponent(destination.orgId)}/sessions`,
@@ -215,10 +229,8 @@ export async function buildRequest(
         body: JSON.stringify({
           prompt: issueBrief(payload),
           title: `Fix: ${payload.issue.title}`.slice(0, 120),
-          ...(destination.repos?.length ? { repos: destination.repos } : {}),
-          ...(destination.playbookId
-            ? { playbook_id: destination.playbookId }
-            : {}),
+          repos: destination.repos?.length ? destination.repos : undefined,
+          playbook_id: destination.playbookId || undefined,
         }),
       };
     case 'slack':

@@ -39,7 +39,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Frames listed; nothing fetched until one is chosen. */
+/** Opens on the innermost app frame. */
 export const Frames: Story = {
   args: { stackTrace: STACK, loadSource: found },
 };

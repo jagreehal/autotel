@@ -3,6 +3,7 @@
  */
 
 import type { AgentSession } from 'autotel-agents';
+import type { JsonObject } from './utils/json-fields';
 
 /**
  * What a span attribute holds once it has crossed OTLP. The widget is
@@ -89,10 +90,10 @@ export interface LogData {
   resourceName?: string;
   severityText?: string;
   severityNumber?: number;
-  body: string | Record<string, unknown>;
+  body: string | JsonObject;
   timestamp: number;
   attributes?: SpanAttributes;
-  resource?: Record<string, unknown>;
+  resource?: JsonObject;
 }
 
 export interface WidgetData {
@@ -121,7 +122,8 @@ export type TabType =
   | 'genai'
   | 'flow'
   | 'security'
-  | 'webmcp';
+  | 'webmcp'
+  | 'web-vitals';
 
 export type CornerPosition =
   'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';

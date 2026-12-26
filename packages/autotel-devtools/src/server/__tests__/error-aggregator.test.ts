@@ -32,6 +32,25 @@ describe('ErrorAggregator', () => {
     expect(second.affectedTraces).toEqual(['t1', 't2']);
   });
 
+  it('covers the failure again when a later batch re-dates it', () => {
+    const agg = new ErrorAggregator();
+    const failure = { 'exception.type': 'E', 'exception.message': 'same' };
+    const parent = failing({
+      spanId: 'p',
+      startTime: 100,
+      attributes: failure,
+    });
+    const child = failing({
+      spanId: 'c',
+      parentSpanId: 'p',
+      startTime: 150,
+      attributes: failure,
+    });
+    agg.addTrace(traceOf('t1', [parent]));
+    const group = agg.addTrace(traceOf('t1', [parent, child]))!;
+    expect(group).toMatchObject({ count: 1, firstSeen: 100, lastSeen: 150 });
+  });
+
   it('groups stackless errors that differ only in a number with a unit suffix', () => {
     // Without a stack the normalised message is the fingerprint, so durations
     // have to normalise for repeats to share a group.

@@ -5,7 +5,7 @@
 // Additive tables (`CREATE TABLE IF NOT EXISTS`), so an older `--db` file just
 // gains them; nothing here changes the schema the rest of the store reads.
 
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import {
   summarize,
   type Automation,
@@ -101,12 +101,13 @@ export interface ListIssuesQuery {
   limit?: number;
 }
 
-type Row = Record<string, unknown>;
+type Row = Record<string, SQLOutputValue>;
 
 function toIssueRow(row: Row): IssueRow {
   return {
     fingerprint: String(row.fingerprint),
     service: String(row.service),
+    // SAFETY: only this class writes the column, always from an IssueStatus.
     status: String(row.status) as IssueStatus,
     statusChangedAt: Number(row.status_changed_at),
     firstSeen: Number(row.first_seen),
@@ -118,15 +119,17 @@ function toIssueRow(row: Row): IssueRow {
 function toRun(row: Row): IssueRun {
   return {
     id: Number(row.id),
-    ...(row.automation_id ? { automationId: String(row.automation_id) } : {}),
+    automationId: row.automation_id ? String(row.automation_id) : undefined,
     destinationId: String(row.destination_id),
     fingerprint: String(row.fingerprint),
+    // SAFETY: only startRun writes the column, from a SendTrigger.
     trigger: String(row.trigger) as SendTrigger,
+    // SAFETY: only startRun and finishRun write the column, from a RunStatus.
     status: String(row.status) as RunStatus,
     attempts: Number(row.attempts),
-    ...(row.error ? { error: String(row.error) } : {}),
+    error: row.error ? String(row.error) : undefined,
     createdAt: Number(row.created_at),
-    ...(row.finished_at ? { finishedAt: Number(row.finished_at) } : {}),
+    finishedAt: row.finished_at ? Number(row.finished_at) : undefined,
   };
 }
 
@@ -138,7 +141,7 @@ export class IssueStore {
   getRow(fingerprint: string): IssueRow | undefined {
     const row = this.db
       .prepare('SELECT * FROM issues WHERE fingerprint = ?')
-      .get(fingerprint) as Row | undefined;
+      .get(fingerprint);
     return row ? toIssueRow(row) : undefined;
   }
 
@@ -151,13 +154,24 @@ export class IssueStore {
   record(occurrence: Occurrence): RecordResult {
     const existing = this.db
       .prepare('SELECT fingerprint FROM issue_occurrences WHERE id = ?')
-      .get(occurrence.id) as Row | undefined;
+      .get(occurrence.id);
     if (existing && existing.fingerprint === occurrence.fingerprint) {
       // Same failure seen again as its trace grew: keep the richer details.
       this.db
-        .prepare('UPDATE issue_occurrences SET body = ? WHERE id = ?')
-        .run(JSON.stringify(occurrence), occurrence.id);
+        .prepare(
+          'UPDATE issue_occurrences SET body = ?, timestamp = ? WHERE id = ?',
+        )
+        .run(JSON.stringify(occurrence), occurrence.timestamp, occurrence.id);
       const row = this.getRow(occurrence.fingerprint)!;
+      this.db
+        .prepare(
+          'UPDATE issues SET first_seen = MIN(first_seen, ?), last_seen = MAX(last_seen, ?) WHERE fingerprint = ?',
+        )
+        .run(
+          occurrence.timestamp,
+          occurrence.timestamp,
+          occurrence.fingerprint,
+        );
       return {
         isNew: false,
         reopened: false,
@@ -186,7 +200,7 @@ export class IssueStore {
       service: occurrence.service,
       status: before?.status ?? 'active',
       previousCount: before?.count ?? 0,
-      ...(before ? { previousLastSeen: before.lastSeen } : {}),
+      previousLastSeen: before?.lastSeen,
       timestamp: occurrence.timestamp,
     };
     // Cloudflare's rule: a newer occurrence reopens a resolved issue, but one
@@ -249,8 +263,21 @@ export class IssueStore {
       .prepare(
         'SELECT body FROM issue_occurrences WHERE fingerprint = ? AND timestamp BETWEEN ? AND ? ORDER BY timestamp',
       )
-      .all(fingerprint, start, end) as Row[];
-    return rows.map((row) => JSON.parse(String(row.body)) as Occurrence);
+      .all(fingerprint, start, end);
+    return rows.map((row): Occurrence => JSON.parse(String(row.body)));
+  }
+
+  /** The last occurrence at or before `end`. */
+  latestOccurrence(
+    fingerprint: string,
+    end = Number.MAX_SAFE_INTEGER,
+  ): Occurrence | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT body FROM issue_occurrences WHERE fingerprint = ? AND timestamp <= ? ORDER BY timestamp DESC, rowid DESC LIMIT 1',
+      )
+      .get(fingerprint, end);
+    return row ? JSON.parse(String(row.body)) : undefined;
   }
 
   /** Lifetime counters from the issue row; trend, affected and samples from the window. */
@@ -262,10 +289,14 @@ export class IssueStore {
   ): Issue | undefined {
     let window = this.occurrences(row.fingerprint, start, end);
     // Past the window (or past retention) the latest known occurrence still
-    // names the issue.
-    if (window.length === 0)
-      window = this.occurrences(row.fingerprint).slice(-1);
-    if (window.length === 0) return undefined;
+    // names the issue, preferring one the window's end had already seen.
+    if (window.length === 0) {
+      const latest =
+        this.latestOccurrence(row.fingerprint, end) ??
+        this.latestOccurrence(row.fingerprint);
+      if (!latest) return undefined;
+      window = [latest];
+    }
     return {
       ...summarize(window, { start, end, quietMs }, row.status),
       count: row.count,
@@ -290,7 +321,7 @@ export class IssueStore {
         `SELECT * FROM issues ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
          ORDER BY last_seen DESC LIMIT ?`,
       )
-      .all(...args, query.limit ?? 100) as Row[];
+      .all(...args, query.limit ?? 100);
     return rows
       .map((row) =>
         this.assemble(
@@ -339,16 +370,17 @@ export class IssueStore {
   // Destinations and automations are small config documents: stored as JSON.
 
   listDestinations(): Destination[] {
-    return (
-      this.db.prepare('SELECT body FROM issue_destinations').all() as Row[]
-    ).map((row) => JSON.parse(String(row.body)) as Destination);
+    return this.db
+      .prepare('SELECT body FROM issue_destinations')
+      .all()
+      .map((row): Destination => JSON.parse(String(row.body)));
   }
 
   getDestination(id: string): Destination | undefined {
     const row = this.db
       .prepare('SELECT body FROM issue_destinations WHERE id = ?')
-      .get(id) as Row | undefined;
-    return row ? (JSON.parse(String(row.body)) as Destination) : undefined;
+      .get(id);
+    return row ? JSON.parse(String(row.body)) : undefined;
   }
 
   saveDestination(destination: Destination): void {
@@ -369,9 +401,10 @@ export class IssueStore {
   }
 
   listAutomations(): Automation[] {
-    return (
-      this.db.prepare('SELECT body FROM issue_automations').all() as Row[]
-    ).map((row) => JSON.parse(String(row.body)) as Automation);
+    return this.db
+      .prepare('SELECT body FROM issue_automations')
+      .all()
+      .map((row): Automation => JSON.parse(String(row.body)));
   }
 
   saveAutomation(automation: Automation): void {
@@ -464,14 +497,13 @@ export class IssueStore {
       where.push('automation_id = ?');
       args.push(filter.automationId);
     }
-    return (
-      this.db
-        .prepare(
-          `SELECT * FROM issue_runs ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
+    return this.db
+      .prepare(
+        `SELECT * FROM issue_runs ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
            ORDER BY created_at DESC, id DESC LIMIT ?`,
-        )
-        .all(...args, filter.limit ?? 50) as Row[]
-    ).map(toRun);
+      )
+      .all(...args, filter.limit ?? 50)
+      .map(toRun);
   }
 
   pruneRuns(olderThan: number): void {

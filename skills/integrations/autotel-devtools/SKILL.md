@@ -29,6 +29,18 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 node app.js
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 python app.py
 ```
 
+### Receiver and app in one command
+
+```bash
+npx autotel-devtools run -- node app.js
+npx autotel-devtools run --verify -- npm test   # exit 1 when no telemetry arrived
+npx autotel-devtools run --verify --timeout 30 -- npm run dev   # a server: stop and pass at the first telemetry
+```
+
+Use `--timeout` for any command that does not exit by itself; without it `--verify` checks when the app exits. Many servers send nothing until they handle a request, so send one while it waits.
+
+`run` points every `OTEL_EXPORTER_OTLP_*` endpoint at the receiver, stops with the app and exits with its code. Receiver options go before the `--`; add `--db telemetry.sqlite` to keep what arrived. The app still needs an OpenTelemetry SDK. After instrumenting a service, use `run --verify` to prove that telemetry leaves it: the last line counts the spans, logs and metrics received.
+
 ### Embedded widget
 
 ```html
@@ -72,21 +84,23 @@ export const loadUser = withTracing({ name: 'user.load' })(
 
 ## Server Endpoints
 
-| Route                                              | What                                                                     |
-| -------------------------------------------------- | ------------------------------------------------------------------------ |
-| `POST /v1/traces` · `/v1/logs` · `/v1/metrics`     | OTLP receivers: JSON or protobuf, gzipped or not                         |
-| `GET /v1/traces` · `/v1/logs`                      | Readback of held traces and logs (each log carries `traceId` / `spanId`) |
-| `GET /`                                            | Dashboard UI (see Views below)                                           |
-| `POST /api/query/{traces,logs,errors,metrics}`     | Server-side query over the durable store                                 |
-| `POST /api/query/webmcp`                           | WebMCP tool surface, folded server-side over every page of results       |
-| `GET /api/agents/usage`                            | Coding-agent spend by session, prompt, repository or agent               |
-| `GET /api/agents/sessions?q=`                      | Coding-agent history search, with failed tool calls and flagged replies  |
-| `GET /api/analysis/flags`                          | Feature flag decisions by flag and answer, with span outcomes            |
-| `GET /api/coverage`                                | Entry points with no telemetry, plus `freshness` of the map              |
-| `GET /api/validation` · `POST /api/validation/run` | Received telemetry checked against semconv (needs `weaver`)              |
-| `GET /widget.js`                                   | Embeddable widget bundle (IIFE)                                          |
-| `GET /healthz`                                     | Health check                                                             |
-| `WS /ws`                                           | WebSocket stream (history replay on connect)                             |
+| Route                                              | What                                                                       |
+| -------------------------------------------------- | -------------------------------------------------------------------------- |
+| `POST /v1/traces` · `/v1/logs` · `/v1/metrics`     | OTLP receivers: JSON or protobuf, gzipped or not                           |
+| `GET /v1/traces` · `/v1/logs`                      | Readback of held traces and logs (each log carries `traceId` / `spanId`)   |
+| `GET /`                                            | Dashboard UI (see Views below)                                             |
+| `POST /api/query/{traces,logs,errors,metrics}`     | Server-side query over the durable store                                   |
+| `POST /api/query/webmcp`                           | WebMCP tool surface, folded server-side over every page of results         |
+| `GET /api/agents/usage`                            | Coding-agent spend by session, prompt, repository or agent                 |
+| `GET /api/agents/sessions?q=`                      | Coding-agent history search, with failed tool calls and flagged replies    |
+| `GET /api/analysis/flags`                          | Feature flag decisions by flag and answer, with span outcomes              |
+| `GET /api/issues`                                  | Issues with status, counts and trend                                       |
+| `GET /api/issues/:fingerprint?start=&end=`         | One issue with its trace, steps and logs, for the last occurrence by `end` |
+| `GET /api/coverage`                                | Entry points with no telemetry, plus `freshness` of the map                |
+| `GET /api/validation` · `POST /api/validation/run` | Received telemetry checked against semconv (needs `weaver`)                |
+| `GET /widget.js`                                   | Embeddable widget bundle (IIFE)                                            |
+| `GET /healthz`                                     | Health check                                                               |
+| `WS /ws`                                           | WebSocket stream (history replay on connect)                               |
 
 ## Views in the UI
 
@@ -99,7 +113,8 @@ export const loadUser = withTracing({ name: 'user.load' })(
 - **Service map**: visualises call graph, including calls between services that carry no CLIENT/SERVER kinds
 - **Metrics**: per-metric time series; histograms sum every series (click a legend row to isolate one) and count each observation once in Percentiles and Heatmap
 - **Logs**: severity/resource filtering
-- **Errors**: aggregated and grouped by fingerprint
+- **Errors**: aggregated and grouped by fingerprint. An open error shows the source line that threw with an editor link, then the user's steps (`exception.breadcrumbs`, from `autotel-web` with `breadcrumbs: true`) and the request's logs in one list. **Copy for AI** copies it all as a prompt. Steps and copy are in the full-page viewer
+- **Web Vitals**: LCP, INP, CLS, FCP and TTFB per page from `browser.web_vital` events (`autotel-web/full`), as the median of the visits in the window. Select a number for the element, resource and timings behind it. Pass a `route` reader so pages group by `app.screen.name`. Full-page viewer only
 - **Security**: security events and detected signal chains
 - **Compare**: cohort comparison between two selections, including an experiment's arms, plus feature flag decisions by answer with the error rate and p95 of the spans that made them
 - **Coverage**: entry points that have emitted nothing
@@ -164,6 +179,7 @@ Registered against `document.modelContext` directly — no library, no runtime d
 ```bash
 npx autotel-devtools 4319                                       # port as bare positional
 npx autotel-devtools --port 4319 --host 0.0.0.0 --title "My App"
+npx autotel-devtools --db ./telemetry.sqlite                    # keep telemetry across restarts
 ```
 
 | Arg / Flag | Short | Purpose                                                      |
@@ -231,7 +247,7 @@ An e2e trace holds the test span, a CLIENT span per browser request, and the ser
 
 - Do NOT start a second receiver while one is running: it moves to `:4319` (gRPC to `:4320`) with a warning, and exports to `:4318` keep landing in the first one, so the new UI stays empty. Stop the other instance, or point `OTEL_EXPORTER_OTLP_ENDPOINT` at the port it printed.
 - Do NOT use the widget in Node: it's a browser-only IIFE bundle. Use `createDevtools()` server-side instead.
-- Do NOT set a production OTLP endpoint at `localhost:4318`: devtools is in-memory only (no persistence, caps at 100 items per signal by default). Bump `AUTOTEL_MAX_*_COUNT` for longer local sessions.
+- Do NOT set a production OTLP endpoint at `localhost:4318`: devtools is a local viewer. It keeps telemetry in memory unless you pass `--db`, and the live tail holds 100 items per signal (`AUTOTEL_MAX_*_COUNT`).
 - Do NOT embed the widget into pages served via strict CSP without allowing `http://localhost:4318`: the WebSocket connection and script load both need the devtools origin allowed.
 - Do NOT expect the WebMCP tools in the embedded widget: they are full-page only, by design and by build. Open the viewer at `http://localhost:4318`.
 - Do NOT confuse the two builds: the **server** uses tsup (Node ESM + CJS), the **widget** uses Vite's IIFE build. Don't import `autotel-devtools/server` into widget code; it pulls in Node APIs.

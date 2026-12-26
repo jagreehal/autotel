@@ -56,6 +56,25 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
 node app.js
 ```
 
+Or start both together. `run` sets the endpoint for your app, stops with it, and
+exits with its exit code:
+
+```bash
+npx autotel-devtools run -- node app.js
+
+# Fail when the app sent nothing: for CI, or an agent checking its instrumentation
+npx autotel-devtools run --verify -- npm test
+
+# A server doesn't exit: stop it and pass at the first telemetry, or fail after 30s
+npx autotel-devtools run --verify --timeout 30 -- npm run dev
+```
+
+Many servers send nothing until they handle a request. Send yours one while
+`--timeout` counts down.
+
+Your app still needs an OpenTelemetry SDK. The receiver, and its in-memory
+store, goes away with the app; pass `--db telemetry.sqlite` to keep it.
+
 The endpoints accept **both OTLP/JSON and OTLP/protobuf** (`application/x-protobuf`),
 chosen from the request `Content-Type`. SDKs that default to protobuf over OTLP
 HTTP, including the Python, Java, and Go OpenTelemetry SDKs, work with no extra
@@ -164,7 +183,7 @@ process. Point them at the bound port, or free the original.
 
 - **Shadow DOM** - Isolated styles, no conflicts with app CSS
 - **Svelte 5 runes** - Reactive state via a signal shim that preserves a `.value` API
-- **Views** - Traces, Logs, Metrics, Errors, Resources, Service Map
+- **Views** - Traces, Logs, Metrics, Errors, Web Vitals, Resources, Service Map
 
 ## Features
 
@@ -179,7 +198,8 @@ process. Point them at the bound port, or free the original.
 - ✅ Logs view with a query bar and severity filtering
 - ✅ Clear empties the server's store along with the browser's; the Traces tab opens on the trace list
 - ✅ **Metrics view**: server-reduced time series, merged histogram distributions, interpolated quantiles, sparklines, and capped exemplars that open the trace behind a spike
-- ✅ Error aggregation and grouping
+- ✅ Error aggregation and grouping, with the steps and logs around each error
+- ✅ **Web Vitals view**: LCP, INP, CLS, FCP and TTFB per page
 - ✅ Service map visualization
 - ✅ Resources view (derived from telemetry)
 - ✅ GenAI run summaries + narrated walkthrough
@@ -500,6 +520,14 @@ Findings are grouped by advice and counted per entity, violations first:
 
 The replay uses the newest 200 OTLP batches per signal, so older telemetry the viewer still shows can fall outside a run.
 
+## Web Vitals
+
+The Web Vitals tab lists each page's LCP, INP, CLS, FCP and TTFB from the
+`browser.web_vital` events `autotel-web/full` sends: the median of the visits in
+the time window, rated on the published thresholds. Select a number for the
+visits behind it and what the browser blamed (element, resource, phase timings).
+These are visits on your machine, not field data.
+
 ## Issues
 
 Failures are grouped into **issues**, the way Cloudflare Workers Issues and
@@ -520,6 +548,10 @@ error trackers do, for every runtime autotel instruments:
 - **Source maps:** stacks are mapped before grouping, from the maps beside
   local bundles (`wrangler dev`, Vite, esbuild) inside the source root, or from
   `AUTOTEL_DEVTOOLS_SOURCEMAPS` for production bundles.
+- **What happened around it:** an open error shows the source line that threw, with a
+  link to your editor, then the user's steps (`exception.breadcrumbs`, from
+  `autotel-web` with `breadcrumbs: true`) and the failing request's logs in one
+  list. **Copy for AI** copies all of it as a prompt for a coding agent.
 - **Status:** active, resolved, ignored. A newer occurrence reopens a resolved
   issue; ignored stays ignored. Occurrence details are kept 7 days; issues stay
   listed after they expire.
@@ -531,15 +563,18 @@ error trackers do, for every runtime autotel instruments:
 
 ```text
 GET    /api/issues?status=active&service=api&start=&end=
-GET    /api/issues/:fingerprint              issue + latest trace + nearby logs + runs
+GET    /api/issues/:fingerprint?start=&end=  issue + latest trace + breadcrumbs + its logs + runs
 POST   /api/issues/:fingerprint/status       { "status": "resolved" }
-POST   /api/issues/:fingerprint/send         { "destinationId": "…" }
+POST   /api/issues/:fingerprint/send         { "destinationId": "…", "start": …, "end": … }
 GET|POST /api/issue-destinations             credentials are never returned
 DELETE /api/issue-destinations/:id
 GET|POST /api/issue-automations              { "trigger": { "type": "threshold", "count": 5 }, "destinationId": "…" }
 DELETE /api/issue-automations/:id
 GET    /api/issue-runs?fingerprint=
 ```
+
+`start` and `end` (epoch ms) pick the occurrence described: the last one by
+`end`. Without `end`, both describe the newest.
 
 **Without changing app code:** Node apps start with
 `node --import autotel/auto app.js` and the standard `OTEL_SERVICE_NAME` /
@@ -576,6 +611,7 @@ AUTOTEL_DEVTOOLS_SOURCEMAPS=./maps  # Production .map files, matched to stack fr
 npx autotel-devtools 4319                      # port as a bare positional
 npx autotel-devtools --port 4319 --host 0.0.0.0
 npx autotel-devtools --db ./telemetry.db        # keep telemetry across restarts
+npx autotel-devtools run -- node app.js         # receiver + your app wired to it
 npx autotel-devtools claude                     # receiver + launch Claude Code wired to it
 npx autotel-devtools claude --print-env         # print the telemetry env, don't launch
 npx autotel-devtools agents enable              # route Claude Code + Codex here persistently
@@ -587,6 +623,7 @@ Arguments:
 
 Subcommands:
 
+- `run [options] [--verify [--timeout <seconds>]] -- <command>` - Start the receiver and your app wired to it, and exit with the app's code. `--verify` exits 1 when no telemetry arrived. `--timeout` stops the app and exits 0 at the first telemetry, or exits 1 after that many seconds. Takes the options below.
 - `claude [claude args]` - Start the receiver and launch Claude Code wired to it (open the **Agents** tab). `--print-env` prints the env block instead; `--log-prompts` opts into prompt-text capture (default: private); `--log-api-bodies` exports the raw API bodies for stop reasons, thinking and cache lifetimes. `--port`/`--host` apply to the receiver; anything else is passed through to `claude`.
 
 Options:

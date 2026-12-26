@@ -42,7 +42,7 @@
   import type { ErrorGroup } from '../types';
   import StackTracePanel from './StackTracePanel.svelte';
   import { loadSourceWindow } from '../source-client';
-  import { IssueActions, IssueAutomations } from '../issue-panels';
+  import { IssueActions, IssueAutomations, IssueTrail } from '../issue-panels';
   import {
     fetchAutomations,
     fetchDestinations,
@@ -236,6 +236,7 @@
           <IssueActions
             fingerprint={group.fingerprint}
             status={statusOf(group.fingerprint)}
+            seen={{ start: group.firstSeen, end: group.lastSeen }}
             {destinations}
             onStatusChange={(status) =>
               onStatusChange(group.fingerprint, status)}
@@ -265,6 +266,14 @@
               </Copyable>
             </details>
           </div>
+        {/if}
+
+        {#if IssueTrail && statuses.has(group.fingerprint)}
+          <IssueTrail
+            fingerprint={group.fingerprint}
+            firstSeen={group.firstSeen}
+            lastSeen={group.lastSeen}
+          />
         {/if}
 
         <!-- Affected spans -->

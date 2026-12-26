@@ -11,14 +11,13 @@
  * The full-page app aliases back to `registry.ts` and has no such budget.
  */
 
-import type { Component } from 'svelte';
-import type { TabType } from '../types';
+import type { ViewRegistry } from './types';
 import TracesView from '../components/TracesView.svelte';
 import ResourcesView from '../components/ResourcesView.svelte';
 import LogsView from '../components/LogsView.svelte';
 import ErrorsView from '../components/ErrorsView.svelte';
 
-export const VIEWS: Partial<Record<TabType, Component>> = {
+export const VIEWS: ViewRegistry = {
   traces: TracesView,
   resources: ResourcesView,
   logs: LogsView,

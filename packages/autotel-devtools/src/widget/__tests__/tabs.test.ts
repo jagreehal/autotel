@@ -20,6 +20,7 @@ const EVERY_TAB = {
   compare: true,
   coverage: true,
   webmcp: true,
+  'web-vitals': true,
 } satisfies Record<TabType, true>;
 
 describe('shared tab definitions', () => {

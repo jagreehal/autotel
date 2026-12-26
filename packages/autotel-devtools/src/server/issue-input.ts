@@ -3,11 +3,12 @@
 // (live groups), so the two cannot disagree about what a failure is.
 
 import type { IssueLogInput, IssueSpanInput } from '../issues';
+import { stringAttr } from '../widget/attrs';
+import { logText } from './log-text';
 import type { LogData, SpanData, TraceData } from './types';
 
 function serviceOf(span: SpanData, trace: TraceData): string {
-  const own = span.attributes['service.name'];
-  return typeof own === 'string' && own !== '' ? own : trace.service;
+  return stringAttr(span.attributes, 'service.name') ?? trace.service;
 }
 
 export function traceToIssueSpans(trace: TraceData): IssueSpanInput[] {
@@ -31,7 +32,7 @@ export function logToIssueLog(log: LogData): IssueLogInput {
     service: log.resourceName ?? 'unknown',
     severityText: log.severityText,
     severityNumber: log.severityNumber,
-    body: typeof log.body === 'string' ? log.body : JSON.stringify(log.body),
+    body: logText(log),
     timestamp: log.timestamp,
     attributes: log.attributes,
   };

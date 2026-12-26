@@ -45,14 +45,14 @@ export interface ErrorAggregatorOptions {
 }
 
 /** What to call a failure that carried no exception type. */
-const DEFAULT_TYPE: Record<IssueSource, string> = {
+const DEFAULT_TYPE = {
   exception: 'Error',
   handled_exception: 'Error',
   http_5xx: 'HTTP 5xx',
   error_log: 'Error log',
   log_flood: 'autotel.LogFlood',
   runaway_alarm: 'autotel.RunawayAlarm',
-};
+} satisfies Record<IssueSource, string>;
 
 /** Which trace counted toward which group, so a re-sent trace counts once. */
 const MAX_REMEMBERED_TRACES = 10_000;
@@ -99,7 +99,10 @@ export class ErrorAggregator {
   add(occurrence: Occurrence): ErrorGroup {
     const previous = this.counted.get(occurrence.id);
     if (previous === occurrence.fingerprint) {
-      return this.groups.get(previous) ?? this.create(occurrence);
+      const known = this.groups.get(previous);
+      if (!known) return this.create(occurrence);
+      this.see(known, occurrence);
+      return known;
     }
     if (previous) {
       const old = this.groups.get(previous);
@@ -110,19 +113,14 @@ export class ErrorAggregator {
     }
     this.counted.set(occurrence.id, occurrence.fingerprint);
     if (this.counted.size > MAX_REMEMBERED_TRACES) {
-      this.counted.delete(this.counted.keys().next().value as string);
+      const [oldest] = this.counted.keys();
+      if (oldest !== undefined) this.counted.delete(oldest);
     }
 
     const group = this.groups.get(occurrence.fingerprint);
     if (!group) return this.create(occurrence);
     group.count += 1;
-    // Batches arrive out of order: seen-times are bounds, not "latest write".
-    group.firstSeen = Math.min(group.firstSeen, occurrence.timestamp);
-    if (occurrence.timestamp >= group.lastSeen) {
-      group.lastSeen = occurrence.timestamp;
-      group.message = occurrence.message;
-      if (occurrence.stack) group.stackTrace = trimStack(occurrence.stack);
-    }
+    this.see(group, occurrence);
     if (occurrence.traceId) {
       pushBounded(
         group.affectedTraces,
@@ -138,6 +136,15 @@ export class ErrorAggregator {
       );
     }
     return group;
+  }
+
+  /** Batches arrive out of order: seen-times are bounds, not "latest write". */
+  private see(group: ErrorGroup, occurrence: Occurrence): void {
+    group.firstSeen = Math.min(group.firstSeen, occurrence.timestamp);
+    if (occurrence.timestamp < group.lastSeen) return;
+    group.lastSeen = occurrence.timestamp;
+    group.message = occurrence.message;
+    if (occurrence.stack) group.stackTrace = trimStack(occurrence.stack);
   }
 
   private create(occurrence: Occurrence): ErrorGroup {
@@ -163,8 +170,8 @@ export class ErrorAggregator {
       affectedTraces: occurrence.traceId ? [occurrence.traceId] : [],
       affectedSpans: occurrence.operation ? [occurrence.operation] : [],
       service: occurrence.service,
-      ...(Object.keys(attributes).length > 0 ? { attributes } : {}),
     };
+    if (Object.keys(attributes).length > 0) group.attributes = attributes;
     this.groups.set(occurrence.fingerprint, group);
     return group;
   }

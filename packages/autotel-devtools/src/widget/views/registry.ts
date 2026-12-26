@@ -10,8 +10,7 @@
  * tab whose view it did not bundle.
  */
 
-import type { Component } from 'svelte';
-import type { TabType } from '../types';
+import type { ViewRegistry } from './types';
 import TracesView from '../components/TracesView.svelte';
 import AgentsView from '../components/AgentsView.svelte';
 import GenAiView from '../components/GenAiView.svelte';
@@ -26,9 +25,10 @@ import SecurityView from '../components/SecurityView.svelte';
 import CompareView from '../components/CompareView.svelte';
 import CoverageView from '../components/CoverageView.svelte';
 import WebMcpView from '../components/WebMcpView.svelte';
+import WebVitalsView from '../components/WebVitalsView.svelte';
 
 /** Views this build includes. A missing id falls back to Traces. */
-export const VIEWS: Partial<Record<TabType, Component>> = {
+export const VIEWS: ViewRegistry = {
   traces: TracesView,
   agents: AgentsView,
   genai: GenAiView,
@@ -43,6 +43,7 @@ export const VIEWS: Partial<Record<TabType, Component>> = {
   compare: CompareView,
   coverage: CoverageView,
   webmcp: WebMcpView,
+  'web-vitals': WebVitalsView,
 };
 
 /** Whether this build is the reduced set — drives the "open full viewer" hint. */

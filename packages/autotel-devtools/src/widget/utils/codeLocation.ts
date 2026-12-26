@@ -1,3 +1,4 @@
+import { asNumber, stringAttr } from '../attrs';
 import type { SpanAttributes } from '../types.js';
 /**
  * Builds clickable editor deep-links from OpenTelemetry `code.*` span
@@ -7,7 +8,14 @@ import type { SpanAttributes } from '../types.js';
  * (`code.file.path`, `code.line.number`) OTel semantic conventions.
  */
 
-export type EditorScheme = 'vscode' | 'cursor' | 'webstorm';
+export type EditorScheme = 'vscode' | 'cursor' | 'zed' | 'webstorm';
+
+export const EDITORS: ReadonlyArray<{ value: EditorScheme; label: string }> = [
+  { value: 'vscode', label: 'VS Code' },
+  { value: 'cursor', label: 'Cursor' },
+  { value: 'zed', label: 'Zed' },
+  { value: 'webstorm', label: 'WebStorm' },
+];
 
 export interface CodeLocation {
   /** Absolute or relative source path, verbatim from the span. */
@@ -27,36 +35,18 @@ const LINE_KEYS = ['code.lineno', 'code.line.number'] as const;
 const COLUMN_KEYS = ['code.column', 'code.column.number'] as const;
 const FUNCTION_KEYS = ['code.function', 'code.function.name'] as const;
 
-function firstString(
-  attributes: SpanAttributes,
-  keys: readonly string[],
-): string | undefined {
-  for (const key of keys) {
-    const v = attributes[key];
-    if (typeof v === 'string' && v.length > 0) return v;
-  }
-  return undefined;
-}
-
 function firstNumber(
   attributes: SpanAttributes,
   keys: readonly string[],
 ): number | undefined {
   for (const key of keys) {
-    const v = attributes[key];
-    if (typeof v === 'number' && Number.isFinite(v)) return v;
-    if (
-      typeof v === 'string' &&
-      v.trim() !== '' &&
-      Number.isFinite(Number(v))
-    ) {
-      return Number(v);
-    }
+    const value = asNumber(attributes[key]);
+    if (value !== undefined) return value;
   }
   return undefined;
 }
 
-function buildHref(
+export function buildHref(
   scheme: EditorScheme,
   filepath: string,
   line?: number,
@@ -67,7 +57,7 @@ function buildHref(
     if (line !== undefined) href += `&line=${line}`;
     return href;
   }
-  // vscode / cursor share the `<scheme>://file/<path>:<line>:<col>` shape.
+  // vscode / cursor / zed share the `<scheme>://file/<path>:<line>:<col>` shape.
   // The path must not have a leading slash after `file/`.
   let href = `${scheme}://file/${filepath.replace(/^\//, '')}`;
   if (line !== undefined) {
@@ -81,13 +71,13 @@ export function buildCodeLocation(
   attributes: SpanAttributes,
   scheme: EditorScheme,
 ): CodeLocation | null {
-  const filepath = firstString(attributes, FILE_KEYS);
+  const filepath = stringAttr(attributes, ...FILE_KEYS);
   if (!filepath) return null;
 
   const line = firstNumber(attributes, LINE_KEYS);
   const column = firstNumber(attributes, COLUMN_KEYS);
-  const functionName = firstString(attributes, FUNCTION_KEYS);
-  const namespace = firstString(attributes, ['code.namespace']);
+  const functionName = stringAttr(attributes, ...FUNCTION_KEYS);
+  const namespace = stringAttr(attributes, 'code.namespace');
 
   const basename = filepath.split(/[/\\]/).pop() || filepath;
   const display = line === undefined ? basename : `${basename}:${line}`;
