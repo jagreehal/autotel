@@ -1,3 +1,4 @@
+/* oxlint-disable anti-slop/no-module-mocking -- the processor creates its counters through autotel directly; these tests record them. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttributeValue } from './security-signals.js';
 
@@ -547,6 +548,11 @@ describe('createSecuritySignalProcessor — suspicious action chains', () => {
     expect(destructive.setAttribute).toHaveBeenCalledWith(
       'security.event',
       'llm.action_chain.suspicious',
+    );
+    // The destructive tool ran: nothing denied it.
+    expect(destructive.setAttribute).toHaveBeenCalledWith(
+      'security.outcome',
+      'detected',
     );
     expect(destructive.setAttribute).toHaveBeenCalledWith(
       'security.category',

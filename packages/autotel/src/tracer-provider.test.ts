@@ -2,15 +2,18 @@
  * Tests for isolated tracer provider support
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   setAutotelTracerProvider,
   getAutotelTracerProvider,
   getAutotelTracer,
+  flushInTurn,
+  flushTracerProviders,
   getForceFlushableProvider,
   hasTracerProvider,
 } from './tracer-provider';
-import { trace } from '@opentelemetry/api';
+import { context, ProxyTracerProvider, trace } from '@opentelemetry/api';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { TracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
 import { isFunction } from './values';
 
@@ -270,5 +273,164 @@ describe('hasTracerProvider', () => {
   it('is true with an isolated provider', () => {
     setAutotelTracerProvider(new TracerProvider());
     expect(hasTracerProvider()).toBe(true);
+  });
+});
+
+describe('flushInTurn', () => {
+  it('does not wait for itself when a processor awaits a flush', async () => {
+    const calls: string[] = [];
+    const provider = {
+      forceFlush: async () => {
+        if (calls.length > 10) return;
+        calls.push('start');
+        await flushInTurn(provider);
+        calls.push('end');
+      },
+    };
+    const manager = new AsyncLocalStorageContextManager().enable();
+    context.setGlobalContextManager(manager);
+    try {
+      await flushInTurn(provider);
+      // Nor does it ask for one more, which would ask again, and so on.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(calls).toEqual(['start', 'end']);
+    } finally {
+      context.disable();
+    }
+  }, 1000);
+
+  it('does not wait in a circle for two providers whose processors flush', async () => {
+    const flushBoth = () =>
+      Promise.all([flushInTurn(one), flushInTurn(two)]).then(() => {});
+    const forceFlush = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await flushBoth();
+    };
+    const one = { forceFlush };
+    const two = { forceFlush };
+    const manager = new AsyncLocalStorageContextManager().enable();
+    context.setGlobalContextManager(manager);
+    try {
+      await flushBoth();
+    } finally {
+      context.disable();
+    }
+  }, 1000);
+
+  it('reaches the provider behind an isolated proxy', async () => {
+    const forceFlush = vi.fn(async () => {});
+    const proxy = new ProxyTracerProvider();
+    proxy.setDelegate(Object.assign(new TracerProvider(), { forceFlush }));
+    setAutotelTracerProvider(proxy);
+    try {
+      await flushTracerProviders();
+    } finally {
+      setAutotelTracerProvider(null);
+    }
+    expect(forceFlush).toHaveBeenCalledTimes(1);
+  });
+
+  it('reaches the global provider beside the one of the SDK', async () => {
+    const original = trace.getTracerProvider();
+    const forceFlush = vi.fn(async () => {});
+    trace.disable();
+    trace.setGlobalTracerProvider(
+      Object.assign(new TracerProvider(), { forceFlush }),
+    );
+    const own = { forceFlush: vi.fn(async () => {}) };
+    try {
+      await flushTracerProviders({ getTracerProvider: () => own });
+    } finally {
+      trace.disable();
+      trace.setGlobalTracerProvider(original);
+    }
+    expect(forceFlush).toHaveBeenCalledTimes(1);
+    expect(own.forceFlush).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes turns with the other copy of this package (ESM and CommonJS)', async () => {
+    vi.resetModules();
+    const other =
+      await vi.importActual<typeof import('./tracer-provider')>(
+        './tracer-provider',
+      );
+    expect(other.flushInTurn).not.toBe(flushInTurn);
+    let running = 0;
+    let most = 0;
+    const provider = {
+      forceFlush: async () => {
+        running += 1;
+        most = Math.max(most, running);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        running -= 1;
+      },
+    };
+    await Promise.all([flushInTurn(provider), other.flushInTurn(provider)]);
+    expect(most).toBe(1);
+  });
+
+  /** A provider whose flushes end when told to. */
+  const slowProvider = () => {
+    const ends: Array<(error?: Error) => void> = [];
+    const forceFlush = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          ends.push((error) => (error ? reject(error) : resolve()));
+        }),
+    );
+    return { forceFlush, ends };
+  };
+
+  it('starts one more after a running flush, for everyone who asked', async () => {
+    const provider = slowProvider();
+    const first = flushInTurn(provider);
+    const second = flushInTurn(provider);
+    const third = flushInTurn(provider);
+    await vi.waitFor(() => expect(provider.ends).toHaveLength(1));
+    provider.ends[0]!();
+    await first;
+    await vi.waitFor(() =>
+      expect(provider.forceFlush).toHaveBeenCalledTimes(2),
+    );
+    provider.ends[1]!();
+    await Promise.all([second, third]);
+    void flushInTurn(provider);
+    await vi.waitFor(() => expect(provider.ends).toHaveLength(3));
+  });
+
+  it('queues a flush asked for by the running one', async () => {
+    let running = 0;
+    let most = 0;
+    const provider = {
+      forceFlush: vi.fn(async () => {
+        most = Math.max(most, ++running);
+        if (provider.forceFlush.mock.calls.length === 1)
+          void flushInTurn(provider);
+        await Promise.resolve();
+        running--;
+      }),
+    };
+    await flushInTurn(provider);
+    await vi.waitFor(() =>
+      expect(provider.forceFlush).toHaveBeenCalledTimes(2),
+    );
+    expect(most).toBe(1);
+  });
+
+  it('hands a failure to its caller and carries on', async () => {
+    const provider = slowProvider();
+    const first = flushInTurn(provider);
+    const second = flushInTurn(provider);
+    await vi.waitFor(() => expect(provider.ends).toHaveLength(1));
+    provider.ends[0]!(new Error('refused'));
+    await expect(first).rejects.toThrow('refused');
+    await vi.waitFor(() => expect(provider.ends).toHaveLength(2));
+    provider.ends[1]!();
+    await expect(second).resolves.toBeUndefined();
+  });
+
+  it('does nothing for a provider that cannot flush', async () => {
+    await expect(flushInTurn({})).resolves.toBeUndefined();
+    await expect(flushInTurn(undefined)).resolves.toBeUndefined();
   });
 });

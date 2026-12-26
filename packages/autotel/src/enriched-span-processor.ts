@@ -56,8 +56,11 @@ export class EnrichedSpanProcessor implements SpanProcessor {
     const drained = await Promise.allSettled(
       this.enrichers.map(async (p) => run(p)),
     );
-    await Promise.all(this.downstream.map(run));
-    const failed = drained.find((r) => r.status === 'rejected');
+    // To the end, also when one fails: a caller may start the next flush then.
+    const sent = await Promise.allSettled(
+      this.downstream.map(async (p) => run(p)),
+    );
+    const failed = [...sent, ...drained].find((r) => r.status === 'rejected');
     if (failed) throw failed.reason;
   }
 }

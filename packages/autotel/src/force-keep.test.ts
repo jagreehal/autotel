@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { trace, TraceFlags } from '@opentelemetry/api';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import {
   InMemorySpanExporter,
   SimpleSpanProcessor,
@@ -73,5 +74,18 @@ describe('forceKeep()', () => {
 
     await expect.poll(() => names()).toContain('marker.two');
     expect(names()).toContain('checkout.kept');
+  });
+
+  it('is seen by the other copy of this package (ESM and CommonJS)', async () => {
+    vi.resetModules();
+    const other =
+      await vi.importActual<typeof import('./sampling')>('./sampling');
+    const span = trace.wrapSpanContext({
+      traceId: '0af7651916cd43dd8448eb211c80319c',
+      spanId: 'b7ad6b7169203331',
+      traceFlags: TraceFlags.SAMPLED,
+    });
+    forceKeep(span);
+    expect(other.isForceKept(span)).toBe(true);
   });
 });

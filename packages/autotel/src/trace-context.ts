@@ -38,6 +38,7 @@ const explicitSpanStatuses = new WeakMap<Span, SpanStatusCode>();
 export function explicitSpanStatus(span: Span): SpanStatusCode | undefined {
   const chosen = explicitSpanStatuses.get(span);
   if (chosen !== undefined) return chosen;
+  // SAFETY: every member is optional, so a span of another kind reads undefined.
   const recorded = (span as { status?: { code?: SpanStatusCode } }).status
     ?.code;
   return recorded === undefined || recorded === SpanStatusCode.UNSET
@@ -295,6 +296,7 @@ function enterActiveContext(newContext: Context): void {
   // SAFETY: the ContextAPI does not expose its manager, and there is no
   // callback-free way to enter a context without it. Every member below is
   // optional and probed before use, so an API without them takes the fallback.
+  // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- the API's class shares no member with this private one; see SAFETY.
   const contextWithManager = context as unknown as {
     _getContextManager?: () => ContextManagerLike;
   };
@@ -343,6 +345,7 @@ export interface SpanMethods {
    * keys (`client.rights` + `{ admin: true }` gives `client.rights.admin`),
    * the same rule the request logger and structured errors follow.
    */
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- takes any value on purpose; the flattener is the parse.
   setAttribute(key: string, value: unknown): void;
   /** Set multiple attributes on the span, flattened as {@link setAttribute} does */
   setAttributes(attrs: UnknownRecord): void;
@@ -501,6 +504,15 @@ export type TraceContext<
 const TRACE_CONTEXT_SPAN = Symbol.for('autotel.traceContext.span');
 
 /**
+ * The span a trace context writes to, for code that has the context where no
+ * context manager says which span is active. Undefined without a span.
+ */
+export function getContextSpan(ctx: TraceContextBase): Span | undefined {
+  // SAFETY: only createTraceContext writes the symbol, and always a span.
+  return (ctx as { [TRACE_CONTEXT_SPAN]?: Span })[TRACE_CONTEXT_SPAN];
+}
+
+/**
  * Create a TraceContext from an OpenTelemetry Span
  *
  * This utility extracts trace context information from a span
@@ -602,10 +614,12 @@ export function createTraceContext<
   // SAFETY: the object below implements TraceContext member by member; the
   // assertion at the end of it supplies the baggage members, which are present
   // only when a schema was declared.
+  // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- hides the compatibility-only members; see SAFETY.
   const traceCtx = {
     traceId: spanContext.traceId,
     spanId: spanContext.spanId,
     correlationId: spanContext.traceId.slice(0, 16),
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- takes any value on purpose; the flattener is the parse.
     setAttribute: (key: string, value: unknown) => {
       // One conversion rule with `setAttributes` below. A value OTel cannot
       // record - an object, a `Map`, a failed measurement - reads as undefined

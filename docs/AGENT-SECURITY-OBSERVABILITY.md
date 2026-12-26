@@ -217,6 +217,10 @@ Stamps `agent.plan.risk.*` attrs; optional `llm.plan.risk.elevated` security eve
 | `llm.plan.risk.elevated`        | Plan-risk classifier verdict ≠ low                   |
 | `llm.action_chain.suspicious`   | Untrusted MCP tool then destructive tool (passive)   |
 
+Events from the MCP bridge, the plan-risk classifier, the action-chain, sequence
+and shared-channel detectors and the honey token have the outcome `detected`: they report a signal and stop nothing. `blocked` and `denied` mean
+something was stopped.
+
 ## Telemetry contract
 
 The published surface is versioned in

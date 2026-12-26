@@ -2,6 +2,8 @@
  * Tests for events queue guardrails
  */
 
+import { context } from '@opentelemetry/api';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { EventAttributes } from './event-subscriber';
 import { EventQueue } from './event-queue';
@@ -678,6 +680,367 @@ describe('EventQueue', () => {
 
       expect(queue.size()).toBe(0);
       expect(mockAdapter.events.length).toBe(5);
+    });
+
+    it('keeps the order of events when two flushes overlap', async () => {
+      const arrived: string[] = [];
+      const slow = new MockAdapter();
+      slow.trackEvent = async (name) => {
+        const wait = name === 'first' ? 20 : 0;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        arrived.push(name);
+      };
+      const ordered = new EventQueue([slow], { batchSize: 1 });
+      for (const name of ['first', 'second', 'third'])
+        ordered.enqueue({ name, attributes: {}, timestamp: Date.now() });
+
+      await Promise.all([ordered.flush(), ordered.flush()]);
+
+      expect(arrived).toEqual(['first', 'second', 'third']);
+    });
+
+    it('does not hold a flush behind one that never ends', async () => {
+      const arrived: string[] = [];
+      const stuck = new MockAdapter();
+      stuck.trackEvent = async (name) => {
+        if (name === 'stuck') await new Promise(() => {});
+        arrived.push(name);
+      };
+      const ordered = new EventQueue([stuck], { batchSize: 1 });
+      ordered.enqueue({ name: 'stuck', attributes: {}, timestamp: Date.now() });
+      void ordered.flush();
+      ordered.enqueue({ name: 'next', attributes: {}, timestamp: Date.now() });
+
+      void ordered.flush();
+
+      await vi.waitFor(() => expect(arrived).toEqual(['next']), 1500);
+    });
+
+    it('does not hold a flush behind a timed batch that never ends', async () => {
+      const arrived: string[] = [];
+      const stuck = new MockAdapter();
+      stuck.trackEvent = async (name) => {
+        if (name === 'stuck') await new Promise(() => {});
+        arrived.push(name);
+      };
+      const timed = new EventQueue([stuck], { batchSize: 1, flushInterval: 5 });
+      timed.enqueue({ name: 'stuck', attributes: {}, timestamp: Date.now() });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      timed.enqueue({ name: 'next', attributes: {}, timestamp: Date.now() });
+
+      void timed.flush();
+
+      await vi.waitFor(() => expect(arrived).toEqual(['next']), 1500);
+    });
+
+    it.each(['a timed batch', 'another flush'])(
+      'is not done before %s from before it is',
+      async (which) => {
+        let delivered = false;
+        const slow = new MockAdapter();
+        slow.trackEvent = async () => {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          delivered = true;
+        };
+        const queue = new EventQueue([slow], { flushInterval: 5 });
+        queue.enqueue({ name: 'a', attributes: {}, timestamp: Date.now() });
+        if (which === 'another flush') void queue.flush();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await queue.flush();
+        expect(delivered).toBe(true);
+      },
+    );
+
+    it('does not wait for itself when a subscriber awaits a flush', async () => {
+      const manager = new AsyncLocalStorageContextManager().enable();
+      context.setGlobalContextManager(manager);
+      try {
+        const asking = new MockAdapter();
+        let isDone = false;
+        const queue = new EventQueue([asking]);
+        asking.trackEvent = async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          await queue.flush();
+          isDone = true;
+        };
+        queue.enqueue({ name: 'a', attributes: {}, timestamp: Date.now() });
+        await queue.flush();
+        expect(isDone).toBe(true);
+      } finally {
+        context.disable();
+      }
+    }, 900);
+
+    it('tries a new event in time behind a hung batch and a hung flush', async () => {
+      const arrived: string[] = [];
+      const stuck = new MockAdapter();
+      stuck.trackEvent = async (name) => {
+        if (name === 'stuck') await new Promise(() => {});
+        arrived.push(name);
+      };
+      const queue = new EventQueue([stuck], { batchSize: 1, flushInterval: 5 });
+      const track = (name: string) =>
+        queue.enqueue({ name, attributes: {}, timestamp: Date.now() });
+      track('stuck');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      track('stuck');
+      void queue.flush();
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      track('next');
+      void queue.flush();
+      await vi.waitFor(() => expect(arrived).toEqual(['next']), 1500);
+    });
+
+    it('waits for what a finished request is still delivering', async () => {
+      const slow = new MockAdapter();
+      let isDelivered = false;
+      slow.trackEvent = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        isDelivered = true;
+      };
+      const queue = new EventQueue([slow]);
+      queue.enqueue({ name: 'a', attributes: {}, timestamp: Date.now() });
+      void queue.flushWithinRateLimit();
+      await queue.flush();
+      expect(isDelivered).toBe(true);
+    });
+
+    it('keeps the order while a failed event is tried again', async () => {
+      const names: string[] = [];
+      let hasFailed = false;
+      const flaky = new MockAdapter();
+      flaky.trackEvent = async (name) => {
+        if (!hasFailed) {
+          hasFailed = true;
+          throw new Error('busy');
+        }
+        names.push(name);
+      };
+      const queue = new EventQueue([flaky], { batchSize: 1 });
+      for (const name of ['first', 'second'])
+        queue.enqueue({ name, attributes: {}, timestamp: Date.now() });
+      await queue.flush();
+      expect(names).toEqual(['first', 'second']);
+    });
+
+    it('keeps the order across flushes, however long a batch takes', async () => {
+      const names: string[] = [];
+      const slow = new MockAdapter();
+      slow.trackEvent = async (name) => {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        names.push(name);
+      };
+      const queue = new EventQueue([slow]);
+      const add = (name: string) =>
+        queue.enqueue({ name, attributes: {}, timestamp: Date.now() });
+      for (const name of ['a', 'b', 'c']) add(name);
+      const first = queue.flush();
+      add('d');
+      await Promise.all([first, queue.flush()]);
+      expect(names).toEqual(['a', 'b', 'c', 'd']);
+    });
+
+    it('is not held for long by a subscriber that is down', async () => {
+      const names: string[] = [];
+      const down = new MockAdapter();
+      down.trackEvent = () => Promise.reject(new Error('down'));
+      const healthy = Object.assign(new MockAdapter(), {
+        name: 'healthy',
+        trackEvent: async (name: string) => void names.push(name),
+      });
+      const queue = new EventQueue([down, healthy]);
+      queue.enqueue({ name: 'a', attributes: {}, timestamp: Date.now() });
+      void queue.flush();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      queue.enqueue({ name: 'b', attributes: {}, timestamp: Date.now() });
+      void queue.flush();
+      await vi.waitFor(() => expect(names).toEqual(['a', 'b']), 1800);
+    });
+
+    it('holds nothing of a flush that is over for one that hangs', async () => {
+      const stuck = new MockAdapter();
+      stuck.trackEvent = () => new Promise(() => {});
+      const queue = new EventQueue([stuck]);
+      queue.enqueue({ name: 'a', attributes: {}, timestamp: Date.now() });
+      void queue.flushWithinRateLimit();
+      const [hung] = queue['sending'];
+      const listen = vi.spyOn(hung!, 'then');
+      await queue.flush();
+      expect(listen).not.toHaveBeenCalled();
+    });
+
+    it('sends at once behind a flush that only waits for one that hangs', async () => {
+      const names: string[] = [];
+      const stuck = new MockAdapter();
+      stuck.trackEvent = async (name) => {
+        names.push(name);
+        if (name === 'a') await new Promise(() => {});
+      };
+      const queue = new EventQueue([stuck]);
+      const add = (name: string) =>
+        queue.enqueue({ name, attributes: {}, timestamp: Date.now() });
+      add('a');
+      void queue.flush();
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      void queue.flush();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      add('b');
+      void queue.flush();
+      await vi.waitFor(() => expect(names).toEqual(['a', 'b']), 300);
+    });
+
+    it('keeps the order when it is shut down during a flush', async () => {
+      const names: string[] = [];
+      const slow = new MockAdapter();
+      slow.trackEvent = async (name) => {
+        if (name === 'a')
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        names.push(name);
+      };
+      const queue = new EventQueue([slow], { batchSize: 1 });
+      for (const name of ['a', 'b'])
+        queue.enqueue({ name, attributes: {}, timestamp: Date.now() });
+      void queue.flush();
+      queue.enqueue({ name: 'c', attributes: {}, timestamp: Date.now() });
+      await queue.shutdown();
+      expect(names).toEqual(['a', 'b', 'c']);
+    });
+
+    it('sends what waits for the rate limit before a shutdown ends', async () => {
+      const names: string[] = [];
+      let isClosed = false;
+      const slow = Object.assign(new MockAdapter(), {
+        trackEvent: async (name: string) => {
+          if (name === 'a')
+            await new Promise((resolve) => setTimeout(resolve, 1100));
+          if (!isClosed) names.push(name);
+        },
+        shutdown: async () => {
+          isClosed = true;
+        },
+      });
+      vi.useFakeTimers();
+      try {
+        const queue = new EventQueue([slow], {
+          batchSize: 1,
+          rateLimit: { maxEventsPerSecond: 0.5, burstCapacity: 1 },
+        });
+        for (const name of ['a', 'b'])
+          queue.enqueue({ name, attributes: {}, timestamp: Date.now() });
+        void queue.flush();
+        const shutdown = queue.shutdown();
+        await vi.advanceTimersByTimeAsync(3000);
+        await shutdown;
+        // Before 'a', which hung.
+        expect(names).toEqual(['b', 'a']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('goes on in the background after a subscriber hung, up to a limit', async () => {
+      const names: string[] = [];
+      const stuck = new MockAdapter();
+      stuck.trackEvent = async (name) => {
+        names.push(name);
+        await new Promise(() => {});
+      };
+      vi.useFakeTimers();
+      try {
+        const queue = new EventQueue([stuck], {
+          batchSize: 1,
+          flushInterval: 10,
+        });
+        for (let i = 0; i < 150; i++) {
+          queue.enqueue({
+            name: `${i}`,
+            attributes: {},
+            timestamp: Date.now(),
+          });
+          await vi.advanceTimersByTimeAsync(1100);
+        }
+        // Each one that never ends is held for good, so not without end.
+        expect(names).toHaveLength(100);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('shuts every subscriber down though one of them hangs', async () => {
+      const stuck = new MockAdapter();
+      stuck.trackEvent = () => new Promise(() => {});
+      const shutdown = vi.fn(async () => {});
+      const batching = Object.assign(new MockAdapter(), {
+        name: 'batching',
+        shutdown,
+      });
+      const queue = new EventQueue([stuck, batching]);
+      queue.enqueue({ name: 'a', attributes: {}, timestamp: Date.now() });
+      void queue.shutdown();
+      await vi.waitFor(() => expect(shutdown).toHaveBeenCalled(), 1900);
+    });
+
+    it.each([1, 3])(
+      'delivers what comes after one whose subscriber hangs (batches of %i)',
+      async (batchSize) => {
+        const names: string[] = [];
+        const stuck = new MockAdapter();
+        stuck.trackEvent = async (name) => {
+          names.push(name);
+          // It answers to none, as a backend that is down does.
+          await new Promise(() => {});
+        };
+        const queue = new EventQueue([stuck], { batchSize });
+        for (const name of ['a', 'b', 'c'])
+          queue.enqueue({ name, attributes: {}, timestamp: Date.now() });
+        void queue.flush();
+        await vi.waitFor(() => expect(names).toEqual(['a', 'b', 'c']), 1900);
+      },
+    );
+
+    it('ends in time though one before it never does', async () => {
+      const stuck = new MockAdapter();
+      stuck.trackEvent = async (name) => {
+        if (name === 'stuck') await new Promise(() => {});
+      };
+      const queue = new EventQueue([stuck]);
+      queue.enqueue({ name: 'stuck', attributes: {}, timestamp: Date.now() });
+      void queue.flush();
+      queue.enqueue({ name: 'next', attributes: {}, timestamp: Date.now() });
+      await queue.flush();
+    }, 3000);
+
+    it('keeps the order when it is flushed during a shutdown', async () => {
+      const arrived: string[] = [];
+      const slow = new MockAdapter();
+      slow.trackEvent = async (name) => {
+        if (name === 'a')
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        arrived.push(name);
+      };
+      const ordered = new EventQueue([slow], { batchSize: 1 });
+      for (const name of ['a', 'b'])
+        ordered.enqueue({ name, attributes: {}, timestamp: Date.now() });
+      const shutdown = ordered.shutdown();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await Promise.all([shutdown, ordered.flush()]);
+      expect(arrived).toEqual(['a', 'b']);
+    });
+
+    it('keeps the order when the timer fires during a flush', async () => {
+      const arrived: string[] = [];
+      const slow = new MockAdapter();
+      slow.trackEvent = async (name) => {
+        if (name === 'first')
+          await new Promise((resolve) => setTimeout(resolve, 60));
+        arrived.push(name);
+      };
+      const timed = new EventQueue([slow], { batchSize: 1, flushInterval: 5 });
+      timed.enqueue({ name: 'first', attributes: {}, timestamp: Date.now() });
+      const flushed = timed.flush();
+      timed.enqueue({ name: 'second', attributes: {}, timestamp: Date.now() });
+      await flushed;
+      expect(arrived).toEqual(['first', 'second']);
     });
 
     it('should handle empty queue flush', async () => {

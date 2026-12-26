@@ -89,21 +89,37 @@ export interface InvocationError {
   attributes: Attributes;
 }
 
+/** Anything can be thrown, also what throws when it is read. */
+function unlessItThrows<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
 /** The span status message and `exception.*` attributes for a failed invocation. */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- a handler can throw anything
 export function invocationError(error: unknown): InvocationError {
+  const thrown = unlessItThrows(() =>
+    error instanceof Error ? error : undefined,
+  );
   const message = truncate(
-    error instanceof Error ? error.message : String(error),
+    unlessItThrows(() => (thrown ? String(thrown.message) : String(error))) ??
+      unlessItThrows(() => Object.prototype.toString.call(error)) ??
+      'unprintable',
   );
   const attributes: Attributes = {
-    'exception.type': error instanceof Error ? error.constructor.name : 'Error',
+    'exception.type': unlessItThrows(() => thrown?.constructor.name) ?? 'Error',
     'exception.message': message,
   };
-  if (error instanceof Error && error.stack) {
-    attributes['exception.stacktrace'] = error.stack.slice(
+  const stack = unlessItThrows(() => thrown?.stack);
+  // `Error.prepareStackTrace` can make it anything.
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the one check there is for it
+  if (typeof stack === 'string' && stack)
+    attributes['exception.stacktrace'] = stack.slice(
       0,
       MAX_ERROR_MESSAGE_LENGTH,
     );
-  }
   return { message, attributes };
 }

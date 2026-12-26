@@ -30,9 +30,11 @@ import {
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
 } from '@opentelemetry/semantic-conventions';
+import { keepMarkedSpans } from './keep-marked';
 import type { Sampler } from './sampling';
 import {
   AlwaysSampler,
+  NEVER_SAMPLES,
   samplingPresets,
   resolveSamplingPreset,
   AUTOTEL_SAMPLING_RATE,
@@ -1029,10 +1031,14 @@ export function init(cfg: AutotelConfig): void {
 
   // One sampler decides: the configured one, else OTEL_TRACES_SAMPLER, else
   // keep everything (as the tracing wrapper does when nothing was chosen).
-  const sampler: OtelSampler = autotelSampler
+  const chosen: OtelSampler = autotelSampler
     ? followLocalParent(toOtelSampler(autotelSampler))
     : (envConfig.otelSampler ??
       followLocalParent(toOtelSampler(new AlwaysSampler())));
+  const sampler =
+    autotelSampler && NEVER_SAMPLES in autotelSampler
+      ? chosen
+      : keepMarkedSpans(chosen);
 
   const onOtherApiCopy = instrumentationsOnOtherApiCopy(
     (finalInstrumentations ?? []).flat(),

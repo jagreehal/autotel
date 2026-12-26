@@ -173,6 +173,8 @@ export const handler = async (event: APIGatewayProxyEvent) => {
 };
 ```
 
+An invocation that times out runs no `finally`. `wrapHandler`, `traceLambda` and `tracingMiddleware` end and export its span 500 ms before the timeout, marked `lambda.near_timeout: true`: search for that attribute first.
+
 To confirm the fix, send N marked requests and count them in the backend, polling for index lag (Step 8). The fix is in when all N arrive.
 
 ## Step 4: Processor pipeline

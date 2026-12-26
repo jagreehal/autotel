@@ -37,8 +37,9 @@
  * `maxBufferedSpans` is exceeded, is decided on what it has if its root
  * ended, so a flood of clean traces is still sampled. Fail-open: one whose
  * root has not ended is exported as it stands.
- * `forceFlush()` leaves traces with running children pending; `shutdown()`
- * decides everything.
+ * `forceFlush()` exports the ended spans of a running trace only when one of
+ * them is marked to keep, and leaves other running traces pending;
+ * `shutdown()` decides everything.
  */
 
 import type {
@@ -56,6 +57,7 @@ import {
   AUTOTEL_SAMPLING_TAIL_KEEP,
   AUTOTEL_SAMPLING_TAIL_EVALUATED,
   type Sampler,
+  isForceKept,
 } from './sampling';
 
 export interface TailSamplingSpanProcessorOptions {
@@ -65,9 +67,10 @@ export interface TailSamplingSpanProcessorOptions {
    */
   sampler?: Sampler;
   /**
-   * Spans held across all undecided traces. Past this the oldest trace is
+   * Ended spans held across all undecided traces. Past this the oldest trace is
    * decided on what it has if its root ended, else exported as it stands
-   * (fail-open). Default 20,000.
+   * (fail-open). Open spans are held too, for `traceTimeoutMs` at most.
+   * Default 20,000.
    */
   maxBufferedSpans?: number;
   /**
@@ -82,6 +85,8 @@ interface PendingTrace {
   spans: ReadableSpan[];
   /** Spans started and not yet ended. */
   open: number;
+  /** Those spans by id. */
+  running: Map<string, ReadableSpan>;
   /**
    * Span id of the local root this trace is keyed on. Absent for spans no
    * `onStart` keyed, grouped by trace id with any local root as the root.
@@ -89,10 +94,16 @@ interface PendingTrace {
   rootId?: string;
   root?: ReadableSpan;
   deadline: number;
+  /** A flush found a span marked to keep, so the verdict is known. */
+  kept: boolean;
+  /** Ids of the spans a flush exported, and whether for a kept one's sake. */
+  released: Map<string, boolean>;
 }
 
 interface Verdict {
   keep: boolean;
+  /** Its root was filtered out: nothing in it is worth keeping. */
+  isNoise: boolean;
   /** Filtered span id → its parent, to re-parent spans that end later. */
   reparent: Map<string, SpanContext | undefined>;
 }
@@ -133,6 +144,22 @@ function warnIncompleteTrace(span: ReadableSpan): void {
 /** @internal */
 export function resetIncompleteTraceWarningForTesting(): void {
   warnedIncomplete = false;
+}
+
+/** `forceKeep()`, or a `trace()` wrapper's sampler, decided to keep it. */
+function isMarkedToKeep(span: ReadableSpan): boolean {
+  return (
+    // A span at its attribute limit has no room for the attribute.
+    isForceKept(span) || span.attributes[AUTOTEL_SAMPLING_TAIL_KEEP] === true
+  );
+}
+
+/** A long trace can fill the exporter's queue, which then drops the rest. */
+function markedFirst(spans: ReadableSpan[]): ReadableSpan[] {
+  return [
+    ...spans.filter((span) => isMarkedToKeep(span)),
+    ...spans.filter((span) => !isMarkedToKeep(span)),
+  ];
 }
 
 function isLocalRoot(span: ReadableSpan): boolean {
@@ -209,7 +236,10 @@ export class TailSamplingSpanProcessor implements SpanProcessor {
     const ids = this.spansOf.get(key);
     if (ids) ids.push(id);
     else this.spansOf.set(key, [id]);
-    if (!this.decided.has(key)) this.pendingTrace(key).open++;
+    if (this.decided.has(key)) return;
+    const trace = this.pendingTrace(key);
+    trace.open++;
+    trace.running.set(span.spanContext().spanId, span);
   }
 
   onEnd(span: ReadableSpan): void {
@@ -235,6 +265,7 @@ export class TailSamplingSpanProcessor implements SpanProcessor {
     this.buffered++;
     // A span started before this processor existed was never counted.
     trace.open = Math.max(0, trace.open - 1);
+    trace.running.delete(spanId);
     if (trace.rootId ? spanId === trace.rootId : isLocalRoot(span)) {
       trace.root = span;
     }
@@ -264,8 +295,11 @@ export class TailSamplingSpanProcessor implements SpanProcessor {
       trace = {
         spans: [],
         open: 0,
+        running: new Map(),
         rootId: key.includes(':') ? key.slice(key.indexOf(':') + 1) : undefined,
         deadline: Date.now() + this.traceTimeoutMs,
+        kept: false,
+        released: new Map(),
       };
       this.pending.set(key, trace);
       this.startSweeper();
@@ -296,13 +330,15 @@ export class TailSamplingSpanProcessor implements SpanProcessor {
     }
     const root = trace.root;
     // A filtered root says the request itself is noise: drop all of it.
+    const isNoise =
+      root !== undefined && reparent.has(root.spanContext().spanId);
     const keep =
       failOpen ??
       (root !== undefined &&
-        !reparent.has(root.spanContext().spanId) &&
-        this.keepTrace(root, trace.spans));
+        !isNoise &&
+        (trace.kept || this.keepTrace(root, trace.spans)));
 
-    this.decided.set(key, { keep, reparent });
+    this.decided.set(key, { keep, isNoise, reparent });
     if (this.decided.size > MAX_DECIDED_TRACES) {
       const evicted = this.decided.keys().next().value!;
       this.decided.delete(evicted);
@@ -310,11 +346,92 @@ export class TailSamplingSpanProcessor implements SpanProcessor {
       this.spansOf.delete(evicted);
     }
     if (!keep) return;
-    for (const span of trace.spans) {
+    for (const span of markedFirst(trace.spans)) {
       if (!reparent.has(span.spanContext().spanId)) {
         this.wrappedProcessor.onEnd(reparented(span, reparent));
       }
     }
+  }
+
+  /**
+   * Let go of the ended spans of a trace that is sure to be kept, and leave it
+   * pending for the rest. Behind a `spanFilter` a span waits for its running
+   * parent, which may yet be filtered and leave it pointing at nothing. Not so
+   * a span that is itself marked to keep, and what ended below it: the process
+   * may be about to die. Those name their parent as it is, so one the filter
+   * rejects at its end leaves its id behind; what it will say is not guessed.
+   */
+  private releaseKept(trace: PendingTrace): ReadableSpan[] {
+    const isMarked = [...trace.spans, ...trace.running.values()].some((span) =>
+      isMarkedToKeep(span),
+    );
+    if (!trace.kept && !isMarked) return [];
+    const idOf = (span: ReadableSpan) => span.spanContext().spanId;
+    // Noise as a whole: `decide()` drops it.
+    if (trace.root && this.filtered.has(idOf(trace.root))) return [];
+    trace.kept = true;
+
+    const ended = new Map(trace.spans.map((span) => [idOf(span), span]));
+    /** Whether a span, or one above it within `spans`, is what is looked for. */
+    const reaches = (
+      spans: Map<string, ReadableSpan>,
+      isIt: (span: ReadableSpan) => boolean,
+    ) => {
+      // A loop that remembers its answers: a trace can be thousands of spans deep.
+      const answers = new Map<string, boolean>();
+      return (span: ReadableSpan): boolean => {
+        const asked: string[] = [];
+        let answer = false;
+        let at: ReadableSpan | undefined = span;
+        while (at && !answer) {
+          const told = answers.get(idOf(at));
+          if (told !== undefined) {
+            answer = told;
+            break;
+          }
+          asked.push(idOf(at));
+          answer = isIt(at);
+          const parentId: string | undefined = at.parentSpanContext?.spanId;
+          at = parentId === undefined ? undefined : spans.get(parentId);
+        }
+        for (const id of asked) answers.set(id, answer);
+        return answer;
+      };
+    };
+    const isSettled = reaches(ended, (span) => {
+      const parent = span.parentSpanContext;
+      return (
+        !this.filtering ||
+        // Its parent, if it has one, is another provider's: never seen here.
+        idOf(span) === trace.rootId ||
+        !parent ||
+        parent.isRemote === true ||
+        trace.released.has(parent.spanId)
+      );
+    });
+    const isBelowKept = reaches(
+      new Map([...trace.running, ...ended]),
+      (span) =>
+        (ended.has(idOf(span)) && isMarkedToKeep(span)) ||
+        trace.released.get(span.parentSpanContext?.spanId ?? '') === true,
+    );
+    const reparent = new Map(
+      trace.spans
+        .filter((span) => this.filtered.has(idOf(span)))
+        .map((span) => [idOf(span), span.parentSpanContext]),
+    );
+    const leaving = trace.spans.filter(
+      (span) =>
+        !reparent.has(idOf(span)) && (isBelowKept(span) || isSettled(span)),
+    );
+    // Let go of them first: a processor may flush again from its `onEnd()`.
+    const sent = leaving.map(
+      (span) => [idOf(span), isBelowKept(span)] as const,
+    );
+    for (const [id, belowKept] of sent) trace.released.set(id, belowKept);
+    trace.spans = trace.spans.filter((span) => !trace.released.has(idOf(span)));
+    this.buffered -= leaving.length;
+    return leaving.map((span) => reparented(span, reparent));
   }
 
   private endLate(span: ReadableSpan, verdict: Verdict): void {
@@ -323,18 +440,20 @@ export class TailSamplingSpanProcessor implements SpanProcessor {
       verdict.reparent.set(spanId, span.parentSpanContext);
       return;
     }
+    // Marked since the trace timed out, such as a Lambda invocation that does.
+    if (!verdict.isNoise && isMarkedToKeep(span)) verdict.keep = true;
     if (verdict.keep) {
       this.wrappedProcessor.onEnd(reparented(span, verdict.reparent));
     }
   }
 
   private keepTrace(root: ReadableSpan, spans: ReadableSpan[]): boolean {
+    if (spans.some((span) => isMarkedToKeep(span))) return true;
     const verdicts = new Set(
       spans
         .filter((s) => s.attributes[AUTOTEL_SAMPLING_TAIL_EVALUATED] === true)
         .map((s) => s.attributes[AUTOTEL_SAMPLING_TAIL_KEEP]),
     );
-    if (verdicts.has(true)) return true;
 
     const failed = spans.find((s) => s.status.code === SpanStatusCode.ERROR);
     const rootDropped =
@@ -368,8 +487,14 @@ export class TailSamplingSpanProcessor implements SpanProcessor {
    * Flushes decided spans only. A trace still waiting on running children
    * stays pending: deciding it now would miss a late error or `forceKeep()`,
    * and the wrapper flushes on every root end under `forceFlushOnShutdown`.
+   * An ended span marked to keep settles its trace, whatever still runs, so
+   * what has ended leaves now: a Lambda about to time out has no later flush.
    */
   forceFlush(): Promise<void> {
+    const leaving = [...this.pending.values()].flatMap((trace) =>
+      this.releaseKept(trace),
+    );
+    for (const span of markedFirst(leaving)) this.wrappedProcessor.onEnd(span);
     return this.wrappedProcessor.forceFlush();
   }
 
@@ -400,6 +525,7 @@ function reparented(
     parent = reparent.get(parent.spanId);
   }
   // The span is read-only; shadow its parent rather than copy it.
+  // SAFETY: the copy inherits every member of the span it was created from.
   return Object.create(span, {
     parentSpanContext: { value: parent, enumerable: true },
   }) as ReadableSpan;
@@ -411,11 +537,13 @@ function reparented(
  * so a wrapper that keeps its inner processor in a `#private` field hides it.
  */
 export function findTailSamplingProcessors(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- searches whatever a caller wrapped the processor in; the instanceof check is the parse.
   value: unknown,
   depth = 0,
   seen = new Set<object>(),
 ): TailSamplingSpanProcessor[] {
   if (value instanceof TailSamplingSpanProcessor) return [value];
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- arrays are searched too, which asRecord() leaves out.
   if (depth > 4 || typeof value !== 'object' || value === null) return [];
   if (seen.has(value)) return [];
   seen.add(value);

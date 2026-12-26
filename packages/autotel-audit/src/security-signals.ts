@@ -1,3 +1,4 @@
+/* oxlint-disable anti-slop/no-runtime-typeof -- span attributes arrive as OpenTelemetry's AttributeValue union, which typeof narrows. */
 import {
   AUTOTEL_SAMPLING_TAIL_EVALUATED,
   AUTOTEL_SAMPLING_TAIL_KEEP,
@@ -560,7 +561,7 @@ export function createSecuritySignalProcessor(
       {
         name: 'llm.action_chain.suspicious',
         category: 'llm',
-        outcome: 'denied',
+        outcome: 'detected',
         severity: 'warning',
         reason: 'untrusted_then_destructive',
         targetType: 'trace',

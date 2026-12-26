@@ -62,6 +62,7 @@ describe('detectCrossAgentPattern', () => {
     ]);
     const events = crossAgentDetectionsToSecurityEvents(detections);
     expect(events[0]?.name).toBe('agent.shared_channel.detected');
+    expect(events[0]?.outcome).toBe('detected');
     expect(events[0]?.metadata.agentIds).toEqual(['a', 'b']);
   });
 });

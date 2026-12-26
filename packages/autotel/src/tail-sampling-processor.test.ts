@@ -7,7 +7,7 @@ import {
   TailSamplingSpanProcessor,
   resetIncompleteTraceWarningForTesting,
 } from './tail-sampling-processor';
-import { AdaptiveSampler } from './sampling';
+import { AdaptiveSampler, markForceKept } from './sampling';
 import {
   AUTOTEL_SAMPLING_TAIL_KEEP,
   AUTOTEL_SAMPLING_TAIL_EVALUATED,
@@ -21,7 +21,6 @@ import {
   ROOT_CONTEXT,
   SpanStatusCode,
   trace,
-  type Context,
   type Attributes,
 } from '@opentelemetry/api';
 import {
@@ -29,6 +28,11 @@ import {
   InMemorySpanExporter,
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace';
+import {
+  emptyContext,
+  readableSpanDouble,
+  sdkSpanDouble,
+} from './testing/doubles';
 import { FilteringSpanProcessor } from './filtering-span-processor';
 
 // Mock span processor
@@ -77,7 +81,7 @@ function createMockSpan(
 ): ReadableSpan {
   const spanId = `span${++nextId}`;
   const traceId = options.traceId ?? `trace${nextId}`;
-  return {
+  return readableSpanDouble({
     attributes,
     name: 'test-span',
     spanContext: () => ({ traceId, spanId, traceFlags: 1 }),
@@ -94,22 +98,20 @@ function createMockSpan(
     },
     duration: [0, (options.durationMs ?? 10) * 1e6],
     links: [],
-  } as unknown as ReadableSpan;
+  });
 }
 
 describe('TailSamplingSpanProcessor', () => {
   it('forwards spans as they end when nothing needs the whole trace', () => {
-    const processor = new TailSamplingSpanProcessor(new MockSpanProcessor());
-    const inner = (
-      processor as unknown as { wrappedProcessor: MockSpanProcessor }
-    ).wrappedProcessor;
+    const inner = new MockSpanProcessor();
+    const processor = new TailSamplingSpanProcessor(inner);
     const root = createMockSpan({}, { traceId: 'live' });
     const work = createMockSpan(
       {},
       { traceId: 'live', parentSpanId: root.spanContext().spanId },
     );
-    processor.onStart(root as unknown as Span, {} as Context);
-    processor.onStart(work as unknown as Span, {} as Context);
+    processor.onStart(sdkSpanDouble(root), emptyContext());
+    processor.onStart(sdkSpanDouble(work), emptyContext());
     processor.onEnd(work);
     expect(inner.endedSpans).toEqual([work]);
   });
@@ -124,8 +126,8 @@ describe('TailSamplingSpanProcessor', () => {
 
   describe('Span forwarding', () => {
     it('should forward span to wrapped processor on onStart', () => {
-      const mockSpan = createMockSpan({}) as unknown as Span;
-      const mockContext = {} as Context;
+      const mockSpan = sdkSpanDouble(createMockSpan({}));
+      const mockContext = emptyContext();
 
       tailSamplingProcessor.onStart(mockSpan, mockContext);
 
@@ -447,14 +449,14 @@ describe('TailSamplingSpanProcessor', () => {
 
     // onStart reads the span's context and its parent from the context.
     const start = (
-      processor: TailSamplingSpanProcessor,
+      processor: SpanProcessor,
       span: ReadableSpan,
       parent?: ReadableSpan,
     ) =>
       processor.onStart(
-        span as unknown as Span,
+        sdkSpanDouble(span),
         parent
-          ? trace.setSpan(ROOT_CONTEXT, parent as unknown as Span)
+          ? trace.setSpan(ROOT_CONTEXT, sdkSpanDouble(parent))
           : ROOT_CONTEXT,
       );
     const childOf = (
@@ -516,6 +518,319 @@ describe('TailSamplingSpanProcessor', () => {
       expect(mockProcessor.endedSpans).toEqual([root, late]);
     });
 
+    it('releases a kept root on forceFlush, and what ends later follows', async () => {
+      const processor = new TailSamplingSpanProcessor(mockProcessor, {
+        sampler: new AdaptiveSampler({ baselineSampleRate: 0 }),
+      });
+      const root = createMockSpan(
+        {
+          [AUTOTEL_SAMPLING_TAIL_EVALUATED]: true,
+          [AUTOTEL_SAMPLING_TAIL_KEEP]: true,
+        },
+        { traceId: 'kept' },
+      );
+      const late = childOf(root);
+      start(processor, root);
+      start(processor, late, root);
+      processor.onEnd(root);
+      expect(mockProcessor.endedSpans).toHaveLength(0);
+
+      await processor.forceFlush();
+      expect(mockProcessor.endedSpans).toEqual([root]);
+      processor.onEnd(late);
+      expect(mockProcessor.endedSpans).toEqual([root, late]);
+    });
+
+    const kept = {
+      [AUTOTEL_SAMPLING_TAIL_EVALUATED]: true,
+      [AUTOTEL_SAMPLING_TAIL_KEEP]: true,
+    };
+
+    it('releases a kept span on forceFlush while its local parent runs', async () => {
+      const processor = new TailSamplingSpanProcessor(mockProcessor, {
+        sampler: new AdaptiveSampler({ baselineSampleRate: 0 }),
+      });
+      const outer = createMockSpan({}, { traceId: 'nested' });
+      const invocation = childOf(outer, kept);
+      start(processor, outer);
+      start(processor, invocation, outer);
+      processor.onEnd(invocation);
+
+      await processor.forceFlush();
+      expect(mockProcessor.endedSpans).toEqual([invocation]);
+      await processor.forceFlush();
+      processor.onEnd(outer);
+      expect(mockProcessor.endedSpans).toEqual([invocation, outer]);
+    });
+
+    it('holds a span back while the filter may still drop its parent', async () => {
+      const inner = new TailSamplingSpanProcessor(mockProcessor);
+      const processor = new FilteringSpanProcessor(inner, {
+        filter: (span) => span.attributes['noise'] !== true,
+      });
+      const root = createMockSpan({}, { traceId: 'filtered' });
+      const failed = childOf(root, kept);
+      const noise = childOf(root);
+      const query = childOf(noise);
+      start(processor, root);
+      start(processor, failed, root);
+      start(processor, noise, root);
+      start(processor, query, noise);
+      processor.onEnd(query);
+      processor.onEnd(failed);
+
+      await processor.forceFlush();
+      expect(mockProcessor.endedSpans).toEqual([failed]);
+      Object.assign(noise.attributes, { noise: true });
+      processor.onEnd(noise);
+      processor.onEnd(root);
+      const sent = mockProcessor.endedSpans.find(
+        (span) => span.spanContext().spanId === query.spanContext().spanId,
+      );
+      expect(mockProcessor.endedSpans).toHaveLength(3);
+      expect(sent?.parentSpanContext?.spanId).toBe(root.spanContext().spanId);
+    });
+
+    it.each([true, false])(
+      'flushes a trace thousands of spans deep (root ended: %s)',
+      async (rootEnds) => {
+        const inner = new TailSamplingSpanProcessor(mockProcessor);
+        const processor = new FilteringSpanProcessor(inner, {
+          filter: () => true,
+        });
+        const root = createMockSpan({}, { traceId: 'deep' });
+        const spans = [root];
+        for (let depth = 0; depth < 15_000; depth++)
+          spans.push(childOf(spans.at(-1)!, depth === 0 ? kept : {}));
+        for (const [at, span] of spans.entries())
+          start(processor, span, spans[at - 1]);
+        // One child of the leaf stays open, so the trace stays pending.
+        start(processor, childOf(spans.at(-1)!), spans.at(-1));
+        // Leaf first, as nested work ends.
+        for (let at = spans.length - 1; at >= (rootEnds ? 0 : 1); at--)
+          processor.onEnd(spans[at]!);
+        await processor.forceFlush();
+        expect(mockProcessor.endedSpans).toHaveLength(
+          rootEnds ? spans.length : spans.length - 1,
+        );
+      },
+    );
+
+    it('exports a span once when its processor flushes from onEnd()', async () => {
+      const ended: ReadableSpan[] = [];
+      const processor = new TailSamplingSpanProcessor(
+        {
+          onStart() {},
+          onEnd(span) {
+            ended.push(span);
+            if (ended.length < 5) void processor.forceFlush();
+          },
+          forceFlush: async () => {},
+          shutdown: async () => {},
+        },
+        { sampler: new AdaptiveSampler({ baselineSampleRate: 0 }) },
+      );
+      const root = createMockSpan(kept, { traceId: 'reentrant' });
+      start(processor, root);
+      start(processor, childOf(root), root);
+      processor.onEnd(root);
+      await processor.forceFlush();
+      expect(ended).toEqual([root]);
+    });
+
+    it('releases a kept span under a running parent behind a filter', async () => {
+      const inner = new TailSamplingSpanProcessor(mockProcessor);
+      const processor = new FilteringSpanProcessor(inner, {
+        filter: (span) => span.attributes['noise'] !== true,
+      });
+      const outer = createMockSpan({}, { traceId: 'behind-filter' });
+      const noise = childOf(outer, { noise: true });
+      const invocation = childOf(noise, kept);
+      const query = childOf(invocation);
+      const sibling = childOf(noise);
+      start(processor, outer);
+      start(processor, noise, outer);
+      start(processor, invocation, noise);
+      start(processor, query, invocation);
+      start(processor, sibling, noise);
+      processor.onEnd(query);
+      processor.onEnd(sibling);
+      processor.onEnd(invocation);
+
+      await processor.forceFlush();
+      // Not the sibling: nobody asked to keep it, so it can wait.
+      expect(
+        mockProcessor.endedSpans.map((span) => span.spanContext().spanId),
+      ).toEqual([invocation.spanContext().spanId, query.spanContext().spanId]);
+      // Its parent as it is: the filter has the last word only when that ends.
+      expect(mockProcessor.endedSpans[0]?.parentSpanContext?.spanId).toBe(
+        noise.spanContext().spanId,
+      );
+    });
+
+    it('releases what ended below a running child of a kept span', async () => {
+      const inner = new TailSamplingSpanProcessor(mockProcessor);
+      const processor = new FilteringSpanProcessor(inner, {
+        filter: (span) => span.attributes['noise'] !== true,
+      });
+      const outer = createMockSpan({}, { traceId: 'below-rejected' });
+      const invocation = childOf(outer, kept);
+      const noise = childOf(invocation, { noise: true });
+      const query = childOf(noise);
+      start(processor, outer);
+      start(processor, invocation, outer);
+      start(processor, noise, invocation);
+      start(processor, query, noise);
+      processor.onEnd(query);
+      processor.onEnd(invocation);
+
+      await processor.forceFlush();
+      const parents = new Map(
+        mockProcessor.endedSpans.map((span) => [
+          span.spanContext().spanId,
+          span.parentSpanContext?.spanId,
+        ]),
+      );
+      expect(parents.get(query.spanContext().spanId)).toBe(
+        noise.spanContext().spanId,
+      );
+    });
+
+    it('releases what ends below a kept span after that was released', async () => {
+      const inner = new TailSamplingSpanProcessor(mockProcessor);
+      const processor = new FilteringSpanProcessor(inner, {
+        filter: () => true,
+      });
+      const outer = createMockSpan({}, { traceId: 'ends-after' });
+      const invocation = childOf(outer, kept);
+      const running = childOf(invocation);
+      const query = childOf(running);
+      start(processor, outer);
+      start(processor, invocation, outer);
+      start(processor, running, invocation);
+      start(processor, query, running);
+      processor.onEnd(invocation);
+      await processor.forceFlush();
+      processor.onEnd(query);
+      await processor.forceFlush();
+      expect(mockProcessor.endedSpans).toEqual([invocation, query]);
+    });
+
+    it.each(['on a flush', 'when the trace ends'])(
+      'keeps %s what forceKeep() marked without room for an attribute',
+      async (when) => {
+        const processor = new TailSamplingSpanProcessor(mockProcessor, {
+          sampler: new AdaptiveSampler({ baselineSampleRate: 0 }),
+        });
+        const root = createMockSpan({}, { traceId: 'full' });
+        const running = childOf(root);
+        markForceKept(root);
+        start(processor, root);
+        start(processor, running, root);
+        if (when === 'on a flush') {
+          processor.onEnd(root);
+          await processor.forceFlush();
+          expect(mockProcessor.endedSpans).toEqual([root]);
+        } else {
+          processor.onEnd(running);
+          processor.onEnd(root);
+          expect(mockProcessor.endedSpans).toEqual([root, running]);
+        }
+      },
+    );
+
+    it.each([false, true])(
+      'exports what ended below a marked span that is still open (filter: %s)',
+      async (isFiltering) => {
+        const processor = new TailSamplingSpanProcessor(mockProcessor, {
+          sampler: new AdaptiveSampler({ baselineSampleRate: 0 }),
+        });
+        if (isFiltering) processor.enableFiltering();
+        const root = createMockSpan({}, { traceId: 'marked-open' });
+        const child = childOf(root);
+        start(processor, root);
+        start(processor, child, root);
+        processor.onEnd(child);
+        await processor.forceFlush();
+        expect(mockProcessor.endedSpans).toHaveLength(0);
+        markForceKept(root);
+        await processor.forceFlush();
+        // A filter may still reject the root, and with it all of the trace.
+        expect(mockProcessor.endedSpans).toHaveLength(isFiltering ? 0 : 1);
+        processor.onEnd(root);
+        expect(mockProcessor.endedSpans).toHaveLength(2);
+      },
+    );
+
+    it('knows a span forceKeep() marked behind a wrapper of it', async () => {
+      const processor = new TailSamplingSpanProcessor(mockProcessor, {
+        sampler: new AdaptiveSampler({ baselineSampleRate: 0 }),
+      });
+      const root = createMockSpan({}, { traceId: 'wrapped' });
+      const context = root.spanContext();
+      Object.assign(root, { spanContext: () => context });
+      start(processor, root);
+      start(processor, childOf(root), root);
+      markForceKept(root);
+      // As the attribute redactor hands on.
+      processor.onEnd(new Proxy(root, {}));
+      await processor.forceFlush();
+      expect(mockProcessor.endedSpans).toHaveLength(1);
+    });
+
+    it('keeps the parent of a span whose parent the filter wants later', async () => {
+      const inner = new TailSamplingSpanProcessor(mockProcessor);
+      const processor = new FilteringSpanProcessor(inner, {
+        filter: (span) => span.status.code === SpanStatusCode.ERROR,
+      });
+      const root = createMockSpan({}, { traceId: 'fails-later' });
+      const middle = childOf(root);
+      const failed = childOf(middle, kept);
+      Object.assign(failed, { status: { code: SpanStatusCode.ERROR } });
+      start(processor, root);
+      start(processor, middle, root);
+      start(processor, failed, middle);
+      processor.onEnd(failed);
+      await processor.forceFlush();
+      expect(mockProcessor.endedSpans[0]?.parentSpanContext?.spanId).toBe(
+        middle.spanContext().spanId,
+      );
+    });
+
+    it('does not wait for a parent from another provider', async () => {
+      const inner = new TailSamplingSpanProcessor(mockProcessor);
+      const processor = new FilteringSpanProcessor(inner, {
+        filter: () => true,
+      });
+      const foreign = createMockSpan({}, { traceId: 'foreign' });
+      const root = childOf(foreign, kept);
+      const open = childOf(root);
+      start(processor, root, foreign);
+      start(processor, open, root);
+      processor.onEnd(root);
+      await processor.forceFlush();
+      expect(mockProcessor.endedSpans).toEqual([root]);
+    });
+
+    it('exports only what was marked below a root the filter then drops', async () => {
+      const inner = new TailSamplingSpanProcessor(mockProcessor);
+      const processor = new FilteringSpanProcessor(inner, {
+        filter: (span) => span.attributes['noise'] !== true,
+      });
+      const root = createMockSpan({ noise: true }, { traceId: 'dropped' });
+      const failed = childOf(root, kept);
+      const sibling = childOf(root);
+      start(processor, root);
+      start(processor, failed, root);
+      start(processor, sibling, root);
+      processor.onEnd(sibling);
+      processor.onEnd(failed);
+      await processor.forceFlush();
+      processor.onEnd(root);
+      await processor.forceFlush();
+      expect(mockProcessor.endedSpans).toEqual([failed]);
+    });
+
     it('decides everything on shutdown', async () => {
       const processor = new TailSamplingSpanProcessor(mockProcessor, {
         sampler: new AdaptiveSampler({ baselineSampleRate: 0 }),
@@ -574,6 +889,73 @@ describe('TailSamplingSpanProcessor', () => {
       expect(mockProcessor.endedSpans).toEqual([orphan]);
       void processor.shutdown();
     });
+
+    it('releases a marked span before those of an earlier trace', async () => {
+      const processor = new TailSamplingSpanProcessor(mockProcessor, {
+        sampler: new AdaptiveSampler({ baselineSampleRate: 0 }),
+      });
+      const outer = createMockSpan({}, { traceId: 'earlier' });
+      const child = childOf(outer);
+      const invocation = createMockSpan({}, { traceId: 'later' });
+      markForceKept(outer);
+      markForceKept(invocation);
+      start(processor, outer);
+      start(processor, child, outer);
+      start(processor, invocation);
+      start(processor, childOf(invocation), invocation);
+      processor.onEnd(child);
+      processor.onEnd(invocation);
+      await processor.forceFlush();
+      expect(mockProcessor.endedSpans).toEqual([invocation, child]);
+      void processor.shutdown();
+    });
+
+    it('releases a marked span before the others, which may fill the queue', async () => {
+      const processor = new TailSamplingSpanProcessor(mockProcessor, {
+        sampler: new AdaptiveSampler({ baselineSampleRate: 0 }),
+      });
+      const root = createMockSpan({}, { traceId: 'first' });
+      const child = childOf(root);
+      start(processor, root);
+      start(processor, child, root);
+      start(processor, childOf(root), root);
+      processor.onEnd(child);
+      markForceKept(root);
+      processor.onEnd(root);
+      await processor.forceFlush();
+      expect(mockProcessor.endedSpans).toEqual([root, child]);
+      void processor.shutdown();
+    });
+
+    it.each([
+      [false, 2],
+      [true, 0],
+    ])(
+      'exports a span marked to keep after the timeout, root filtered: %s',
+      (isFiltered, exported) => {
+        const processor = new TailSamplingSpanProcessor(mockProcessor, {
+          sampler: new AdaptiveSampler({ baselineSampleRate: 0 }),
+          traceTimeoutMs: 1000,
+        });
+        processor.enableFiltering();
+        const root = createMockSpan({}, { traceId: 'swept' });
+        const late = childOf(root);
+        const after = childOf(root);
+        start(processor, root);
+        start(processor, late, root);
+        start(processor, after, root);
+        if (isFiltered) processor.markFiltered(root.spanContext().spanId);
+        processor.onEnd(root);
+        processor.sweep(Date.now() + 1001);
+        markForceKept(late);
+        processor.onEnd(late);
+        processor.onEnd(after);
+        expect(mockProcessor.endedSpans).toEqual(
+          [late, after].slice(0, exported),
+        );
+        void processor.shutdown();
+      },
+    );
 
     it('re-parents a child that ends after its filtered parent and the decision', () => {
       const processor = new TailSamplingSpanProcessor(mockProcessor);

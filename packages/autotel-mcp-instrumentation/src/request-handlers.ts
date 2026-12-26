@@ -3,7 +3,8 @@
  * Tracing for handlers set on the SDK's request-handler map, shared by the
  * low-level `Server` path and the MCP Events handlers.
  */
-import { asString, isFunction, readProperty } from './values.js';
+import { context, createContextKey } from '@opentelemetry/api';
+import { asRecord, asString, isFunction, readProperty } from './values.js';
 
 export type RequestHandler = (request: unknown, extra: unknown) => unknown;
 
@@ -101,4 +102,50 @@ export function patchRequestHandlers(
       if (map.get(method) !== before.get(method)) wrap(method);
     return result;
   };
+}
+
+const REQUESTED = createContextKey('autotel-mcp-instrumentation.requested');
+
+/** The same by the request's own context, for an app without a context manager. */
+const requestedWith = new WeakMap<WeakKey, string | undefined>();
+
+/**
+ * The name, or a resource's URI, that the request now being served asked for.
+ * `args` are those the SDK called the handler with.
+ */
+export function requestedName(args: unknown[]): string | undefined {
+  const asked = asString(context.active().getValue(REQUESTED));
+  const extra = asRecord(args.at(-1));
+  return asked ?? (extra && requestedWith.get(extra));
+}
+
+/** As the SDKs write a URI before they look it up. */
+function normalizedUri(uri: unknown): string | undefined {
+  const text = asString(uri);
+  return text !== undefined && URL.canParse(text) ? new URL(text).href : text;
+}
+
+const REQUESTED_TABLE = {};
+
+/**
+ * Note what each request asks for. A handler is not told, and an McpServer can
+ * serve one registration under two names (v1, after two renames).
+ */
+export function noteRequestedNames(server: unknown): void {
+  patchRequestHandlers(
+    handlerOwner(server),
+    REQUESTED_TABLE,
+    [...LOW_LEVEL.keys()],
+    (method, raw) => (request, extra) => {
+      const params = readProperty(request, 'params');
+      const name =
+        method === 'resources/read'
+          ? normalizedUri(readProperty(params, 'uri'))
+          : readProperty(params, 'name');
+      const holder = asRecord(extra);
+      if (holder) requestedWith.set(holder, asString(name));
+      const asked = context.active().setValue(REQUESTED, name);
+      return context.with(asked, () => raw(request, extra));
+    },
+  );
 }

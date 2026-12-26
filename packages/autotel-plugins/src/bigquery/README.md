@@ -84,6 +84,9 @@ call returns immediately, so its `QUERY_STREAM` span stays open and closes when
 the stream emits `end`, `error`, or `close` — the span duration is the read, and
 `gcp.bigquery.rows.returned` records how much came back.
 
+A stream closed before its end, by a reader that stopped early, has no status:
+neither `OK` nor an error.
+
 A stream that is created and never drained leaves its span open until the
 process exits.
 
@@ -374,24 +377,19 @@ If spans aren't appearing:
 
 Compared to the [nodejs-bigquery](https://github.com/googleapis/nodejs-bigquery) client, the following operations are **not** currently instrumented:
 
-| API          | Method                                     | Notes                                                                   |
-| ------------ | ------------------------------------------ | ----------------------------------------------------------------------- |
-| **BigQuery** | `createDataset(id, options)`               | Create dataset at client level (we only instrument `dataset.create()`). |
-| **BigQuery** | `getDatasets` / `getDatasetsStream`        | List datasets.                                                          |
-| **BigQuery** | `getJobs` / `getJobsStream`                | List jobs.                                                              |
-| **BigQuery** | `createQueryStream`                        | Streaming query (stream creation).                                      |
-| **BigQuery** | `createJob`                                | Generic job creation (low-level; query/load/copy/extract use it).       |
-| **Job**      | `get` (getMetadata)                        | Get job metadata.                                                       |
-| **Job**      | `delete`                                   | Delete job.                                                             |
-| **Job**      | `cancel`                                   | Cancel job.                                                             |
-| **Table**    | `createCopyFromJob`                        | Copy from source table(s) (we instrument `createCopyJob` only).         |
-| **Table**    | `createReadStream`                         | Streaming read.                                                         |
-| **Table**    | `createWriteStream` / `createInsertStream` | Streaming insert.                                                       |
-| **Dataset**  | `getTables` / `getTablesStream`            | List tables.                                                            |
-| **Dataset**  | `getModels` / `getModelsStream`            | List models (optional via `instrumentBqmlOps`).                         |
-| **Dataset**  | `createRoutine` / routine ops              | Routines (optional via `instrumentRoutineOps`).                         |
-
-Adding instrumentation for **BigQuery.createDataset** (when `instrumentAdminOps` is true) is recommended so that `bigquery.createDataset('id')` is traced like `dataset.create()`.
+| API          | Method                                     | Notes                                                           |
+| ------------ | ------------------------------------------ | --------------------------------------------------------------- |
+| **BigQuery** | `getDatasets` / `getDatasetsStream`        | List datasets.                                                  |
+| **BigQuery** | `getJobs` / `getJobsStream`                | List jobs.                                                      |
+| **Job**      | `get` (getMetadata)                        | Get job metadata.                                               |
+| **Job**      | `delete`                                   | Delete job.                                                     |
+| **Job**      | `cancel`                                   | Cancel job.                                                     |
+| **Table**    | `createCopyFromJob`                        | Copy from source table(s) (we instrument `createCopyJob` only). |
+| **Table**    | `createReadStream`                         | Streaming read.                                                 |
+| **Table**    | `createWriteStream` / `createInsertStream` | Streaming insert.                                               |
+| **Dataset**  | `getTables` / `getTablesStream`            | List tables.                                                    |
+| **Dataset**  | `getModels` / `getModelsStream`            | List models (optional via `instrumentBqmlOps`).                 |
+| **Dataset**  | `createRoutine` / routine ops              | Routines (optional via `instrumentRoutineOps`).                 |
 
 ## Testing
 

@@ -51,6 +51,43 @@ export const handler = wrapHandler(async (event, context) => {
 });
 ```
 
+### Timeouts
+
+A handler still running 500 ms before the Lambda timeout has its span ended as an
+error (`lambda.near_timeout: true`, `error.type: timeout`) and exported. The
+handler carries on and can still return its result.
+
+- `timeoutMargin` sets the margin in milliseconds; `false` turns it off. An
+  invocation that starts with less than twice the margin left uses half of what is left.
+- The timeout export runs with `flush: false` too.
+- An invocation that a head sampler dropped gets its span at that point, without
+  child spans. `NeverSampler` and `always_off` stay off.
+- Child spans still open at that point are not part of the export.
+- Lambda gives no warning before an out-of-memory kill, and a blocked event loop
+  runs no timer, so neither produces a near-timeout span.
+
+### API or queue?
+
+The wrapper delivers telemetry before it returns, so a slow event subscriber adds
+to the invocation's duration. Choose by who is waiting. `tracingMiddleware` always
+caps the wait at about 2 seconds; for `wrapHandler` and `traceLambda` you decide:
+
+| Workload                   | Setting                     | Behaviour                                                  |
+| -------------------------- | --------------------------- | ---------------------------------------------------------- |
+| Queues, streams, schedules | default                     | Waits for events to be delivered, up to the timeout margin |
+| APIs with a caller waiting | `flushOnRootSpanEnd: false` | Waits about 2 seconds at most, then returns                |
+
+```typescript
+init({
+  service: 'orders-api',
+  flushOnRootSpanEnd: false,
+});
+```
+
+With the cap, events still queued stay in memory and go out during the next
+invocation of the same instance. If Lambda retires the instance first, they are
+not sent.
+
 ### Trace Context From the Payload
 
 `extractTraceContext` reads API Gateway headers (in any case), SQS/SNS message attributes, the SNS notification SQS delivers as the body when raw message delivery is off, EventBridge `detail._traceContext`, and X-Ray from `X-Amzn-Trace-Id` or SQS's `AWSTraceHeader` by default. W3C context wins over X-Ray. When the caller's W3C context travels in the payload, such as MCP's `params._meta`, pass a function that returns the carrier. Return `undefined` to fall back to the built-in extraction. Baggage flows into the invocation and downstream calls.

@@ -44,8 +44,12 @@ export type SecurityEventCategory =
   | 'supply_chain'
   | 'llm';
 
+/**
+ * `denied` and `blocked` say something was stopped. A signal that only observed
+ * it is `detected`.
+ */
 export type SecurityOutcome =
-  'success' | 'failure' | 'denied' | 'blocked' | 'error';
+  'success' | 'failure' | 'denied' | 'blocked' | 'detected' | 'error';
 
 /**
  * Well-known security event names. Free-form names are allowed —

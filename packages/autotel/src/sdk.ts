@@ -71,6 +71,7 @@ import {
 import { MeterProvider, type IMetricReader } from '@opentelemetry/sdk-metrics';
 import { TracerProvider, type SpanProcessor } from '@opentelemetry/sdk-trace';
 import { spanLimitsFromEnv } from './env-config';
+import { flushInTurn } from './tracer-provider';
 import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
 
 /**
@@ -102,15 +103,15 @@ export interface AutotelSdkLike {
   getTracerProvider?(): TracerProvider | undefined;
 }
 
-const DIAG_LEVELS: Record<string, DiagLogLevel> = {
-  ALL: DiagLogLevel.ALL,
-  VERBOSE: DiagLogLevel.VERBOSE,
-  DEBUG: DiagLogLevel.DEBUG,
-  INFO: DiagLogLevel.INFO,
-  WARN: DiagLogLevel.WARN,
-  ERROR: DiagLogLevel.ERROR,
-  NONE: DiagLogLevel.NONE,
-};
+const DIAG_LEVELS = new Map([
+  ['ALL', DiagLogLevel.ALL],
+  ['VERBOSE', DiagLogLevel.VERBOSE],
+  ['DEBUG', DiagLogLevel.DEBUG],
+  ['INFO', DiagLogLevel.INFO],
+  ['WARN', DiagLogLevel.WARN],
+  ['ERROR', DiagLogLevel.ERROR],
+  ['NONE', DiagLogLevel.NONE],
+]);
 
 function envFlag(name: string): boolean {
   return (process.env[name] ?? '').trim().toLowerCase() === 'true';
@@ -227,8 +228,9 @@ export class AutotelSdk implements AutotelSdkLike {
     this.disabled = envFlag('OTEL_SDK_DISABLED');
 
     const level = process.env.OTEL_LOG_LEVEL?.trim().toUpperCase();
-    if (level && DIAG_LEVELS[level] !== undefined) {
-      diag.setLogger(new DiagConsoleLogger(), { logLevel: DIAG_LEVELS[level] });
+    const logLevel = level ? DIAG_LEVELS.get(level) : undefined;
+    if (logLevel !== undefined) {
+      diag.setLogger(new DiagConsoleLogger(), { logLevel });
     }
   }
 
@@ -328,9 +330,9 @@ export class AutotelSdk implements AutotelSdkLike {
     // detection (SimpleSpanProcessor only awaits them in forceFlush()).
     // A failed export must not skip the shutdown that releases the exporters.
     await Promise.allSettled([
-      this.tracerProvider?.forceFlush(),
-      this.loggerProvider?.forceFlush(),
-      this.meterProvider?.forceFlush(),
+      flushInTurn(this.tracerProvider),
+      flushInTurn(this.loggerProvider),
+      flushInTurn(this.meterProvider),
     ]);
     await Promise.all([
       this.tracerProvider?.shutdown(),

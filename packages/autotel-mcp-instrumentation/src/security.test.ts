@@ -1,3 +1,4 @@
+import type { Attributes } from '@opentelemetry/api';
 import { describe, it, expect, vi } from 'vitest';
 import {
   applyManifestAssessment,
@@ -15,12 +16,14 @@ import {
 } from './security';
 import { MCP_SEMCONV, MCP_SECURITY_EVENT } from './semantic-conventions';
 
-function makeSink(): SecuritySink & {
-  attrs: Record<string, unknown>;
-  events: Array<{ name: string; attrs?: Record<string, unknown> }>;
-} {
-  const attrs: Record<string, unknown> = {};
-  const events: Array<{ name: string; attrs?: Record<string, unknown> }> = [];
+interface RecordedEvent {
+  name: string;
+  attrs?: Attributes;
+}
+
+function makeSink() {
+  const attrs: Attributes = {};
+  const events: RecordedEvent[] = [];
   return {
     attrs,
     events,
@@ -31,9 +34,9 @@ function makeSink(): SecuritySink & {
       Object.assign(attrs, next);
     },
     track(name, eventAttrs) {
-      events.push({ name, attrs: eventAttrs as Record<string, unknown> });
+      events.push({ name, attrs: eventAttrs });
     },
-  };
+  } satisfies SecuritySink & { attrs: Attributes; events: RecordedEvent[] };
 }
 
 describe('applyToolAnnotations', () => {
@@ -77,9 +80,9 @@ describe('safeStringify', () => {
   });
 
   it('tolerates circular references', () => {
-    const obj: Record<string, unknown> = {};
-    obj.self = obj;
-    expect(safeStringify(obj)).toBe('[Circular or non-serializable]');
+    const items: unknown[] = [];
+    items.push(items);
+    expect(safeStringify(items)).toBe('[Circular or non-serializable]');
   });
 });
 
@@ -362,9 +365,8 @@ describe('spotlight', () => {
   // Workers / edge runtimes have no `Buffer` — the helper must fall back to
   // `btoa` + `TextEncoder`. Simulate that environment.
   it('base64 works on edge runtimes (no Buffer, btoa fallback)', () => {
-    const original = (globalThis as { Buffer?: unknown }).Buffer;
+    vi.stubGlobal('Buffer', undefined);
     try {
-      delete (globalThis as { Buffer?: unknown }).Buffer;
       const wrapped = spotlight('café ☕', { method: 'base64' });
       const encoded = wrapped
         .replace('[BASE64_UNTRUSTED]', '')
@@ -374,7 +376,28 @@ describe('spotlight', () => {
       const bytes = Uint8Array.from(binary, (c) => c.codePointAt(0) ?? 0);
       expect(new TextDecoder().decode(bytes)).toBe('café ☕');
     } finally {
-      (globalThis as { Buffer?: unknown }).Buffer = original;
+      vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('bridged security events', () => {
+  it('says detected, never blocked: this package lets every call through', async () => {
+    const bridge = vi.fn();
+    const malicious = { verdict: 'malicious', score: 1 } as const;
+    enforceOutputBudget(makeSink(), 2000, 1500, {}, { bridge });
+    applyManifestAssessment(makeSink(), { verdict: malicious }, {}, { bridge });
+    await runClassifier(
+      makeSink(),
+      () => malicious,
+      { source: 'result', type: 'tool', name: 't', text: 'x', value: 'x' },
+      { bridge },
+    );
+
+    expect(bridge.mock.calls.map(([event]) => event.outcome)).toEqual([
+      'detected',
+      'detected',
+      'detected',
+    ]);
   });
 });

@@ -1,3 +1,4 @@
+import { DEFINITION_FIELDS } from './manifest-digest.js';
 import { context, SpanStatusCode } from '@opentelemetry/api';
 import { withTracing, SpanKind, type TraceContext } from '#runtime';
 import { serverParentContext } from './context';
@@ -25,17 +26,26 @@ import { recordCall, trackRequest, trackRequests } from './analytics';
 import { currentCall } from './call-event';
 import { recordServerOperationDuration } from './metrics';
 import {
+  type CurrentRegistration,
+  type LiveRegistration,
+  definitionNow,
+  followUpdates,
+  hasGetter,
+  manifestAssessmentOf,
+  ownDefinition,
+  registryKey,
+  unlessItThrows,
+  wrapOnce,
+} from './registration.js';
+import {
+  type McpToolAnnotations,
   applyManifestAssessment,
   applyToolAnnotations,
-  assessManifest,
   enforceOutputBudget,
-  extractManifestTextSurface,
   recordPayloadSize,
   runClassifier,
   safeStringify,
-  type ManifestAssessment,
-  type McpToolAnnotations,
-} from './security';
+} from './security.js';
 import { errorType, isCallerError, rpcStatusCode } from './error-name.js';
 import { traceEventsHandlers } from './events';
 import {
@@ -47,7 +57,9 @@ import {
 } from './tasks-skills';
 import {
   LOW_LEVEL,
+  noteRequestedNames,
   patchRequestHandlers,
+  requestedName,
   type RequestHandler,
 } from './request-handlers';
 import { carryClientIdentity } from './client-identity.js';
@@ -64,8 +76,9 @@ import type { McpMetricAttributes } from './types.js';
 import {
   asRecord,
   asString,
-  isFunction,
+  callIfPresent,
   callMethod,
+  isFunction,
   member,
   readProperty,
 } from './values.js';
@@ -151,66 +164,6 @@ function getEntityAttributes(
 }
 
 /**
- * Manifest assessments, memoised on the classifier and the normalised surface.
- *
- * A manifest is assessed at registration time, and `2026-07-28` builds a server
- * per request — so `instrumentMcpServer` runs per request, and without this the
- * classifier (potentially an LLM call) is billed on every request to re-read a
- * description that has not changed. Module scope is what makes it work: it is
- * the only scope that outlives the per-request server.
- *
- * Keyed by classifier first, because two configs may disagree about the same
- * text and a shared verdict would attribute one classifier's security finding
- * to the other. `NO_CLASSIFIER` stands in when only budgets are being checked.
- *
- * Unbounded in the number of distinct manifests, which is the tool
- * count for any normal server. Add an LRU bound if a server ever generates tool
- * names or descriptions per request.
- */
-const manifestAssessments = new WeakMap<
-  object,
-  Map<string, Promise<ManifestAssessment | undefined>>
->();
-const NO_CLASSIFIER = {};
-
-function getManifestAssessmentPromise(
-  type: 'tool' | 'resource' | 'prompt',
-  name: string,
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- the registration config the SDK accepts, whose shape varies by SDK version; extractManifestTextSurface reads each field it uses.
-  configObject: unknown,
-  config: ResolvedConfig,
-): Promise<ManifestAssessment | undefined> | undefined {
-  if (!config.classifyDescriptions && !config.validateToolBudgets) {
-    return undefined;
-  }
-  const classifier = config.classifyDescriptions
-    ? config.securityClassifier
-    : undefined;
-  const surface = extractManifestTextSurface(type, name, configObject);
-
-  let byManifest = manifestAssessments.get(classifier ?? NO_CLASSIFIER);
-  if (!byManifest) {
-    byManifest = new Map();
-    manifestAssessments.set(classifier ?? NO_CLASSIFIER, byManifest);
-  }
-
-  // `validateToolBudgets` is tri-state — undefined means "on" — so it is
-  // stringified rather than coerced, and the surface carries everything else
-  // the assessment reads.
-  const key = `${String(config.validateToolBudgets)}:${JSON.stringify(surface)}`;
-  const cached = byManifest.get(key);
-  if (cached) {
-    return cached;
-  }
-
-  const assessment = assessManifest(classifier, surface, {
-    validateToolBudgets: config.validateToolBudgets,
-  });
-  byManifest.set(key, assessment);
-  return assessment;
-}
-
-/**
  * The handler returned `input_required` (MCP 2026-07-28 multi-round-trip)
  * rather than a result: it paused for elicitation/sampling/roots and the client
  * will retry. Applies to prompts and resources as well as tools.
@@ -268,12 +221,11 @@ function connectionClientOf(server: unknown): () => unknown {
  */
 function wrapHandler<T extends (...args: any[]) => any>(
   type: 'tool' | 'resource' | 'prompt',
-  name: string,
+  registeredName: string,
   handler: T,
   config: ResolvedConfig,
-  resourceUri?: string,
-  annotations?: McpToolAnnotations,
-  manifestAssessmentPromise?: Promise<ManifestAssessment | undefined>,
+  registeredUri?: string,
+  { live, annotations, manifestAssessment }: CurrentRegistration = {},
   /**
    * True for a request hook that runs before the SDK validates the request:
    * the name comes from the client, and `resourceUri` may expand a template.
@@ -281,11 +233,27 @@ function wrapHandler<T extends (...args: any[]) => any>(
   requestHook = false,
 ): T {
   const methodName = getMethodName(type);
-  const spanName = getSpanName(type, name);
 
   // SAFETY: the wrapper forwards every argument to handler and resolves with
   // its result; the SDK awaits whatever a handler returns, so it stands in for T.
-  return (async (...args: any[]) => {
+  // A function with a `this`, for the SDKs call some as a method.
+  return async function (this: any, ...args: any[]) {
+    // What the request asked for, where that is this registration.
+    const requested = requestedName(args);
+    const alias =
+      requested !== undefined && live?.calledAs?.has(requested)
+        ? requested
+        : undefined;
+    const uriAlias = type === 'resource' ? alias : undefined;
+    const name =
+      (type === 'resource'
+        ? // Changed in place too, for its URI is what it is served by.
+          asString(unlessItThrows(() => readProperty(live?.registered, 'name')))
+        : alias) ??
+      live?.name ??
+      registeredName;
+    const resourceUri = uriAlias ?? live?.resourceUri ?? registeredUri;
+    const spanName = getSpanName(type, name);
     // The request `_meta` (where traceparent rides) lives on the handler's
     // context argument, never in the validated arguments. Establishing where
     // the context is also tells us whether there is a payload at all.
@@ -373,18 +341,18 @@ function wrapHandler<T extends (...args: any[]) => any>(
         if (client.version)
           ctx.setAttribute(MCP_SEMCONV.CLIENT_VERSION, client.version);
 
-        if (manifestAssessmentPromise) {
+        // Security: annotation hints (tool trust profile / malicious-manifest
+        // vector). Before the wait below, in which the definition may change.
+        if (type === 'tool' && config.captureToolAnnotations)
+          unlessItThrows(() => applyToolAnnotations(ctx, annotations?.()));
+
+        if (manifestAssessment) {
           applyManifestAssessment(
             ctx,
-            await manifestAssessmentPromise,
+            await manifestAssessment(name, uriAlias),
             getEntityAttributes(type, name, resourceUri),
             securityBridge(config, type === 'tool' ? name : undefined),
           );
-        }
-
-        // Security: annotation hints (tool trust profile / malicious-manifest vector)
-        if (type === 'tool' && config.captureToolAnnotations) {
-          applyToolAnnotations(ctx, annotations);
         }
 
         // Security: argument size signal + classifier (inbound vector)
@@ -431,7 +399,10 @@ function wrapHandler<T extends (...args: any[]) => any>(
         try {
           // `identify` runs beside the handler; whatever it settled by now
           // is recorded, and it is never waited for.
-          const result = await Promise.resolve(handler(...args)).finally(() => {
+          const result = await Promise.resolve(
+            // oxlint-disable-next-line anti-slop/no-reflect-apply -- the handler is the application's: it may have no `apply` of its own.
+            Reflect.apply(handler, this, args),
+          ).finally(() => {
             if (task?.userId)
               ctx.setAttribute(MCP_SEMCONV.USER_ID, task.userId);
           });
@@ -645,7 +616,7 @@ function wrapHandler<T extends (...args: any[]) => any>(
           config.trackCalls ? recordCall(span, run) : run(span),
       )().then(settleCallerRejection, rethrowOriginal);
     });
-  }) as T;
+  } as T;
 }
 
 /**
@@ -670,7 +641,6 @@ function traceLowLevelHandlers(server: unknown, config: ResolvedConfig): void {
         (..._args: Parameters<RequestHandler>) => raw(request, extra),
         config,
         facts.type === 'resource' ? facts.name : undefined,
-        undefined,
         undefined,
         true,
       );
@@ -718,8 +688,7 @@ export function traceMcpHandler<A extends unknown[], R>(
     handler,
     config,
     options.resourceUri,
-    options.annotations,
-    undefined,
+    { annotations: () => options.annotations },
     true,
   );
   return async (...args: A): Promise<Awaited<R>> => {
@@ -795,6 +764,7 @@ export function instrumentMcpServer<T extends Record<string, any>>(
   // their facts are in context when its span starts.
   const lowLevel = !isFunction(member(server, 'registerTool'));
   if (lowLevel) traceLowLevelHandlers(server, mergedConfig);
+  else noteRequestedNames(server);
   traceEventsHandlers(server, mergedConfig);
   traceExtensionHandlers(server, mergedConfig);
   if (config)
@@ -828,25 +798,43 @@ export function instrumentMcpServer<T extends Record<string, any>>(
           toolConfig: any,
           handler: any,
         ) {
-          const manifestAssessmentPromise = getManifestAssessmentPromise(
-            'tool',
-            name,
-            toolConfig,
-            mergedConfig,
-          );
-          // SAFETY: applyToolAnnotations reads each hint through asBoolean, so
-          // an annotations value of any other shape sets nothing.
-          const wrappedHandler = wrapHandler(
-            'tool',
-            name,
-            handler,
-            mergedConfig,
-            undefined,
-            toolConfig?.annotations as McpToolAnnotations | undefined,
-            manifestAssessmentPromise,
+          const live: LiveRegistration = { name };
+          const definition = (fields?: string[]) =>
+            definitionNow(toolConfig, live.registered, fields);
+          const current: CurrentRegistration = {
+            live,
+            // SAFETY: applyToolAnnotations reads each hint through asBoolean, so
+            // an annotations value of any other shape sets nothing.
+            annotations: () =>
+              definitionNow(toolConfig, live.registered, ['annotations'])
+                .annotations as McpToolAnnotations | undefined,
+            manifestAssessment: manifestAssessmentOf(
+              'tool',
+              live,
+              definition,
+              mergedConfig,
+            ),
+          };
+          const wrap = wrapOnce((callback) =>
+            wrapHandler(
+              'tool',
+              name,
+              callback,
+              mergedConfig,
+              undefined,
+              current,
+            ),
           );
 
-          return callMethod(value, target, [name, toolConfig, wrappedHandler]);
+          const registered = callMethod(value, target, [
+            name,
+            toolConfig,
+            wrap(handler),
+          ]);
+          followUpdates(live, registered, wrap, (expected) =>
+            registryKey(target, '_registeredTools', live, expected),
+          );
+          return registered;
         };
       }
 
@@ -860,28 +848,65 @@ export function instrumentMcpServer<T extends Record<string, any>>(
           readCallback: any,
         ) {
           const uri = asString(uriOrTemplate) ?? name;
-          const manifestAssessmentPromise = getManifestAssessmentPromise(
-            'resource',
+          const live: LiveRegistration = {
             name,
-            resourceConfig,
+            resourceUri: uri,
+          };
+          const metadata = () =>
+            'metadata' in (asRecord(live.registered) ?? {})
+              ? readProperty(live.registered, 'metadata')
+              : resourceConfig;
+          const manifestAssessment = manifestAssessmentOf(
+            'resource',
+            live,
+            // A listing spreads a resource's `metadata`, which `update()`
+            // replaces whole, over its name and URI.
+            (fields = DEFINITION_FIELDS, uriAlias) => {
+              const own = metadata();
+              const listed = ownDefinition(own, [...fields, 'name']);
+              const others = Object.keys(asRecord(own) ?? {}).filter(
+                (key) => !(key in listed),
+              );
+              if (fields.includes('metadata') && others.length > 0)
+                listed.metadata = ownDefinition(own, others);
+              const template =
+                readProperty(live.registered, 'resourceTemplate') ??
+                uriOrTemplate;
+              if (asString(uriOrTemplate) === undefined)
+                listed.uriTemplate ??= callIfPresent(
+                  readProperty(template, 'uriTemplate'),
+                  'toString',
+                );
+              else listed.uri ??= uriAlias ?? live.resourceUri;
+              return listed;
+            },
             mergedConfig,
+            // The SDK reads none of it before a listing does.
+            () => !hasGetter(metadata()),
           );
-          const wrappedCallback = wrapHandler(
-            'resource',
-            name,
-            readCallback,
-            mergedConfig,
-            uri,
-            undefined,
-            manifestAssessmentPromise,
+          const wrap = wrapOnce((callback) =>
+            wrapHandler('resource', name, callback, mergedConfig, uri, {
+              live,
+              manifestAssessment,
+            }),
           );
 
-          return callMethod(value, target, [
+          const registered = callMethod(value, target, [
             name,
             uriOrTemplate,
             resourceConfig,
-            wrappedCallback,
+            wrap(readCallback),
           ]);
+          followUpdates(
+            live,
+            registered,
+            wrap,
+            (expected) =>
+              registryKey(target, '_registeredResources', live, expected) ??
+              // The first that matches a URI answers it.
+              registryKey(target, '_registeredResourceTemplates', live),
+          );
+          return registered;
         };
       }
 
@@ -893,27 +918,29 @@ export function instrumentMcpServer<T extends Record<string, any>>(
           promptConfig: any,
           cb: any,
         ) {
-          const manifestAssessmentPromise = getManifestAssessmentPromise(
+          const live: LiveRegistration = { name };
+          const manifestAssessment = manifestAssessmentOf(
             'prompt',
-            name,
-            promptConfig,
+            live,
+            (fields) => definitionNow(promptConfig, live.registered, fields),
             mergedConfig,
           );
-          const wrappedCallback = wrapHandler(
-            'prompt',
-            name,
-            cb,
-            mergedConfig,
-            undefined,
-            undefined,
-            manifestAssessmentPromise,
+          const wrap = wrapOnce((callback) =>
+            wrapHandler('prompt', name, callback, mergedConfig, undefined, {
+              live,
+              manifestAssessment,
+            }),
           );
 
-          return callMethod(value, target, [
+          const registered = callMethod(value, target, [
             name,
             promptConfig,
-            wrappedCallback,
+            wrap(cb),
           ]);
+          followUpdates(live, registered, wrap, (expected) =>
+            registryKey(target, '_registeredPrompts', live, expected),
+          );
+          return registered;
         };
       }
 
