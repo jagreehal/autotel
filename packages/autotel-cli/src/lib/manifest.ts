@@ -615,7 +615,10 @@ const INVESTIGATE_COMMANDS: CommandSpec[] = [
     'Search individual spans (extra duration filters)',
   ),
   investigateCmd('query metrics', 'List metric series'),
-  investigateCmd('query logs', 'Search logs'),
+  investigateCmd(
+    'query logs',
+    'Search logs, or rank them by a yes/no question with --ask',
+  ),
 
   investigateCmd('trace', 'Trace lookup commands (parent)'),
   investigateCmd('trace get', 'Get a trace by ID', { args: traceIdArg }),
@@ -914,6 +917,12 @@ export const ERROR_CATALOGUE: ErrorCodeEntry[] = [
       '.env file present; consent required (pass --scan-env or run interactively)',
   },
   {
+    code: AutotelErrorCodes.E_ASK_UNAVAILABLE,
+    type: 'environment',
+    description:
+      "query logs --ask found no usable ai package in the project; install 'ai@^7.1.21'",
+  },
+  {
     code: AutotelErrorCodes.E_EXISTING_CONFIG,
     type: 'conflict',
     description:
@@ -945,6 +954,11 @@ export const ERROR_CATALOGUE: ErrorCodeEntry[] = [
     type: 'runtime',
     description:
       'Backend rate limit outlasted the retry budget — wait and retry',
+  },
+  {
+    code: AutotelErrorCodes.E_ASK_FAILED,
+    type: 'runtime',
+    description: 'A model call failed during query logs --ask; no ranking',
   },
   {
     code: AutotelErrorCodes.E_UNKNOWN,

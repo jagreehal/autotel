@@ -15,8 +15,8 @@
     "@faker-js/faker": "^10.6.0",
     "autotel": "workspace:*",
     "autotel-mongoose": "workspace:*",
-    "dotenv": "^18.0.8",
-    "mongoose": "^9.11.2"
+    "dotenv": "^18.0.10",
+    "mongoose": "^9.13.6"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

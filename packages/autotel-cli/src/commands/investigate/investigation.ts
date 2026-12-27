@@ -14,6 +14,7 @@ import {
 } from './cli-helpers';
 import { runQueryMetrics, runQueryLogs } from './signals';
 import { boolOpt, enumOpt, numberOpt, stringOpt } from '../../lib/opts.js';
+import { asString } from '../../lib/values.js';
 
 const STATUS_CODES = ['OK', 'ERROR', 'UNSET'] as const;
 
@@ -135,6 +136,18 @@ export function registerQueryCommands(program: Command): void {
     .option('--span-id <id>', 'Filter by span id')
     .option('--severity-text <text>', 'Severity text')
     .option('--text <text>', 'Free-text search')
+    .option(
+      '--ask <question>',
+      'Rank the logs found by a yes/no question a model answers (sends them, redacted, to --model)',
+    )
+    .option(
+      '--model <id>',
+      "With --ask: AI Gateway model id, called through your project's ai package (env: AI_GATEWAY_API_KEY)",
+    )
+    .option(
+      '--dry-run',
+      'With --ask: count model calls and tokens, send nothing',
+    )
     .action(async function (this: Command) {
       const o = this.optsWithGlobals();
       await runQueryLogs({
@@ -144,6 +157,9 @@ export function registerQueryCommands(program: Command): void {
         spanId: stringOpt(o, 'spanId'),
         severityText: stringOpt(o, 'severityText'),
         text: stringOpt(o, 'text'),
+        ask: asString(o.ask),
+        model: stringOpt(o, 'model'),
+        dryRun: boolOpt(o, 'dryRun'),
         lookbackMinutes: numberOpt(o, 'lookbackMinutes'),
         from: stringOpt(o, 'from'),
         to: stringOpt(o, 'to'),

@@ -37,7 +37,9 @@
  * `*View` types below is written `?: T | undefined` rather than `?: T`.
  *
  * Scope: `generateText` / `streamText` (incl. tool loops and `output`),
- * `generateObject` / `streamObject`, and `embed` / `embedMany`. `ToolLoopAgent`
+ * `generateObject` / `streamObject`, `embed` / `embedMany`, and
+ * `experimental_decide` (one span per call, none for a model that
+ * `wrapDecisionModel` already traces). `ToolLoopAgent`
  * runs through the same lifecycle, but its telemetry settings live on the
  * constructor (`new ToolLoopAgent({ telemetry: { functionId } })`), not on
  * `.generate()`. Embeddings
@@ -84,8 +86,26 @@ import {
   toTokenUsage,
   type AiSdkUsageFields,
 } from './ai-sdk-fields.js';
+import { recordDecision, type FinishedDecision } from './ai-sdk-decision.js';
+import type {
+  OperationStartEvent,
+  LanguageModelCallStartEventView,
+  LanguageModelCallEndEventView,
+  ToolExecutionStartEventView,
+  ToolExecutionEndEventView,
+  ObjectStepStartEventView,
+  ObjectStepEndEventView,
+  OperationEndEventView,
+  AbortEventView,
+  EmbeddingModelCallStartEventView,
+  EmbeddingModelCallEndEventView,
+  DecideStartEventView,
+  DecisionModelCallStartEventView,
+  DecisionModelCallEndEventView,
+} from './ai-sdk-telemetry-events.js';
 import { createGenAiObserver } from './observer.js';
 import { withActiveAgentInvocation } from '../invocation.js';
+import { openDecision, type OpenDecision } from '../traced-decisions.js';
 import type { ModelPricingTable } from '../cost.js';
 import type {
   ChatStreamTiming,
@@ -93,168 +113,13 @@ import type {
   GenAiObserver,
 } from './types.js';
 import {
+  asNumber,
   asRecord,
   asString,
+  nonEmptyString,
   readProperty,
   type UnknownRecord,
 } from '../values.js';
-
-// --- Structural views of the AI SDK telemetry event shapes -----------------
-// Only the fields this integration reads. The real events are supersets, so a
-// callback typed against these is assignable to the AI SDK `Telemetry` methods.
-
-interface OperationStartEvent {
-  callId: string;
-  /** e.g. `'ai.generateText'`, `'ai.streamText'`, `'ai.embed'`. */
-  operationId?: string | undefined;
-  provider?: string | undefined;
-  modelId?: string | undefined;
-  /**
-   * From telemetry settings: the agent name. Without one the agent is
-   * unnamed, since a model id or SDK name is not the agent's name.
-   */
-  functionId?: string | undefined;
-  /**
-   * Call-level context already filtered by the SDK. Only `userId` and
-   * `sessionId` are recorded (`user.id`, `gen_ai.conversation.id`).
-   */
-  runtimeContext?: UnknownRecord | undefined;
-  /** The operation's own prompt — stamped on the `invoke_agent` root. */
-  messages?: readonly ModelMessageView[] | undefined;
-  /**
-   * System content, which is where it lives: `allowSystemInMessages` is off by
-   * default, so `messages` carries no system role and this is the only place a
-   * normal call states its instructions.
-   */
-  instructions?: InstructionsView;
-  /** Per-call opt-out; either side being `false` suppresses that side. */
-  recordInputs?: boolean | undefined;
-}
-
-interface LanguageModelCallStartEventView {
-  callId: string;
-  provider?: string | undefined;
-  modelId?: string | undefined;
-  temperature?: number | undefined;
-  maxOutputTokens?: number | undefined;
-  topP?: number | undefined;
-  topK?: number | undefined;
-  frequencyPenalty?: number | undefined;
-  presencePenalty?: number | undefined;
-  stopSequences?: string[] | undefined;
-  seed?: number | undefined;
-  /** Standardized prompt messages (when content capture is on). */
-  messages?: readonly ModelMessageView[] | undefined;
-  /** The system content of the standardized prompt; see the note above. */
-  instructions?: InstructionsView;
-  /** Prepared tool definitions offered to the model (when content capture is on). */
-  tools?: readonly UnknownRecord[] | undefined;
-  /** Whether the SDK call permits recording inputs (default true). */
-  recordInputs?: boolean | undefined;
-}
-
-interface LanguageModelCallEndEventView {
-  callId: string;
-  provider?: string | undefined;
-  modelId?: string | undefined;
-  responseId?: string | undefined;
-  finishReason?: string | undefined;
-  usage?: AiSdkUsageFields | undefined;
-  /** Output content parts (when content capture is on). */
-  content?: readonly ContentPartView[] | undefined;
-  /** Whether the SDK call permits recording outputs (default true). */
-  recordOutputs?: boolean | undefined;
-  performance?:
-    | {
-        responseTimeMs?: number | undefined;
-        effectiveOutputTokensPerSecond?: number | undefined;
-        timeToFirstOutputMs?: number | undefined;
-      }
-    | undefined;
-}
-
-interface ToolCallView {
-  toolCallId?: string | undefined;
-  toolName?: string | undefined;
-  input?: unknown | undefined;
-}
-
-interface ToolExecutionStartEventView {
-  callId: string;
-  toolCall: ToolCallView;
-  recordInputs?: boolean | undefined;
-}
-
-interface ToolOutputView {
-  type?: string | undefined;
-  output?: unknown | undefined;
-  error?: unknown | undefined;
-}
-
-interface ToolExecutionEndEventView {
-  callId: string;
-  toolCall: ToolCallView;
-  toolOutput: ToolOutputView;
-  recordOutputs?: boolean | undefined;
-}
-
-interface ObjectStepStartEventView {
-  callId: string;
-  provider?: string | undefined;
-  modelId?: string | undefined;
-}
-
-interface ObjectStepEndEventView {
-  callId: string;
-  finishReason?: string | undefined;
-  response?:
-    { id?: string | undefined; modelId?: string | undefined } | undefined;
-  usage?: AiSdkUsageFields | undefined;
-  objectText?: string | undefined;
-  /** Whether the SDK call permits recording outputs (default true). */
-  recordOutputs?: boolean | undefined;
-  msToFirstChunk?: number | undefined;
-}
-
-interface OperationEndEventView {
-  callId: string;
-  /**
-   * The content of the operation's *first* step. On a multi-step tool loop
-   * that is the tool-call preamble, not the answer — prefer
-   * {@link OperationEndEventView.finalStep}.
-   */
-  content?: readonly ContentPartView[] | undefined;
-  /** The last step of the loop: the content that answers the prompt. */
-  finalStep?:
-    | {
-        content?: readonly ContentPartView[] | undefined;
-        finishReason?: string | undefined;
-      }
-    | undefined;
-  finishReason?: string | undefined;
-  /** Per-call opt-out; either side being `false` suppresses that side. */
-  recordOutputs?: boolean | undefined;
-}
-
-interface AbortEventView {
-  callId: string;
-  reason?: unknown | undefined;
-}
-
-interface EmbeddingModelCallStartEventView {
-  callId: string;
-  embedCallId?: string | undefined;
-  provider?: string | undefined;
-  modelId?: string | undefined;
-}
-
-interface EmbeddingModelCallEndEventView {
-  callId: string;
-  embedCallId?: string | undefined;
-  provider?: string | undefined;
-  modelId?: string | undefined;
-  usage?: { tokens?: number | undefined } | undefined;
-}
 
 /** A JSON tree: how the AI SDK types a provider's `providerMetadata`. */
 export type JsonValue =
@@ -294,8 +159,17 @@ export interface AutotelTelemetryIntegration {
   onObjectStepEnd(event: ObjectStepEndEventView): void;
   onEmbedStart(event: EmbeddingModelCallStartEventView): void;
   onEmbedEnd(event: EmbeddingModelCallEndEventView): void;
+  experimental_onDecideStart(event: DecideStartEventView): void;
+  experimental_onDecisionModelCallStart(
+    event: DecisionModelCallStartEventView,
+  ): void;
+  experimental_onDecisionModelCallEnd(
+    event: DecisionModelCallEndEventView,
+  ): void;
+  experimental_onDecideEnd(event: { callId: string }): void;
   onEnd(event: OperationEndEventView): void;
   onAbort(event: AbortEventView): void;
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- the AI SDK declares it as `Callback<unknown>`
   onError(event: unknown): void;
   executeLanguageModelCall<T>(options: {
     callId: string;
@@ -379,10 +253,23 @@ interface CallState {
    * The operation is the only thing that says which.
    */
   parallelEmbeds?: boolean;
+  /** The decision model call in flight. */
+  decision?: OpenDecision;
   /** `user.id` from `runtimeContext.userId`. */
   userId?: string;
   /** `gen_ai.conversation.id` from `runtimeContext.sessionId`. */
   conversationId?: string;
+}
+
+function newCallState(hasAgent: boolean): CallState {
+  return {
+    hasAgent,
+    openLm: [],
+    lmSeq: 0,
+    anonymousToolIds: [],
+    toolSeq: 0,
+    openEmbed: [],
+  };
 }
 
 /**
@@ -420,7 +307,11 @@ export function autotelTelemetry(
     exportContent,
     pricing: options.pricing,
     resolveParentContext: options.resolveParentContext,
-    onSpanStart: (id, span) => spans.set(id, span),
+    onSpanStart: (id, span) => {
+      spans.set(id, span);
+      // Agent and decision spans go by the `callId` itself.
+      stampIdentity(id, calls.get(id));
+    },
   });
   const calls = new Map<string, CallState>();
 
@@ -469,8 +360,8 @@ export function autotelTelemetry(
     runtimeContext: UnknownRecord | undefined,
   ): void {
     if (!runtimeContext) return;
-    const userId = readContextId(runtimeContext.userId);
-    const conversationId = readContextId(runtimeContext.sessionId);
+    const userId = readContextId(runtimeContext, 'userId');
+    const conversationId = readContextId(runtimeContext, 'sessionId');
     if (userId !== undefined) state.userId = userId;
     if (conversationId !== undefined) state.conversationId = conversationId;
   }
@@ -517,7 +408,22 @@ export function autotelTelemetry(
     }
   }
 
-  function closeOpenEmbeds(state: CallState, error?: unknown): void {
+  function closeDecision(
+    callId: string,
+    end: Pick<FinishedDecision, 'outcome' | 'error'>,
+  ): void {
+    const state = calls.get(callId);
+    if (!state?.decision) return;
+    const { decision } = state;
+    state.decision = undefined;
+    recordDecision(observe, { id: callId, decision, ...end });
+    spans.delete(callId);
+  }
+
+  function closeOpenEmbeds(
+    state: CallState,
+    { error }: { error?: unknown } = {},
+  ): void {
     for (const id of state.openEmbed) {
       observe({ type: 'chat.end', id, error: error ?? ABANDONED_EMBED });
       spans.delete(id);
@@ -559,14 +465,9 @@ export function autotelTelemetry(
       // unsupported).
       const hasAgent = !isNonAgentOperation(event.operationId);
       const state: CallState = {
-        hasAgent,
+        ...newCallState(hasAgent),
         stream: event.operationId?.includes('stream'),
         parallelEmbeds: event.operationId?.includes('embedMany'),
-        openLm: [],
-        lmSeq: 0,
-        anonymousToolIds: [],
-        toolSeq: 0,
-        openEmbed: [],
       };
       calls.set(event.callId, state);
       applyRuntimeContext(state, event.runtimeContext);
@@ -585,7 +486,6 @@ export function autotelTelemetry(
         inputMessages: content?.messages,
         systemInstructions: content?.systemInstructions,
       });
-      stampIdentity(event.callId, state);
     },
 
     onLanguageModelCallStart(event) {
@@ -795,6 +695,25 @@ export function autotelTelemetry(
       spans.delete(id);
     },
 
+    experimental_onDecideStart(event) {
+      const state = newCallState(false);
+      calls.set(event.callId, state);
+      applyRuntimeContext(state, event.runtimeContext);
+    },
+
+    experimental_onDecisionModelCallStart(event) {
+      const state = calls.get(event.callId);
+      if (state) state.decision = openDecision(event);
+    },
+
+    experimental_onDecisionModelCallEnd(event) {
+      closeDecision(event.callId, { outcome: event });
+    },
+
+    experimental_onDecideEnd(event) {
+      calls.delete(event.callId);
+    },
+
     onEnd(event) {
       const state = calls.get(event.callId);
       if (!state) return;
@@ -832,7 +751,7 @@ export function autotelTelemetry(
         });
       }
       release(event.callId, state);
-      closeOpenEmbeds(state, event.reason ?? 'aborted');
+      closeOpenEmbeds(state, { error: event.reason ?? 'aborted' });
       if (!state.hasAgent) return;
       observe({ type: 'agent.end', id: event.callId });
       spans.delete(event.callId);
@@ -846,9 +765,10 @@ export function autotelTelemetry(
       if (callId === undefined) return;
       const state = calls.get(callId);
       if (!state) return;
-      release(callId, state);
       const error = readProperty(event, 'error') ?? event;
-      closeOpenEmbeds(state, error);
+      closeDecision(callId, { error });
+      release(callId, state);
+      closeOpenEmbeds(state, { error });
       if (!state.hasAgent) return;
       observe({
         type: 'agent.end',
@@ -926,14 +846,17 @@ export function autotelTelemetry(
   };
 }
 
-function readContextId(value: unknown): string | undefined {
-  const text = asString(value);
-  if (text) return text;
+function readContextId(
+  context: UnknownRecord,
+  key: 'userId' | 'sessionId',
+): string | undefined {
+  const value = context[key];
   // User ids are often numeric, bigint included, and are recorded as their digits.
-  if (typeof value === 'number' || typeof value === 'bigint') {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- reads a value of the app's own runtimeContext
+  if (asNumber(value) !== undefined || typeof value === 'bigint') {
     return String(value);
   }
-  return undefined;
+  return nonEmptyString(value);
 }
 
 function embedSpanId(event: { callId: string; embedCallId?: string }): string {

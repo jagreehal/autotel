@@ -20,7 +20,7 @@
     "autotel-backends": "workspace:*",
     "autotel-datadog": "workspace:*",
     "autotel-web": "workspace:*",
-    "dotenv": "^18.0.8",
+    "dotenv": "^18.0.10",
     "esbuild": "^0.28.2",
     "pino": "^10.4.0"
   },

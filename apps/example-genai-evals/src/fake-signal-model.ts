@@ -1,15 +1,18 @@
 import type {
-  AiSdkEvaluationModel,
-  AiSdkEvaluationResult,
+  AiSdkDecisionModel,
+  AiSdkDecisionResult,
   ConversationSignalInput,
 } from 'autotel-genai';
-import { CONVERSATION_SIGNAL_NAMES } from 'autotel-genai';
+import {
+  CONVERSATION_SIGNAL_NAMES,
+  conversationSignalState,
+} from 'autotel-genai';
 
 /**
  * Rebook flight: user corrects the agent, asks a follow-up, then gets resolved.
  * Probabilities mirror what a Jev pass would typically return for that shape.
  */
-const REBOOK_ANSWERS: AiSdkEvaluationResult['answers'] = {
+const REBOOK_ANSWERS: AiSdkDecisionResult['answers'] = {
   user_frustrated: { type: 'boolean', probability: 0.78 },
   user_follow_up: { type: 'boolean', probability: 0.86 },
   user_disagrees: { type: 'boolean', probability: 0.71 },
@@ -18,7 +21,7 @@ const REBOOK_ANSWERS: AiSdkEvaluationResult['answers'] = {
 };
 
 /** Smooth booking: resolved without friction. */
-const SMOOTH_ANSWERS: AiSdkEvaluationResult['answers'] = {
+const SMOOTH_ANSWERS: AiSdkDecisionResult['answers'] = {
   user_frustrated: { type: 'boolean', probability: 0.08 },
   user_follow_up: { type: 'boolean', probability: 0.11 },
   user_disagrees: { type: 'boolean', probability: 0.05 },
@@ -27,7 +30,7 @@ const SMOOTH_ANSWERS: AiSdkEvaluationResult['answers'] = {
 };
 
 /** Stuck and upset; never resolved. */
-const STUCK_ANSWERS: AiSdkEvaluationResult['answers'] = {
+const STUCK_ANSWERS: AiSdkDecisionResult['answers'] = {
   user_frustrated: { type: 'boolean', probability: 0.91 },
   user_follow_up: { type: 'boolean', probability: 0.84 },
   user_disagrees: { type: 'boolean', probability: 0.62 },
@@ -38,7 +41,7 @@ const STUCK_ANSWERS: AiSdkEvaluationResult['answers'] = {
 export const SIGNAL_CONVERSATIONS: Array<{
   id: string;
   input: ConversationSignalInput;
-  answers: AiSdkEvaluationResult['answers'];
+  answers: AiSdkDecisionResult['answers'];
 }> = [
   {
     id: 'rebook-corrected',
@@ -98,25 +101,24 @@ export const SIGNAL_CONVERSATIONS: Array<{
   },
 ];
 
-function turnsKey(turns: ConversationSignalInput['turns']): string {
-  return JSON.stringify(turns);
-}
-
-/** In-process evaluation model: planted answers per fixture, no API key. */
+/** In-process decision model: planted answers per fixture, no API key. */
 export function fakeConversationSignalModel(
   fixtures: typeof SIGNAL_CONVERSATIONS = SIGNAL_CONVERSATIONS,
-): AiSdkEvaluationModel {
-  const byTurns = new Map(
-    fixtures.map((fixture) => [turnsKey(fixture.input.turns), fixture]),
+): AiSdkDecisionModel {
+  const byState = new Map(
+    fixtures.map((fixture) => [
+      JSON.stringify(conversationSignalState(fixture.input)),
+      fixture,
+    ]),
   );
   return {
     provider: 'typesafe-ai.evaluation',
     modelId: 'jev-1.13.0',
-    async doEvaluate(options: {
-      state: { turns?: ConversationSignalInput['turns'] };
-    }): Promise<AiSdkEvaluationResult> {
-      const turns = options.state?.turns ?? [];
-      const fixture = byTurns.get(turnsKey(turns));
+    async doDecide({ state }): Promise<AiSdkDecisionResult> {
+      const [part] = state;
+      const fixture = byState.get(
+        part?.type === 'json' ? JSON.stringify(part.value) : '',
+      );
       const answers =
         fixture?.answers ??
         Object.fromEntries(

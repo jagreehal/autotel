@@ -208,18 +208,25 @@ export {
   type AuditSeverity,
 } from './error-catalog';
 
+// Rate limiting
+export { TokenBucketRateLimiter, type RateLimiterConfig } from './rate-limiter';
+
 // Attribute flattening
 export { toAttributeValue, flattenToAttributes } from './flatten-attributes';
 
 // Drain pipeline
 export {
   createDrainPipeline,
+  DrainDeliveryError,
+  type DrainDropReason,
   type DrainPipelineOptions,
+  type DrainPipelineStats,
   type PipelineDrainFn,
 } from './drain-pipeline';
 export {
   defineDrain,
   defineHttpDrain,
+  type DrainFn,
   type DrainOptions,
   type HttpDrainOptions,
   type HttpDrainRequest,

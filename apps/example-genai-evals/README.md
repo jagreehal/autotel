@@ -66,19 +66,19 @@ state.
 EVAL_MODE=signals pnpm start
 ```
 
-The demo uses an in-process fake evaluation model (planted probabilities, no
-API key). Each conversation becomes an `evaluate` span plus five
+The demo uses an in-process fake decision model (planted probabilities, no
+API key). Each conversation becomes a `decide` span plus five
 `gen_ai.evaluation.result` events with `yes` / `no` labels.
 
-To use TypeSafe Jev for real, pass a wrapped evaluation model into
+To use TypeSafe Jev for real, pass a wrapped decision model into
 `runConversationSignals` (pin a versioned id such as `jev-1.13.0`, not
 `jev-latest`):
 
 ```typescript
 import { typeSafeAi } from '@ai-sdk/typesafe-ai';
-import { wrapEvaluationModel, runConversationSignals } from 'autotel-genai';
+import { wrapDecisionModel, runConversationSignals } from 'autotel-genai';
 
-const model = wrapEvaluationModel(typeSafeAi.evaluationModel('jev-1.13.0'));
+const model = wrapDecisionModel(typeSafeAi.decisionModel('jev-1.13.0'));
 await runConversationSignals(model, { turns });
 ```
 

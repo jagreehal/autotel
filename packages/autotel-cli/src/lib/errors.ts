@@ -7,6 +7,8 @@
  * without scraping prose.
  */
 
+import type { UnknownRecord } from './values';
+
 /**
  * Error type buckets. Stable enum.
  */
@@ -32,6 +34,7 @@ export const AutotelErrorCodes = {
   // environment
   E_NO_WORKSPACE_PACKAGES: 'AUTOTEL_E_NO_WORKSPACE_PACKAGES',
   E_ENV_CONSENT_REQUIRED: 'AUTOTEL_E_ENV_CONSENT_REQUIRED',
+  E_ASK_UNAVAILABLE: 'AUTOTEL_E_ASK_UNAVAILABLE',
   // conflict
   E_EXISTING_CONFIG: 'AUTOTEL_E_EXISTING_CONFIG',
   E_AMBIGUOUS_LOGGER: 'AUTOTEL_E_AMBIGUOUS_LOGGER',
@@ -42,6 +45,7 @@ export const AutotelErrorCodes = {
   E_READ_FAILED: 'AUTOTEL_E_READ_FAILED',
   // runtime
   E_RATE_LIMITED: 'AUTOTEL_E_RATE_LIMITED',
+  E_ASK_FAILED: 'AUTOTEL_E_ASK_FAILED',
   E_UNKNOWN: 'AUTOTEL_E_UNKNOWN',
 } as const;
 
@@ -60,7 +64,7 @@ export interface AutotelErrorEnvelope {
     message: string;
     retryable: boolean;
     fix?: string;
-    expected?: Record<string, unknown>;
+    expected?: UnknownRecord;
     suggestions?: string[];
   };
 }
@@ -77,7 +81,7 @@ export class AutotelError extends Error {
   readonly code: AutotelErrorCode;
   readonly retryable: boolean;
   readonly fix?: string;
-  readonly expected?: Record<string, unknown>;
+  readonly expected?: UnknownRecord;
   readonly suggestions?: string[];
 
   constructor(opts: {
@@ -86,7 +90,7 @@ export class AutotelError extends Error {
     message: string;
     retryable?: boolean;
     fix?: string;
-    expected?: Record<string, unknown>;
+    expected?: UnknownRecord;
     suggestions?: string[];
   }) {
     super(opts.message);

@@ -11,8 +11,8 @@
   "dependencies": {
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/sdk-trace": "^3.2.0",
-    "ai": "7.0.143",
-    "ai-sdk-ollama": "4.5.1",
+    "ai": "7.1.21",
+    "ai-sdk-ollama": "4.7.2",
     "autotel-genai": "workspace:*",
     "zod": "^4.6.7"
   },

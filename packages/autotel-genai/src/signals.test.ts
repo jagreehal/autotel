@@ -4,18 +4,22 @@ import {
   InMemorySpanExporter,
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { AiSdkEvaluationAnswer } from './ai-sdk-evaluate.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+  AiSdkDecisionModel,
+  AiSdkDecisionResult,
+} from './ai-sdk-decide.js';
 import { TestContextManager } from './test-context-manager.js';
 import {
   createSignals,
   defineSignal,
-  scriptedEvaluationModel,
+  scriptedDecisionModel,
   toVerdict,
+  type SignalAnswer,
   type SignalsOptions,
 } from './signals.js';
 
-const yes = (): AiSdkEvaluationAnswer => ({
+const yes = (): SignalAnswer => ({
   type: 'boolean',
   probability: 0.9,
 });
@@ -35,19 +39,18 @@ const fault = defineSignal({
 });
 
 const defaultModel = () =>
-  scriptedEvaluationModel((_name, question) =>
+  scriptedDecisionModel((_name, question) =>
     question.type === 'choice'
       ? { type: 'choice', choice: 'upstream', probabilities: { upstream: 0.7 } }
       : yes(),
   );
 
 function setup(
-  options: Omit<SignalsOptions, 'model'> & {
-    model?: ReturnType<typeof defaultModel>;
-  },
+  options: Omit<SignalsOptions, 'model'> & { model?: AiSdkDecisionModel },
 ) {
-  const model = options.model ?? defaultModel();
-  const signals = createSignals({ ...options, model });
+  // Records its calls; a test that passes a model of its own reads that one.
+  const model = defaultModel();
+  const signals = createSignals({ model, ...options });
   const exporter = new InMemorySpanExporter();
   const provider = new TracerProvider({
     spanProcessors: [signals, new SimpleSpanProcessor({ exporter })],
@@ -70,7 +73,42 @@ function setup(
   return { signals, model, tracer, request, spans };
 }
 
+/** A model whose calls stay out until the test settles them. */
+function heldModel() {
+  const calls: Array<{
+    answer: (result?: Partial<AiSdkDecisionResult>) => void;
+    fail: () => void;
+  }> = [];
+  return {
+    provider: 'held',
+    modelId: 'held',
+    calls,
+    doDecide: () =>
+      new Promise<AiSdkDecisionResult>((resolve, reject) => {
+        calls.push({
+          answer: (result) =>
+            resolve({
+              answers: { fault: { type: 'choice', choice: 'upstream' } },
+              response: { modelId: 'held-1' },
+              ...result,
+            }),
+          fail: () => reject(new Error('provider down')),
+        });
+      }),
+  };
+}
+
+const cachedFault = defineSignal({
+  name: 'fault',
+  when: (e) => e.status === 200,
+  ask: 'Who is responsible?',
+  choice: { client: 'Bad input', app: 'Our code', upstream: 'A dependency' },
+  cacheKey: (e) => e.name,
+});
+const ok = { 'http.response.status_code': 200 };
+
 afterEach(() => {
+  vi.useRealTimers();
   trace.disable();
   context.disable();
 });
@@ -89,10 +127,29 @@ describe('defineSignal', () => {
     ).toThrow(/two options/);
     expect(() =>
       createSignals({
-        model: scriptedEvaluationModel(yes),
+        model: scriptedDecisionModel(yes),
         signals: [failed, failed],
       }),
     ).toThrow(/duplicate/);
+  });
+
+  it('keeps on a yes above the threshold when keep is a number', () => {
+    const { keep } = defineSignal({
+      name: 'lost',
+      when: () => true,
+      ask: 'x',
+      keep: 0.8,
+    });
+    expect(keep?.({ value: true, confidence: 0.81 })).toBe(true);
+    expect(keep?.({ value: true, confidence: 0.8 })).toBe(false);
+    expect(keep?.({ value: false, confidence: 0.99 })).toBe(false);
+    for (const bad of [1, -0.1, Number.NaN])
+      expect(() =>
+        defineSignal({ name: 'x', when: () => true, ask: 'x', keep: bad }),
+      ).toThrow(/at least 0 and below 1/);
+    expect(() => defineSignal({ name: 'x', ask: 'x', keep: 0 })).toThrow(
+      /keep without when/,
+    );
   });
 
   it('maps answers to typed verdicts', () => {
@@ -166,7 +223,12 @@ describe('createSignals', () => {
 
   it('redacts attributes before they reach the model', async () => {
     const { model, request, spans } = setup({ signals: [failed] });
-    request({ 'http.response.status_code': 200, password: 'hunter2' });
+    request({
+      'http.response.status_code': 200,
+      password: 'hunter2',
+      'db.system': 'mongodb',
+      'db.query.text': '{ email: "jo", key: "hunter2" }',
+    });
     await spans();
     expect(JSON.stringify(model.calls[0]!.state)).not.toContain('hunter2');
   });
@@ -234,33 +296,270 @@ describe('createSignals', () => {
     });
   });
 
-  it('times out, records the error, then pauses calls', async () => {
-    const hanging = {
-      provider: 'hang',
-      modelId: 'hang',
-      calls: [],
-      doEvaluate: () => new Promise<never>(() => {}),
-    };
+  it('aborts a slow call and records the error', async () => {
+    let aborted: AbortSignal | undefined;
     const { signals, request, spans } = setup({
       signals: [failed],
-      model: hanging,
+      model: {
+        provider: 'hang',
+        modelId: 'hang',
+        doDecide: ({ abortSignal }) => {
+          aborted = abortSignal;
+          return new Promise<never>(() => {});
+        },
+      },
       timeoutMs: 10,
     });
-    request({ 'http.response.status_code': 200 });
+    request(ok);
     const all = await spans();
     const judged = all.find((s) => s.name.startsWith('signals '))!;
     expect(judged.status.message).toMatch(/timed out/);
-    request({ 'http.response.status_code': 200 });
+    expect(aborted?.aborted).toBe(true);
+    expect(signals.stats()).toMatchObject({ errors: 1, skipped: 0 });
+  });
+
+  it('pauses after three failures in a row and resumes after the cooldown', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const outcomes = ['fail', 'fail', 'ok', 'fail', 'fail', 'fail'];
+    const { signals, request, spans } = setup({
+      signals: [failed],
+      budget: { cooldownMs: 1000 },
+      model: {
+        provider: 'flaky',
+        modelId: 'flaky',
+        doDecide: () =>
+          outcomes.shift() === 'fail'
+            ? Promise.reject(new Error('down'))
+            : Promise.resolve({ answers: { silent_failure: yes() } }),
+      },
+    });
+    for (let i = 0; i < 7; i++) {
+      request(ok);
+      await spans();
+    }
+    expect(signals.stats()).toMatchObject({ calls: 6, errors: 5, skipped: 1 });
+    vi.advanceTimersByTime(1000);
+    request(ok);
     await spans();
-    expect(signals.stats()).toMatchObject({ errors: 1, skipped: 1 });
+    expect(signals.stats()).toMatchObject({ calls: 7, errors: 5, skipped: 1 });
+  });
+
+  it('refills the budget evenly after a ten-second burst', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { signals, request, spans } = setup({
+      signals: [failed],
+      budget: { perMinute: 60 },
+    });
+    const burst = async (count: number) => {
+      for (let i = 0; i < count; i++) {
+        request(ok);
+        await spans();
+      }
+    };
+    await burst(12);
+    expect(signals.stats()).toMatchObject({ calls: 10, skipped: 2 });
+    vi.advanceTimersByTime(1000);
+    await burst(2);
+    expect(signals.stats()).toMatchObject({ calls: 11, skipped: 3 });
+  });
+
+  it('skips calls past maxConcurrent instead of queueing them', async () => {
+    const model = heldModel();
+    const { signals, request, spans } = setup({
+      signals: [fault],
+      model,
+      budget: { maxConcurrent: 2 },
+    });
+    for (let i = 0; i < 3; i++) request(ok);
+    expect(model.calls).toHaveLength(2);
+    for (const call of model.calls) call.answer();
+    await spans();
+    expect(signals.stats()).toMatchObject({ calls: 2, skipped: 1 });
+    request(ok);
+    expect(model.calls).toHaveLength(3);
+    model.calls[2]!.answer();
+    await spans();
+  });
+
+  it('does not build the state of a request the budget skips', async () => {
+    const state = vi.fn(() => 'state');
+    const { model, request, spans } = setup({
+      signals: [failed],
+      budget: { perMinute: 1 },
+      state,
+    });
+    request(ok);
+    request(ok);
+    await spans();
+    expect(state).toHaveBeenCalledTimes(1);
+    expect(model.calls[0]!.state).toEqual([{ type: 'text', text: 'state' }]);
+  });
+
+  it('does not spend budget on a state too large to send', async () => {
+    const states = ['x'.repeat(20), 'fits'];
+    const { signals, model, request, spans } = setup({
+      signals: [failed],
+      budget: { perMinute: 1 },
+      maxStateChars: 10,
+      state: () => states.shift()!,
+    });
+    request(ok);
+    request(ok);
+    await spans();
+    expect(model.calls).toHaveLength(1);
+    expect(signals.stats()).toMatchObject({ calls: 1, skipped: 1 });
+  });
+
+  it('makes one call for concurrent requests sharing a cacheKey, and answers each', async () => {
+    const model = heldModel();
+    const { signals, request, spans } = setup({
+      signals: [cachedFault],
+      model,
+    });
+    const roots = [request(ok), request(ok), request(ok)];
+    expect(model.calls).toHaveLength(1);
+    model.calls[0]!.answer();
+    const all = await spans();
+    for (const root of roots) {
+      const judged = all.filter(
+        (s) =>
+          s.name.startsWith('signals ') &&
+          s.parentSpanContext?.spanId === root.spanContext().spanId,
+      );
+      expect(judged).toHaveLength(1);
+      expect(judged[0]!.attributes).toMatchObject({
+        'signals.fault.value': 'upstream',
+        'signals.model': 'held-1',
+      });
+    }
+    expect(signals.stats()).toMatchObject({ calls: 1, cached: 2, skipped: 0 });
+  });
+
+  it('puts a joined answer and a fresh one on the same span', async () => {
+    const model = heldModel();
+    const { request, spans } = setup({
+      signals: [
+        cachedFault,
+        defineSignal({
+          name: 'odd',
+          when: (e) => e['user.tier'] === 'pro',
+          ask: 'Odd?',
+        }),
+      ],
+      model,
+    });
+    request(ok);
+    const root = request({ ...ok, 'user.tier': 'pro' });
+    model.calls[1]!.answer({ answers: { odd: yes() } });
+    model.calls[0]!.answer();
+    const all = await spans();
+    const judged = all.filter(
+      (s) => s.parentSpanContext?.spanId === root.spanContext().spanId,
+    );
+    expect(judged).toHaveLength(1);
+    expect(judged[0]!.attributes).toMatchObject({
+      'signals.fault.value': 'upstream',
+      'signals.odd.value': true,
+    });
+  });
+
+  it('writes no empty span for a request whose shared call failed, and asks again next time', async () => {
+    const model = heldModel();
+    const { signals, request, spans } = setup({
+      signals: [cachedFault],
+      model,
+    });
+    request(ok);
+    const joined = request(ok);
+    model.calls[0]!.fail();
+    const all = await spans();
+    expect(
+      all.some(
+        (s) => s.parentSpanContext?.spanId === joined.spanContext().spanId,
+      ),
+    ).toBe(false);
+    request(ok);
+    expect(model.calls).toHaveLength(2);
+    model.calls[1]!.answer();
+    await spans();
+    expect(signals.stats()).toMatchObject({ calls: 2, errors: 1, cached: 0 });
+  });
+
+  it('asks again once cacheTtlMs has passed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { model, request, spans } = setup({
+      signals: [cachedFault],
+      cacheTtlMs: 1000,
+    });
+    request(ok);
+    await spans();
+    vi.advanceTimersByTime(999);
+    request(ok);
+    await spans();
+    expect(model.calls).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    request(ok);
+    await spans();
+    expect(model.calls).toHaveLength(2);
+  });
+
+  it('records no verdict for a refused question, keeps the others and does not pause', async () => {
+    const { signals, request, spans } = setup({
+      signals: [failed, fault],
+      model: {
+        provider: 'picky',
+        modelId: 'picky',
+        doDecide: () =>
+          Promise.resolve({
+            answers: { silent_failure: yes(), fault: { type: 'refusal' } },
+            usage: { inputTokens: 120 },
+          }),
+      },
+    });
+    for (let i = 0; i < 4; i++) {
+      request(ok);
+      await spans();
+    }
+    const all = await spans();
+    const judged = all.find((s) => s.name.startsWith('signals '))!;
+    expect(judged.attributes['signals.silent_failure.value']).toBe(true);
+    expect(judged.attributes['signals.fault.value']).toBeUndefined();
+    expect(signals.stats()).toMatchObject({
+      calls: 4,
+      refused: 4,
+      errors: 0,
+      inputTokens: 480,
+    });
+  });
+
+  it('shows signals the error of a span that only called recordException()', async () => {
+    const { model, tracer, spans } = setup({
+      signals: [
+        defineSignal({
+          name: 'why',
+          when: (e) => e['exception.message'] === 'pool exhausted',
+          ask: 'Why?',
+        }),
+      ],
+    });
+    const span = tracer.startSpan('GET /a', { root: true });
+    span.recordException(new RangeError('pool exhausted'));
+    span.end();
+    await spans();
+    expect(model.calls).toHaveLength(1);
   });
 
   it('counts a throwing or unserializable state projection as an error, never an unhandled rejection', async () => {
     const unhandled: unknown[] = [];
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- a rejection reason can be anything; only collected.
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on('unhandledRejection', onUnhandled);
     try {
-      const circular: Record<string, unknown> = {};
+      interface Circular {
+        self?: Circular;
+        [key: string]: Circular | undefined;
+      }
+      const circular: Circular = {};
       circular.self = circular;
       for (const state of [
         () => {
@@ -305,7 +604,7 @@ describe('createSignals', () => {
   it('ignores a choice the signal does not offer', async () => {
     const { request, spans } = setup({
       signals: [fault],
-      model: scriptedEvaluationModel(() => ({
+      model: scriptedDecisionModel(() => ({
         type: 'choice',
         choice: 'aliens',
       })),
@@ -342,7 +641,7 @@ describe('createSignals', () => {
       provider: 'slow',
       modelId: 'slow',
       calls: [],
-      doEvaluate: async () => {
+      doDecide: async () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
         if (++requests === 1) request({ 'http.response.status_code': 200 });
         return { answers: { silent_failure: yes() } };

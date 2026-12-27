@@ -1,15 +1,15 @@
 /**
- * Conversation-signal questions for evaluation models such as TypeSafe Jev:
+ * Conversation-signal questions for decision models such as TypeSafe Jev:
  * one shared state, several independent boolean judgments in one pass.
  */
 
 import {
-  type AiSdkEvaluationAnswer,
-  type AiSdkEvaluationModel,
-  type AiSdkEvaluationResult,
-  type WrapEvaluationModelOptions,
-  wrapEvaluationModel,
-} from './ai-sdk-evaluate.js';
+  type AiSdkDecisionAnswer,
+  type AiSdkDecisionModel,
+  type AiSdkDecisionResult,
+  type WrapDecisionModelOptions,
+  traceDecisionModel,
+} from './ai-sdk-decide.js';
 
 /** One turn of the conversation under judgment. */
 export interface ConversationSignalTurn {
@@ -43,10 +43,7 @@ export type ConversationSignalName = (typeof CONVERSATION_SIGNAL_NAMES)[number];
  * Fixed pack of independent yes/no signals. Ask them together over the same
  * conversation state; answers cannot see one another.
  */
-export const CONVERSATION_SIGNAL_QUESTIONS: Record<
-  ConversationSignalName,
-  ConversationSignalQuestion
-> = {
+export const CONVERSATION_SIGNAL_QUESTIONS = {
   user_frustrated: {
     type: 'boolean',
     instructions:
@@ -95,24 +92,26 @@ export const CONVERSATION_SIGNAL_QUESTIONS: Record<
         'The assistant was not corrected; any clarification is not fixing an assistant mistake.',
     },
   },
-};
+} satisfies Record<ConversationSignalName, ConversationSignalQuestion>;
 
 /** Default P(true) cutoffs for `yes` / `no` labels. Tune on labeled traffic. */
-export const DEFAULT_CONVERSATION_SIGNAL_THRESHOLDS: Record<
-  ConversationSignalName,
-  number
-> = {
+export const DEFAULT_CONVERSATION_SIGNAL_THRESHOLDS = {
   user_frustrated: 0.7,
   user_follow_up: 0.7,
   user_disagrees: 0.7,
   outcome_resolved: 0.7,
   agent_corrected: 0.7,
+} satisfies Record<ConversationSignalName, number>;
+
+/** The JSON state of a conversation-signal call. */
+export type ConversationSignalState = {
+  turns: Array<Pick<ConversationSignalTurn, 'role' | 'text'>>;
 };
 
-/** Named JSON state for the evaluate call — not a single string blob. */
-export function conversationSignalState(input: ConversationSignalInput): {
-  turns: ConversationSignalTurn[];
-} {
+/** Named JSON state for the decision call — not a single string blob. */
+export function conversationSignalState(
+  input: ConversationSignalInput,
+): ConversationSignalState {
   return {
     turns: input.turns.map((turn) => ({ role: turn.role, text: turn.text })),
   };
@@ -129,7 +128,7 @@ export interface ConversationSignalResult {
  * Non-boolean answers and unknown keys are skipped.
  */
 export function conversationSignalResults(
-  answers: Record<string, AiSdkEvaluationAnswer>,
+  answers: Record<string, AiSdkDecisionAnswer>,
   thresholds: Partial<
     Record<ConversationSignalName, number>
   > = DEFAULT_CONVERSATION_SIGNAL_THRESHOLDS,
@@ -151,11 +150,11 @@ export function conversationSignalResults(
 
 export interface RunConversationSignalsOptions {
   /** Pricing lookup for `gen_ai.usage.cost.usd`; `recordCost: false` skips it. */
-  cost?: WrapEvaluationModelOptions['cost'];
-  /** Extra attributes for every evaluation span. */
-  attributes?: WrapEvaluationModelOptions['attributes'];
+  cost?: WrapDecisionModelOptions['cost'];
+  /** Extra attributes for every decision span. */
+  attributes?: WrapDecisionModelOptions['attributes'];
   /** Record `gen_ai.client.*` metrics alongside the span (default on). */
-  metrics?: WrapEvaluationModelOptions['metrics'];
+  metrics?: WrapDecisionModelOptions['metrics'];
   /** Override or subset of {@link CONVERSATION_SIGNAL_QUESTIONS}. */
   questions?: Partial<
     Record<ConversationSignalName, ConversationSignalQuestion>
@@ -165,16 +164,16 @@ export interface RunConversationSignalsOptions {
 }
 
 /**
- * Run the conversation-signal pack through an evaluation model (e.g. Jev).
- * Traces via {@link wrapEvaluationModel} and returns thresholded yes/no verdicts.
+ * Run the conversation-signal pack through a decision model (e.g. Jev).
+ * Traces via {@link wrapDecisionModel} and returns thresholded yes/no verdicts.
  */
 export async function runConversationSignals(
-  model: AiSdkEvaluationModel,
+  model: AiSdkDecisionModel,
   input: ConversationSignalInput,
   options: RunConversationSignalsOptions = {},
 ): Promise<{
   results: ConversationSignalResult[];
-  answers: AiSdkEvaluationResult['answers'];
+  answers: AiSdkDecisionResult['answers'];
 }> {
   const thresholds = {
     ...DEFAULT_CONVERSATION_SIGNAL_THRESHOLDS,
@@ -184,16 +183,21 @@ export async function runConversationSignals(
     ...CONVERSATION_SIGNAL_QUESTIONS,
     ...options.questions,
   };
-  const traced = wrapEvaluationModel(model, {
+  const traced = traceDecisionModel(model, {
     cost: options.cost,
     attributes: options.attributes,
     metrics: options.metrics,
     booleanThresholds: thresholds,
   });
-  const result = await traced.doEvaluate({
-    state: conversationSignalState(input),
+  const result = await traced.doDecide({
+    state: [
+      {
+        type: 'json',
+        value: conversationSignalState(input),
+      },
+    ],
     questions,
-  } as never);
+  });
   return {
     answers: result.answers,
     results: conversationSignalResults(result.answers, thresholds),

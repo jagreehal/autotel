@@ -118,6 +118,31 @@ schema emitted by `autotel-audit`. See
 `autotel-mcp-instrumentation` (prompt-injection verdicts, output-budget
 breaches, untrusted-content tool calls). See [MCP](/autotel/integrations/mcp/).
 
+#### Ask a question about logs
+
+`--ask` ranks the logs a search finds by the probability that the answer to a
+yes/no question is yes. Check the cost first:
+
+```bash
+npx autotel query logs --service-name checkout --limit 200 \
+  --ask "Did a customer pay without getting an order?" --dry-run
+
+npx autotel query logs --service-name checkout --limit 200 \
+  --ask "Did a customer pay without getting an order?" --model <gateway-model-id>
+```
+
+- The model runs through your project's `ai` package (`ai@^7.1.21`) and the AI
+  Gateway, so it needs `AI_GATEWAY_API_KEY`. There is no default model.
+- Logs are redacted with autotel's `strict` preset and cut down before they
+  are sent. The answers carry the logs as the backend returned them.
+- Logs that differ only in trace, span and request ids or by a few milliseconds
+  share one call. `calls`, `shared` and `inputTokens` report what a run used.
+- Only the logs the search returned are asked about: compare `searched` with
+  `totalCount`, and raise `--limit` for more.
+- Up to eight calls run at a time. A failed call ends the run with
+  `AUTOTEL_E_ASK_FAILED`, and `retryable: true` says to run it again. A log the
+  model declines to judge is left out and counted in `refused`.
+
 All backend-touching commands accept:
 
 ```bash

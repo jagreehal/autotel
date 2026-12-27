@@ -61,6 +61,13 @@ describe('defineErrorCatalog', () => {
     expect(billing.LEGACY.code).toBe('BILLING_LEGACY_42');
   });
 
+  it('exposes static text on the builder, and none that needs params', () => {
+    expect(billing.PAYMENT_DECLINED.message).toBe('Card declined');
+    expect(billing.PAYMENT_DECLINED.why).toBe('The issuer rejected the charge');
+    expect(billing.INSUFFICIENT_FUNDS.message).toBeUndefined();
+    expect(billing.INSUFFICIENT_FUNDS.why).toBeUndefined();
+  });
+
   it('matches its own errors and rejects others', () => {
     const declined = billing.PAYMENT_DECLINED();
     const funds = billing.INSUFFICIENT_FUNDS({ available: 1, required: 2 });

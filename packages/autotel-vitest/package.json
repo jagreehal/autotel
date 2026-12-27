@@ -98,9 +98,9 @@
     "autotel-devtools": "workspace:*",
     "executable-stories-formatters": "1.27.0",
     "executable-stories-vitest": "8.11.1",
-    "tsdown": "^0.23.1",
+    "tsdown": "^0.23.12",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "repository": {
     "type": "git",

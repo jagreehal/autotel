@@ -203,16 +203,16 @@ recordModelWarnings(ctx, [{ type: 'unsupported-setting', setting: 'topK' }]);
 `runConversationSignals(model, { turns })` asks five independent yes/no
 questions (`user_frustrated`, `user_follow_up`, `user_disagrees`,
 `outcome_resolved`, `agent_corrected`) over one conversation state through an
-AI SDK evaluation model such as TypeSafe Jev. Each answer lands as a
+AI SDK decision model such as TypeSafe Jev. Each answer lands as a
 `gen_ai.evaluation.result` event labelled `yes`/`no` from per-signal
 `thresholds` (default 0.7). For your own questions, pass
-`booleanThresholds` to `wrapEvaluationModel`.
+`booleanThresholds` to `wrapDecisionModel`.
 
 ```typescript
 import { runConversationSignals } from 'autotel-genai';
 
 const { results } = await runConversationSignals(
-  typeSafeAi.evaluationModel('jev-1.13.0'),
+  typeSafeAi.decisionModel('jev-1.13.0'),
   { turns },
   { thresholds: { user_frustrated: 0.8 } },
 );
@@ -252,9 +252,12 @@ splittable by prompt change.
 ### Request judgments: `autotel-genai/signals` (experimental)
 
 `defineSignal` declares a yes/no, pick-one or rubric question about a finished
-request span, with a `when` predicate and optional `keep` and `cacheKey`.
+request span, with a `when` predicate and optional `keep` (a function, or a confidence
+threshold such as `0.8` on a yes/no) and `cacheKey` (`errorFingerprint` groups
+repeats of one error). `knownError([catalog])` matches uncataloged errors to
+your `defineErrorCatalog` entries, or to `new`.
 `createSignals({ model, signals })` batches the signals due for one request into
-one call to an AI SDK evaluation model you supply (no default model or key).
+one call to an AI SDK decision model you supply (no default model or key).
 Register it in `spanEnrichers` so pending answers drain before export; with your
 own `NodeSDK`, wrap it as `new EnrichedSpanProcessor([signals], [exporter])`.
 
@@ -274,8 +277,9 @@ init({ spanEnrichers: [createSignals({ model, signals: [fault] })] });
 Answers land as `signals.<name>.value`, `.confidence`, `.score` and `.kept`:
 fresh ones on a `signals {request}` child span, cached ones on the request span.
 Attributes are redacted before they reach the model; `state` narrows what is
-sent. `stats()` reports calls, skipped, errors, cached and kept. Use
-`scriptedEvaluationModel` in tests.
+sent. `stats()` reports calls, skipped, errors, refused, cached, kept and
+`inputTokens`. Use
+`scriptedDecisionModel` in tests.
 
 ### Streaming performance: `autotel-genai/streaming`
 
@@ -332,8 +336,8 @@ Rule factories: `costCeiling`, `tokenCeiling`, `maxToolCalls`, `maxSteps`,
 ### Vercel AI SDK bridge
 
 The primary AI SDK path is `autotelTelemetry()` from `autotel-genai/observer`.
-Register it once and every `generateText` / `streamText` / `embed` call emits a
-live canonical `gen_ai.*` span tree with cost, streaming timing, nested tool
+Register it once and every `generateText` / `streamText` / `embed` /
+`experimental_decide` call emits a live canonical `gen_ai.*` span tree with cost, streaming timing, nested tool
 execution, and nested provider HTTP spans:
 
 ```typescript
@@ -353,6 +357,11 @@ the GenAI metrics (durations, token histograms, usage counters) and set
 Use `subscribeAiTelemetry()` when you cannot add a registration call. It emits
 the same `invoke_agent > chat > execute_tool` tree with usage and cost, but not
 the per-call streaming timing that only the lifecycle integration sees.
+
+Both paths record `experimental_decide` as a `decide {model}` span with a
+`gen_ai.evaluation.result` event per answer. Use `wrapDecisionModel` when one
+model needs `booleanThresholds` or its own attributes. A wrapped model keeps one
+span per call.
 
 For `LegacyOpenTelemetry`/older versions, or to enrich spans another
 integration already emitted, use the legacy bridge:

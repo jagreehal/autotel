@@ -13,11 +13,11 @@
   "dependencies": {
     "@opentelemetry/api": "^1.10.0",
     "@sentry/browser": "11.9.0",
-    "@sentry/node": "^11.8.0",
+    "@sentry/node": "^11.29.0",
     "autotel": "workspace:*",
     "autotel-sentry": "workspace:*",
     "autotel-web": "workspace:*",
-    "dotenv": "^18.0.8",
+    "dotenv": "^18.0.10",
     "esbuild": "^0.28.2",
     "pino": "^10.4.0"
   },

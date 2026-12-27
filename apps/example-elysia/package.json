@@ -10,7 +10,7 @@
   "dependencies": {
     "autotel": "workspace:*",
     "autotel-adapters": "workspace:*",
-    "elysia": "^1.4.30"
+    "elysia": "^1.4.34"
   },
   "devDependencies": {
     "typescript": "^7.0.2"

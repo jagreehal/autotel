@@ -137,6 +137,18 @@ exactly aligned with them.
     (no canonical `gen_ai` operation in the `1.42.0-dev` registry). When changing any of these, keep
     them assignable to the real `ai` `Telemetry` interface (compile-check against
     the published `ai` types).
+- `src/ai-sdk-decide.ts`: `wrapDecisionModel()`, a `decide {model}` span around an
+  AI SDK `DecisionModelV4`. We call `doDecide` directly, so `state` is the
+  model's array of parts, not the plain value `experimental_decide` accepts, and
+  a refusal is an answer, not a thrown `DecisionRefusalError`.
+- `src/observer/ai-sdk-decision.ts`: `experimental_decide` for both AI SDK
+  observers. The span opens when the call finishes, backdated, because
+  `wrapDecisionModel` may claim the call through `src/traced-decisions.ts` until
+  it ends. The model's `state`, or the `questions` object on the channel,
+  matches the two: the SDK passes both on unchanged.
+- `src/signals.ts` (subpath `autotel-genai/signals`): `createSignals()`, the
+  processor. `src/signal-definition.ts` holds `defineSignal` and verdicts,
+  `src/known-error.ts` and `src/error-fingerprint.ts` the ready-made parts.
 - `src/agent/`: agent identity / delegation / policy / audit governance
   (absorbed from the former `autotel-agent` package). Includes Google SAIF-aligned
   security attrs (`AGENT_SECURITY_ATTR`, `recordHumanApproval`, `recordInputProvenance`,

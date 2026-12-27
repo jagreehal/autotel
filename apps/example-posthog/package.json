@@ -14,14 +14,14 @@
     "autotel": "workspace:*",
     "autotel-posthog": "workspace:*",
     "autotel-web": "workspace:*",
-    "dotenv": "^18.0.8",
+    "dotenv": "^18.0.10",
     "esbuild": "^0.28.2",
     "posthog-js": "1.456.6"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
+    "playwright": "1.64.1",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
-    "playwright": "1.64.1"
+    "typescript": "^7.0.2"
   }
 }

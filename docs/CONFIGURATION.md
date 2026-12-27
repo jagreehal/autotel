@@ -203,9 +203,11 @@ Every preset also scrubs two kinds of value no pattern recognises:
 - **URL query values.** `url.full`, `url.query`, `http.url` and `http.target` keep their parameter names and lose their values, in the query and in a fragment: `…/balances?on_behalf_of=REDACTED`, as the HTTP semantic conventions recommend. Query strings carry account ids, emails and signed tokens.
 - **MongoDB query literals.** On a span whose `db.system` is `mongodb`, the values in `db.query.text` / `db.statement` become `?`, keeping field names, the query's shape, and field paths (`"$total"`) inside `$expr` and expression stages such as `$group`. Prisma's MongoDB engine inlines every value it queries or writes.
 
-A custom config turns these on with `urlQueryValues: true` and `mongoQueryLiterals: true`.
+Key rules also apply where text writes a name out: `login failed password=hunter2` or `{"apiKey":"…"}` in an error message, stack, span status message or log body, and `?access_token=…` or `#token=…` in any string. The value becomes `[REDACTED]` and the rest of the text stays. An array or object goes whole, and an `authorization` value with a scheme other than `Bearer` or `Basic` goes to the end of its line. An unquoted `password: value` stays, since prose uses colons too; `X-Api-Key: value` does not. A custom config gets this for its own `keyPatterns` and `paths`.
 
-Built-in value masks keep a recognizable suffix where useful: credit cards become `****1111`, emails `a***@***.com`, IPv4 `***.***.***.1`, JWTs `eyJ***.***`, and bearer tokens `Bearer ***`.
+A custom config turns the query scrubbers on with `urlQueryValues: true` and `mongoQueryLiterals: true`.
+
+Built-in value masks keep a recognizable suffix where useful: credit cards become `****1111` (only numbers that pass the Luhn checksum, so order numbers stay readable), emails `a***@***.com`, IPv4 `***.***.***.1`, JWTs `eyJ***.***`, and bearer tokens `Bearer ***`.
 
 Log records get the same rules as spans: key rules, paths, built-in patterns and a custom `redactor`. The redactor walks object bodies and nested attributes under dotted keys (`customer.password`), and a sensitive key redacts everything beneath it, binary values included. Processors passed through `logRecordProcessors` receive the redacted record. With a custom `redactor`, declare `keyPatterns` or `paths` for keys whose whole object must be redacted.
 

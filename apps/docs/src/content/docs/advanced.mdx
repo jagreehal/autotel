@@ -648,32 +648,48 @@ await send.shutdown();
 
 ### Retrying only what can succeed
 
-By default every failed attempt gets retried until `maxAttempts` runs out. A
-sink that rejects a batch with HTTP 400 rejects it three times, and the last two
-attempts buy you nothing but latency and log noise.
+A drain built with `defineHttpDrain` is retried on network errors, timeouts,
+`408`, `429`, `502`, `503` and `504`. Any other status drops the batch after
+one request, because an identical request would fail the same way. The backend's
+`Retry-After` replaces the backoff delay. One longer than `maxDelayMs` pauses
+the pipeline and keeps the batch.
 
-`shouldRetry` classifies the failure. Return `false` and the batch is dropped
-after the first attempt:
+In a drain of your own, throw a `DrainDeliveryError` to say the same:
 
 ```typescript
+import {
+  createDrainPipeline,
+  DrainDeliveryError,
+} from 'autotel/drain-pipeline';
+
 const send = createDrainPipeline<LogEvent>({
   batch: { size: 50, intervalMs: 5000 },
-  retry: {
-    maxAttempts: 3,
-    backoff: 'exponential',
-    shouldRetry: (error) => !isClientError(error),
+  retry: { maxAttempts: 3, backoff: 'exponential' },
+  onDropped: (events, error, reason) => {
+    droppedEvents.add(events.length, { reason });
   },
 })(async (batch) => {
-  await logService.send(batch);
+  const result = await logService.send(batch);
+  if (result.tooLarge) {
+    throw new DrainDeliveryError('Batch too large', { retryable: false });
+  }
 });
 ```
 
-The classifier receives the error, the attempt number, and the batch. A
-classifier that throws stops the retries and surfaces its own error, so a bug in
-your classification never turns into an infinite loop.
+Any other error is retried until `maxAttempts` runs out. For errors you do not
+throw yourself, `retry.shouldRetry(error, attempt, batch)` classifies them:
+return `false` to drop the batch. A classifier that throws stops the retries and
+surfaces its own error.
 
-Keep retrying timeouts, connection resets, and 5xx responses. Stop on 4xx,
-schema rejections, and anything an identical retry cannot fix.
+### Knowing what was dropped
+
+`onDropped` gets the events, the error and a reason: `buffer-full`, `rejected`,
+`retries-exhausted`, `rate-limited`
+(`shutdown()` ran during a pause; `flush()` keeps the events), or `shutdown` (the
+event arrived after it).
+`send.stats()` counts them beside `delivered` and `skipped`, the events a drain
+had no config or payload for. Without `onDropped`, drops are
+logged at most once a minute.
 
 ## Core Analysis Loop
 

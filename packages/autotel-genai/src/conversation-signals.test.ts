@@ -1,34 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-const traceCalls: { name: unknown }[] = [];
-const fakeCtx = {
-  setAttributes: vi.fn(),
-  setAttribute: vi.fn(),
-  track: vi.fn(),
-};
-
-vi.mock('autotel', () => ({
-  withTracing:
-    (options: { name: unknown }) => (factory: (ctx: unknown) => unknown) => {
-      traceCalls.push({ name: options.name });
-      return (...args: unknown[]) =>
-        (factory(fakeCtx) as (...a: unknown[]) => unknown)(...args);
-    },
-}));
-
-vi.mock('./metrics.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./metrics.js')>()),
-  recordGenAiMetrics: () => {},
-}));
-
-const {
+import type { AiSdkDecisionCall } from './ai-sdk-decide.js';
+import {
   CONVERSATION_SIGNAL_NAMES,
   CONVERSATION_SIGNAL_QUESTIONS,
   DEFAULT_CONVERSATION_SIGNAL_THRESHOLDS,
   conversationSignalResults,
   conversationSignalState,
   runConversationSignals,
-} = await import('./conversation-signals.js');
+} from './conversation-signals.js';
+import { recordTelemetry } from './test-recording.js';
+
+const telemetry = recordTelemetry();
 
 const plantedAnswers = {
   user_frustrated: { type: 'boolean' as const, probability: 0.82 },
@@ -47,22 +29,15 @@ function fakeModel(
   return {
     provider: 'typesafe-ai.evaluation',
     modelId: 'jev-1.13.0',
-    doEvaluate: vi.fn(
-      async (_options: { state: unknown; questions: unknown }) => ({
-        answers,
-        usage: { inputTokens: 200, outputTokens: 40 },
-        response: { id: 'eval_1', modelId: 'jev-1.13.0' },
-      }),
-    ),
+    doDecide: vi.fn(async (_call: AiSdkDecisionCall) => ({
+      answers,
+      usage: { inputTokens: 200, outputTokens: 40 },
+      response: { id: 'eval_1', modelId: 'jev-1.13.0' },
+    })),
   };
 }
 
-beforeEach(() => {
-  traceCalls.length = 0;
-  fakeCtx.setAttributes.mockClear();
-  fakeCtx.setAttribute.mockClear();
-  fakeCtx.track.mockClear();
-});
+beforeEach(() => telemetry.reset());
 
 describe('CONVERSATION_SIGNAL_QUESTIONS', () => {
   it('defines a boolean question with criteria for every signal name', () => {
@@ -99,7 +74,6 @@ describe('conversationSignalState', () => {
         { role: 'user', text: 'No — rebook, not cancel' },
       ],
     });
-    expect(typeof state).toBe('object');
   });
 });
 
@@ -156,25 +130,29 @@ describe('runConversationSignals', () => {
       { cost: { recordCost: false } },
     );
 
-    expect(traceCalls[0]?.name).toBe('evaluate jev-1.13.0');
-    expect(model.doEvaluate).toHaveBeenCalledWith({
-      state: {
-        turns: [
-          { role: 'user', text: 'Rebook my flight to Tuesday' },
-          { role: 'assistant', text: 'Cancelled. Anything else?' },
-          { role: 'user', text: 'I said rebook. Please fix this.' },
-          {
-            role: 'assistant',
-            text: 'Rebooked for Tuesday. Confirmation sent.',
+    const [span] = await telemetry.spans();
+    expect(span?.name).toBe('decide jev-1.13.0');
+    expect(model.doDecide).toHaveBeenCalledWith({
+      state: [
+        {
+          type: 'json',
+          value: {
+            turns: [
+              { role: 'user', text: 'Rebook my flight to Tuesday' },
+              { role: 'assistant', text: 'Cancelled. Anything else?' },
+              { role: 'user', text: 'I said rebook. Please fix this.' },
+              {
+                role: 'assistant',
+                text: 'Rebooked for Tuesday. Confirmation sent.',
+              },
+            ],
           },
-        ],
-      },
+        },
+      ],
       questions: CONVERSATION_SIGNAL_QUESTIONS,
     });
 
-    const events = fakeCtx.track.mock.calls
-      .filter(([name]) => name === 'gen_ai.evaluation.result')
-      .map(([, data]) => data);
+    const events = await telemetry.events('gen_ai.evaluation.result');
     expect(events).toHaveLength(CONVERSATION_SIGNAL_NAMES.length);
     expect(events).toEqual(
       expect.arrayContaining([

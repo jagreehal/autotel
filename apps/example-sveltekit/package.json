@@ -8,7 +8,7 @@
     "check": "node --experimental-strip-types src/hooks.server.ts"
   },
   "dependencies": {
-    "@sveltejs/kit": "^3.1.0",
+    "@sveltejs/kit": "^3.7.0",
     "autotel": "workspace:*",
     "autotel-adapters": "workspace:*"
   },

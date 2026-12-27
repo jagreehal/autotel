@@ -61,8 +61,8 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@libsql/client": "^0.18.0",
-    "@modelcontextprotocol/node": "^2.1.1",
-    "@modelcontextprotocol/server": "^2.3.1",
+    "@modelcontextprotocol/node": "^2.1.3",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/otlp-transformer": "^0.303.0",
     "@opentelemetry/semantic-conventions": "^1.45.0",
@@ -70,21 +70,21 @@
     "autotel": "workspace:*",
     "autotel-db": "workspace:*",
     "autotel-mcp-instrumentation": "workspace:*",
-    "hono": "^4.13.13",
+    "hono": "^4.13.28",
     "protobufjs": "^8.8.1",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.3.1",
-    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/node": "^26.6.5",
     "autotel-devtools": "workspace:*",
-    "rimraf": "^6.1.3",
-    "tsdown": "^0.23.1",
+    "rimraf": "^6.1.6",
+    "tsdown": "^0.23.12",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "repository": {
     "type": "git",

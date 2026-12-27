@@ -4,7 +4,7 @@
  * Instead of `registerTelemetry(autotelTelemetry())`, subscribe to the AI SDK's
  * `ai:telemetry` Node [tracing channel](https://nodejs.org/api/diagnostics_channel.html).
  * The SDK publishes an operation span per `generateText` / `streamText` /
- * `languageModelCall` / `executeTool` / `embed` as long as the channel has a
+ * `languageModelCall` / `executeTool` / `embed` / `experimental_decide` as long as the channel has a
  * subscriber — no registration call, and it binds async context across provider
  * calls and tool executions:
  *
@@ -41,8 +41,13 @@ import {
   normalizeProvider,
   toChatRequest,
   toTokenUsage,
-  type AiSdkUsageFields,
 } from './ai-sdk-fields.js';
+import { recordDecision, type DecisionOutcome } from './ai-sdk-decision.js';
+import {
+  openDecision,
+  type ObservedDecision,
+  type OpenDecision,
+} from '../traced-decisions.js';
 import { createGenAiObserver } from './observer.js';
 import type { GenAiObserver, GenAiObserverEvent } from './types.js';
 import type { UnknownRecord } from '../values.js';
@@ -57,12 +62,10 @@ export interface ChannelMessage {
   error?: unknown;
 }
 
-interface ChannelEvent {
+interface ChannelEvent extends ObservedDecision {
   callId?: string;
   /** Telemetry `functionId`: the agent name, when the caller gave one. */
   functionId?: string;
-  provider?: string;
-  modelId?: string;
   temperature?: number;
   maxOutputTokens?: number;
   topP?: number;
@@ -80,7 +83,6 @@ interface ChannelEvent {
   instructions?: InstructionsView;
   /** Prepared tool definitions offered to the model. */
   tools?: readonly UnknownRecord[];
-  recordInputs?: boolean;
   recordOutputs?: boolean;
 }
 
@@ -121,7 +123,21 @@ export function subscribeAiTelemetry(
   const ids = new WeakMap<ChannelMessage, string>();
   // The span each operation started inside, when the SDK ran it in a tool.
   const parents = new WeakMap<ChannelMessage, string>();
+  const decisions = new WeakMap<ChannelMessage, OpenDecision>();
   let seq = 0;
+
+  function endDecision(message: ChannelMessage): void {
+    const decision = decisions.get(message);
+    if (!decision) return;
+    decisions.delete(message);
+    recordDecision(observe, {
+      id: message.event?.callId ?? `op:${seq++}`,
+      parentId: parents.get(message),
+      decision,
+      outcome: message.result,
+      error: message.error,
+    });
+  }
 
   function idFor(message: ChannelMessage): string | undefined {
     const known = ids.get(message);
@@ -154,6 +170,13 @@ export function subscribeAiTelemetry(
 
   const handlers = {
     start(message: ChannelMessage) {
+      if (message.type === 'experimental_decide') {
+        decisions.set(
+          message,
+          openDecision({ ...message.event, state: undefined }),
+        );
+        return;
+      }
       const event = message.event ?? {};
       const callId = event.callId ?? `op:${seq}`;
       const id = idFor(message);
@@ -223,12 +246,14 @@ export function subscribeAiTelemetry(
     },
 
     asyncEnd(message: ChannelMessage) {
+      endDecision(message);
       const id = ids.get(message);
       if (id === undefined) return;
       closeSpan(observe, message, id, captureContent);
     },
 
     error(message: ChannelMessage) {
+      endDecision(message);
       const id = ids.get(message);
       if (id === undefined) return;
       // `closeSpan` reads `message.error`; route by type to the right end event.
@@ -315,11 +340,9 @@ function closeSpan(
   }
 }
 
-interface ResultView {
+interface ResultView extends DecisionOutcome {
   content?: readonly ContentPartView[];
   /** The model's own reason is `raw`; the span records the SDK's `unified`. */
   finishReason?: { unified?: string; raw?: string };
   output?: unknown;
-  response?: { id?: string; modelId?: string };
-  usage?: AiSdkUsageFields;
 }

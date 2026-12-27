@@ -15,7 +15,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@pact-foundation/pact": "^17.1.4",
+    "@pact-foundation/pact": "^17.1.6",
     "autotel": "workspace:*",
     "autotel-pact": "workspace:*",
     "zod": "4.6.7"

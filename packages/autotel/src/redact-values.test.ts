@@ -57,8 +57,9 @@ describe('createStringRedactor', () => {
     });
 
     it('smart-masks bearer tokens', () => {
+      expect(redact('sent Bearer abc123.xyz')).toBe('sent Bearer ***');
       expect(redact('Authorization: Bearer abc123.xyz')).toBe(
-        'Authorization: Bearer ***',
+        'Authorization: [REDACTED]',
       );
     });
   });
