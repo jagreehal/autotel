@@ -9,11 +9,11 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/amazon-bedrock": "5.0.118",
-    "@aws-sdk/credential-providers": "^3.1152.0",
+    "@ai-sdk/amazon-bedrock": "5.0.173",
+    "@aws-sdk/credential-providers": "^3.1197.0",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/sdk-trace": "^3.2.0",
-    "ai": "7.0.143",
+    "ai": "7.1.21",
     "autotel": "workspace:*",
     "autotel-aws": "workspace:*",
     "autotel-bedrock": "workspace:*",

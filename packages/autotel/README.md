@@ -2093,28 +2093,26 @@ If you want batching/retry behavior for canonical drains, wrap `drain`
 with `createDrainPipeline()` style logging:
 
 ```typescript
-import { createDrainPipeline, init } from 'autotel';
+import { createDrainPipeline, defineHttpDrain, init } from 'autotel';
 
 const pipeline = createDrainPipeline({
   batch: { size: 50, intervalMs: 2000 },
-  retry: {
-    maxAttempts: 3,
-    backoff: 'exponential',
-    // Do not retry permanent client errors. Keep 429 retryable if desired.
-    shouldRetry: (error) =>
-      !(error instanceof HttpError) ||
-      error.status === 429 ||
-      error.status >= 500,
-  },
+  retry: { maxAttempts: 3, backoff: 'exponential' },
   maxBufferSize: 1000,
+  onDropped: (events, error, reason) => metrics.add(events.length, { reason }),
 });
 
-const drain = pipeline(async (batch) => {
-  await fetch('https://logs.example.com/ingest', {
-    method: 'POST',
-    body: JSON.stringify(batch.map((ctx) => ctx.event)),
-  });
-});
+const drain = pipeline(
+  defineHttpDrain({
+    name: 'logs',
+    resolve: () => ({ url: 'https://logs.example.com/ingest' }),
+    encode: (contexts, { url }) => ({
+      url,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(contexts.map((ctx) => ctx.event)),
+    }),
+  }),
+);
 
 init({
   service: 'my-app',
@@ -2127,6 +2125,10 @@ init({
 
 await drain.flush();
 ```
+
+A `defineHttpDrain` failure is retried only when it can succeed: network errors, timeouts, `408`, `429`, `502`, `503` and `504`. A `Retry-After` replaces the backoff delay, and one longer than `maxDelayMs` pauses the pipeline with the batch kept. In your own drain, throw `DrainDeliveryError` with `retryable` and `retryAfterMs` to say the same.
+
+Every dropped event has a reason: `buffer-full`, `rejected`, `retries-exhausted`, `rate-limited` (`shutdown()` ran during a pause) or `shutdown` (the event arrived after it). `drain.stats()` counts them beside `delivered` and `skipped`, the events a drain had no config or payload for. Without `onDropped`, drops are logged at most once a minute.
 
 ### parseError (Frontend/API Consumers)
 

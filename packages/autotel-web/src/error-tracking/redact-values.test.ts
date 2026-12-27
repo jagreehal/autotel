@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { createStringRedactor } from './redact-values';
 
@@ -19,6 +20,51 @@ describe('createStringRedactor', () => {
     expect(redact('Contacts: a@example.com and b@example.com')).toBe(
       'Contacts: [REDACTED] and [REDACTED]',
     );
+  });
+
+  it('keeps a 16-digit number that fails the Luhn checksum', () => {
+    const redact = createStringRedactor('default');
+    expect(redact('order 1766830433000123')).toBe('order 1766830433000123');
+  });
+
+  it('redacts secrets written into error text and URLs', () => {
+    const redact = createStringRedactor('default');
+    expect(redact('login failed password=hunter2 user=bob')).toBe(
+      'login failed password=[REDACTED] user=bob',
+    );
+    expect(
+      redact('GET https://a.example/cb?access_token=t1 {"apiKey":"k"}'),
+    ).toBe(
+      'GET https://a.example/cb?access_token=[REDACTED] {"apiKey":"[REDACTED]"}',
+    );
+    expect(createStringRedactor('pci-dss')('password=x')).toBe('password=x');
+  });
+
+  it('stays fast on a long run that holds no address', () => {
+    const start = performance.now();
+    createStringRedactor('strict')('a.'.repeat(50_000));
+    createStringRedactor('strict')('a@' + 'a.'.repeat(50_000));
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it('strict replaces a whole API key', () => {
+    const redact = createStringRedactor('strict');
+    expect(redact('failed api_key=SG.abcdefgh.s1 {"apiKey":["s1"]}')).toBe(
+      'failed [REDACTED] {"apiKey":[REDACTED]}',
+    );
+  });
+
+  it('shares its secret-text rules with autotel, and no lookbehind', () => {
+    const web = readFileSync(
+      new URL('secret-text.ts', import.meta.url),
+      'utf8',
+    );
+    const node = readFileSync(
+      new URL('../../../autotel/src/secret-text.ts', import.meta.url),
+      'utf8',
+    );
+    expect(web).toBe(node);
+    expect(web).not.toMatch(/\(\?<[!=]/);
   });
 
   it('returns input unchanged when no match', () => {

@@ -409,8 +409,8 @@ const honeyToken = createHoneyTokenTool({
 ### Vercel AI SDK
 
 Register `autotelTelemetry()` once and every `generateText` / `streamText` /
-`generateObject` / `streamObject` / `embed` call streams a canonical `gen_ai.*`
-span tree. Live, as it runs:
+`generateObject` / `streamObject` / `embed` / `experimental_decide` call streams
+a canonical `gen_ai.*` span tree. Live, as it runs:
 
 ```ts
 import { registerTelemetry } from 'ai';
@@ -438,6 +438,14 @@ and it pulls in **no** dependency on `ai`. The returned object satisfies the
 including under `exactOptionalPropertyTypes: true`.
 Embeddings open on `onEmbedStart` so span duration is the real model call.
 `rerank` has no canonical `gen_ai` operation and is intentionally not mapped.
+
+**Decisions.** Each `experimental_decide` call is one `decide {model}` span with
+usage and cost, plus a `gen_ai.evaluation.result` event per answer. A refusal is
+an answer labelled `refusal`; with `recordInputs` or `recordOutputs` set to
+`false` the SDK hides which kind of error it was, and the span is an error. Use `wrapDecisionModel` instead to set
+`booleanThresholds` or your own attributes for one model. Its calls keep one span
+each when both are in place. If raw and wrapped calls to one model overlap, leave `recordInputs` on, and with
+`subscribeAiTelemetry()` give each call its own `questions` object.
 
 **`ToolLoopAgent`.** Agents run the same lifecycle, but their telemetry settings
 live on the **constructor**, not on `.generate()`. Passing `telemetry` to
@@ -696,19 +704,23 @@ wherever the spans land.
 
 ### Signals: model judgments on requests (experimental)
 
-`autotel-genai/signals` asks an evaluation model questions about finished
+`autotel-genai/signals` asks a decision model questions about finished
 requests and records the answer as a typed attribute with a confidence:
 `signals.fault.value = 'upstream'`, `signals.fault.confidence = 0.93`. Group by
 it, alert on it, or use it to keep requests sampling would drop. It is built on
-the AI SDK's `experimental_evaluate` model contract, so it is experimental.
+the AI SDK's `experimental_decide` model contract, so it is experimental.
 
 You bring the model. There is no default model or provider and no key handling:
-pass any AI SDK evaluation model (`EvaluationModelV4`), configured the way that
+pass any AI SDK decision model (`DecisionModelV4`), configured the way that
 provider documents.
 
 ```ts
 import { init } from 'autotel';
-import { createSignals, defineSignal } from 'autotel-genai/signals';
+import {
+  createSignals,
+  defineSignal,
+  errorFingerprint,
+} from 'autotel-genai/signals';
 
 const fault = defineSignal({
   name: 'fault',
@@ -719,21 +731,21 @@ const fault = defineSignal({
     app: 'Our own code or configuration',
     upstream: 'A third-party dependency failed',
   },
-  cacheKey: (e) => String(e['error.type'] ?? e.name),
+  cacheKey: errorFingerprint, // one call for a storm of the same error
 });
 
 const silentFailure = defineSignal({
   name: 'silent_failure',
   when: (e) => e.status === 200 && e.name === 'POST /api/checkout',
   ask: 'Returned 200, but the customer did not get what they came for',
-  keep: (v) => v.value && v.confidence > 0.8,
+  keep: 0.8, // yes with a confidence above 0.8
 });
 
 init({
   service: 'shop',
   spanEnrichers: [
     createSignals({
-      model: evaluationModel, // any AI SDK evaluation model
+      model: decisionModel, // any AI SDK decision model
       signals: [fault, silentFailure],
       budget: { perMinute: 600 },
     }),
@@ -751,7 +763,7 @@ init({
   one request go into one model call.
 - **Where answers land:** a span is immutable once it ends and a model call is
   async, so fresh answers go on a `signals {request}` child span in the same
-  trace, which also parents the traced `evaluate` call. Answers served from
+  trace, which also parents the traced `decide` call. Answers served from
   `cacheKey` are known at once and go on the request span itself.
 - **`keep`:** tail sampling decides per span when the span ends. A cached answer
   that keeps marks the request span kept before tail sampling reads it. A fresh
@@ -763,11 +775,36 @@ init({
   `redact` (default: the `default` redaction preset, because request spans reach
   this processor before the export pipeline's redactor). Use `state` to send
   only the fields a question needs, and `maxStateChars` to skip large requests.
-- **Failure:** over budget, during the cooldown after a failed call, or past
-  `timeoutMs` (default 2s), requests go unjudged and pass through unchanged.
-  `stats()` counts calls, skipped, errors, cached and kept.
-- **Tests:** `scriptedEvaluationModel((name, question, state) => answer)` stands
+- **`cacheKey`:** requests with the same key share one verdict for `cacheTtlMs`
+  (default 5 minutes), and requests that end while a call for that key is out
+  join it. `errorFingerprint` keys on the error's type and message with ids,
+  times, emails and numbers taken out.
+- **Budget:** `budget.perMinute` refills evenly and holds at most ten seconds'
+  worth for a burst; `budget.maxConcurrent` (default 16) caps calls in flight.
+- **Failure:** over budget, past `timeoutMs` (default 2s), or for
+  `budget.cooldownMs` after three failed calls in a row, requests go unjudged
+  and pass through unchanged. A question the model refuses records no verdict
+  and is not a failure. `stats()` counts calls, skipped, errors, refused,
+  cached, kept and input tokens.
+- **Tests:** `scriptedDecisionModel((name, question, state) => answer)` stands
   in for a provider and records every call.
+
+#### Which catalog error is this?
+
+`knownError` matches errors your app did not throw through
+`defineErrorCatalog` (a raw Stripe error, a library exception) to the entry
+describing the same failure, or to `new` when none does. The model reads each
+entry's `message` and `why`; errors already carrying a catalog code are skipped.
+
+```ts
+import { createSignals, knownError } from 'autotel-genai/signals';
+
+createSignals({ model, signals: [knownError([billingErrors, authErrors])] });
+// signals.known_error.value = 'billing.PAYMENT_DECLINED'
+```
+
+Alert on `signals.known_error.value = 'new'`: a failure your catalog does not
+describe.
 
 ### Sending the same spans to PostHog
 

@@ -39,6 +39,7 @@ import {
   type SpanOptions,
   type TimeInput,
 } from '@opentelemetry/api';
+import { track as trackEvent } from 'autotel';
 import {
   genAiAgentAttributes,
   genAiRequestAttributes,
@@ -49,7 +50,11 @@ import {
   type GenAiAttributeMap,
 } from '../attributes.js';
 import { estimateLLMCost, priceAsOf, type TokenUsage } from '../cost.js';
-import { setGenAiContent, type GenAiContentSink } from '../events.js';
+import {
+  recordEvaluationResult,
+  setGenAiContent,
+  type GenAiContentSink,
+} from '../events.js';
 import { genAiMetricsOwned, hasActiveAgentInvocation } from '../invocation.js';
 import { recordGenAiMetrics } from '../metrics.js';
 import {
@@ -200,7 +205,7 @@ export function createGenAiObserver(
     registry.reapDescendants(event.id, ORPHAN_MESSAGE, event.endTime);
     decorate?.(span);
     if (event.error !== undefined) {
-      const message = errorMessage(event.error);
+      const message = errorMessage(event);
       track(span, { 'error.type': errorTypeOf(event.error) });
       span.setStatus({ code: SpanStatusCode.ERROR, message });
       // The SDK normalizes a string or Error; hand it the original Error when
@@ -324,6 +329,13 @@ export function createGenAiObserver(
           timePerOutputChunk;
       }
       span.setAttributes(streamingAttrs);
+    }
+    if (event.evaluations?.length) {
+      const { evaluations } = event;
+      otelContext.with(otelTrace.setSpan(otelContext.active(), span), () => {
+        for (const evaluation of evaluations)
+          recordEvaluationResult({ track: trackEvent }, evaluation);
+      });
     }
     const content = approvedContent(event);
     if (content?.type === 'chat.end') {
@@ -504,7 +516,7 @@ function timeMs(time: TimeInput | undefined): number {
   return time;
 }
 
-function errorMessage(error: unknown): string | undefined {
+function errorMessage({ error }: SpanEnd): string | undefined {
   if (error === undefined) return undefined;
   const text = asString(error);
   if (text !== undefined) return text || undefined;

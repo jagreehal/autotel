@@ -10,7 +10,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.3.1",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@opentelemetry/sdk-trace": "^3.2.0",
     "autotel": "workspace:*",
     "autotel-mcp-instrumentation": "workspace:*",

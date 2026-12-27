@@ -199,17 +199,17 @@ export type {
   AutotelEnrichOptions,
 } from './ai-sdk-bridge.js';
 export {
-  wrapEvaluationModel,
+  wrapDecisionModel,
   evaluationScore,
-  GEN_AI_OPERATION_EVALUATE,
-} from './ai-sdk-evaluate.js';
+  GEN_AI_OPERATION_DECIDE,
+} from './ai-sdk-decide.js';
 export type {
-  AiSdkEvaluationAnswer,
-  AiSdkEvaluationModel,
-  AiSdkEvaluationResult,
-  WrapEvaluationModelOptions,
+  AiSdkDecisionAnswer,
+  AiSdkDecisionModel,
+  AiSdkDecisionResult,
+  WrapDecisionModelOptions,
   EvaluationScoreOptions,
-} from './ai-sdk-evaluate.js';
+} from './ai-sdk-decide.js';
 export {
   CONVERSATION_SIGNAL_NAMES,
   CONVERSATION_SIGNAL_QUESTIONS,

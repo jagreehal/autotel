@@ -1,28 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  evaluationScore,
+  wrapDecisionModel,
+  type AiSdkDecisionCall,
+  type AiSdkDecisionResult,
+} from './ai-sdk-decide.js';
+import { recordTelemetry } from './test-recording.js';
 
-const traceCalls: { name: unknown }[] = [];
-const fakeCtx = {
-  setAttributes: vi.fn(),
-  setAttribute: vi.fn(),
-  track: vi.fn(),
+const telemetry = recordTelemetry();
+const call: AiSdkDecisionCall = {
+  state: [{ type: 'text', text: 's' }],
+  questions: {},
 };
-
-vi.mock('autotel', () => ({
-  withTracing:
-    (options: { name: unknown }) => (factory: (ctx: unknown) => unknown) => {
-      traceCalls.push({ name: options.name });
-      return (...args: unknown[]) =>
-        (factory(fakeCtx) as (...a: unknown[]) => unknown)(...args);
-    },
-}));
-
-vi.mock('./metrics.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./metrics.js')>()),
-  recordGenAiMetrics: () => {},
-}));
-
-const { wrapEvaluationModel, evaluationScore } =
-  await import('./ai-sdk-evaluate.js');
 
 const jevResult = {
   answers: {
@@ -45,18 +34,14 @@ function fakeModel() {
     provider: 'typesafe-ai.evaluation',
     modelId: 'jev-latest',
     supportedQuestionTypes: ['choice', 'score', 'boolean'] as const,
-    doEvaluate: vi.fn(
-      async (_options: { state: unknown; questions: unknown }) => jevResult,
+    doDecide: vi.fn(
+      async (_call: AiSdkDecisionCall): Promise<AiSdkDecisionResult> =>
+        jevResult,
     ),
   };
 }
 
-beforeEach(() => {
-  traceCalls.length = 0;
-  fakeCtx.setAttributes.mockClear();
-  fakeCtx.setAttribute.mockClear();
-  fakeCtx.track.mockClear();
-});
+beforeEach(() => telemetry.reset());
 
 describe('evaluationScore', () => {
   it('maps each answer type to a score value and label', () => {
@@ -70,6 +55,9 @@ describe('evaluationScore', () => {
     expect(evaluationScore(jevResult.answers.urgent)).toEqual({
       scoreValue: 0.97,
     });
+    expect(evaluationScore({ type: 'refusal' })).toEqual({
+      scoreLabel: 'refusal',
+    });
     expect(evaluationScore({ type: 'choice', choice: 'x' })).toEqual({
       scoreLabel: 'x',
       scoreValue: undefined,
@@ -77,16 +65,15 @@ describe('evaluationScore', () => {
   });
 });
 
-describe('wrapEvaluationModel', () => {
+describe('wrapDecisionModel', () => {
   it('keeps the model contract and passes the call through unchanged', async () => {
     const model = fakeModel();
-    const wrapped = wrapEvaluationModel(model);
-    const call = { state: { ticket: 'deploy failed' }, questions: {} };
+    const wrapped = wrapDecisionModel(model);
 
-    const result = await wrapped.doEvaluate(call);
+    const result = await wrapped.doDecide(call);
 
     expect(result).toBe(jevResult);
-    expect(model.doEvaluate).toHaveBeenCalledWith(call);
+    expect(model.doDecide).toHaveBeenCalledWith(call);
     expect(wrapped.provider).toBe('typesafe-ai.evaluation');
     expect(wrapped.modelId).toBe('jev-latest');
     expect(wrapped.specificationVersion).toBe('v4');
@@ -97,41 +84,30 @@ describe('wrapEvaluationModel', () => {
     ]);
   });
 
-  it('opens an `evaluate {model}` span with gen_ai request, response and usage attributes', async () => {
-    await wrapEvaluationModel(fakeModel(), {
+  it('opens a `decide {model}` span with gen_ai request, response and usage attributes', async () => {
+    await wrapDecisionModel(fakeModel(), {
       cost: { recordCost: false },
-    }).doEvaluate({ state: 's', questions: {} });
+    }).doDecide(call);
 
-    expect(traceCalls[0]?.name).toBe('evaluate jev-latest');
-    expect(fakeCtx.setAttributes).toHaveBeenCalledWith(
-      expect.objectContaining({
-        'gen_ai.operation.name': 'evaluate',
-        'gen_ai.provider.name': 'typesafe-ai.evaluation',
-        'gen_ai.request.model': 'jev-latest',
-      }),
-    );
-    expect(fakeCtx.setAttributes).toHaveBeenCalledWith(
-      expect.objectContaining({
-        'gen_ai.response.model': 'jev-2026-09',
-        'gen_ai.response.id': 'resp_1',
-      }),
-    );
-    expect(fakeCtx.setAttributes).toHaveBeenCalledWith(
-      expect.objectContaining({
-        'gen_ai.usage.input_tokens': 540,
-        'gen_ai.usage.output_tokens': 94,
-      }),
-    );
+    const [span] = await telemetry.spans();
+    expect(span?.name).toBe('decide jev-latest');
+    expect(span?.attributes).toMatchObject({
+      'gen_ai.operation.name': 'decide',
+      'gen_ai.provider.name': 'typesafe-ai.evaluation',
+      'gen_ai.request.model': 'jev-latest',
+      'gen_ai.response.model': 'jev-2026-09',
+      'gen_ai.response.id': 'resp_1',
+      'gen_ai.usage.input_tokens': 540,
+      'gen_ai.usage.output_tokens': 94,
+    });
   });
 
   it('emits one gen_ai.evaluation.result event per answer', async () => {
-    await wrapEvaluationModel(fakeModel(), {
+    await wrapDecisionModel(fakeModel(), {
       cost: { recordCost: false },
-    }).doEvaluate({ state: 's', questions: {} });
+    }).doDecide(call);
 
-    const events = fakeCtx.track.mock.calls
-      .filter(([name]) => name === 'gen_ai.evaluation.result')
-      .map(([, data]) => data);
+    const events = await telemetry.events('gen_ai.evaluation.result');
     expect(events).toEqual([
       expect.objectContaining({
         'gen_ai.evaluation.name': 'urgent',
@@ -152,14 +128,12 @@ describe('wrapEvaluationModel', () => {
   });
 
   it('labels boolean answers when booleanThresholds are set', async () => {
-    await wrapEvaluationModel(fakeModel(), {
+    await wrapDecisionModel(fakeModel(), {
       cost: { recordCost: false },
       booleanThresholds: { urgent: 0.9 },
-    }).doEvaluate({ state: 's', questions: {} });
+    }).doDecide(call);
 
-    const events = fakeCtx.track.mock.calls
-      .filter(([name]) => name === 'gen_ai.evaluation.result')
-      .map(([, data]) => data);
+    const events = await telemetry.events('gen_ai.evaluation.result');
     expect(events).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -186,24 +160,21 @@ describe('wrapEvaluationModel', () => {
 
   it('prices usage through the cost table when the model is known', async () => {
     const model = { ...fakeModel(), modelId: 'gpt-4o' };
-    await wrapEvaluationModel(model).doEvaluate({ state: 's', questions: {} });
-    expect(fakeCtx.setAttributes).toHaveBeenCalledWith(
-      expect.objectContaining({ 'gen_ai.usage.cost.usd': expect.any(Number) }),
-    );
+    await wrapDecisionModel(model).doDecide(call);
+    const [span] = await telemetry.spans();
+    expect(span?.attributes['gen_ai.usage.cost.usd']).toBeGreaterThan(0);
   });
 
   it('marks the span with error.type and rethrows when evaluation fails', async () => {
     const model = fakeModel();
-    model.doEvaluate.mockRejectedValueOnce(
+    model.doDecide.mockRejectedValueOnce(
       Object.assign(new Error('boom'), { name: 'AI_APICallError' }),
     );
-    await expect(
-      wrapEvaluationModel(model).doEvaluate({ state: 's', questions: {} }),
-    ).rejects.toThrow('boom');
-    expect(fakeCtx.setAttribute).toHaveBeenCalledWith(
-      'error.type',
-      'AI_APICallError',
+    await expect(wrapDecisionModel(model).doDecide(call)).rejects.toThrow(
+      'boom',
     );
-    expect(fakeCtx.track).not.toHaveBeenCalled();
+    const [span] = await telemetry.spans();
+    expect(span?.attributes['error.type']).toBe('AI_APICallError');
+    expect(await telemetry.events('gen_ai.evaluation.result')).toEqual([]);
   });
 });

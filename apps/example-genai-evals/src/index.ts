@@ -130,9 +130,9 @@ async function runHeuristicEvals() {
 }
 
 /**
- * Conversation signals: one evaluate pass per transcript, five yes/no events.
+ * Conversation signals: one decision call per transcript, five yes/no events.
  * Uses an in-process fake model so the demo needs no TypeSafe key. Swap for
- * `typeSafeAi.evaluationModel('jev-1.13.0')` (pinned) in production.
+ * `typeSafeAi.decisionModel('jev-1.13.0')` (pinned) in production.
  */
 async function runSignalEvals() {
   const model = fakeConversationSignalModel();

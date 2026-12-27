@@ -17,7 +17,7 @@
     "@prisma/client": "^7.10.1",
     "@prisma/instrumentation": "^7.10.1",
     "autotel": "workspace:*",
-    "dotenv": "^18.0.8"
+    "dotenv": "^18.0.10"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

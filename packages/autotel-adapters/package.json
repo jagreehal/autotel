@@ -178,11 +178,11 @@
     "autotel-edge": "workspace:*"
   },
   "peerDependencies": {
-    "hono": ">=4.13.13",
     "@tanstack/react-start": "^1.169.3",
     "@tanstack/solid-start": "^1.169.3",
-    "next": ">=16.4.2",
     "h3": "^2.0.5",
+    "hono": ">=4.13.13",
+    "next": ">=16.4.2",
     "nitropack": "^2.13.4",
     "rxjs": ">=7.8.2"
   },
@@ -210,15 +210,15 @@
     }
   },
   "devDependencies": {
-    "@tanstack/react-start": "^1.169.7",
-    "@tanstack/solid-start": "^1.169.7",
+    "@tanstack/react-start": "^1.170.3",
+    "@tanstack/solid-start": "^1.170.3",
     "@types/node": "^26.6.5",
-    "hono": "^5.0.0",
-    "rimraf": "^6.1.3",
+    "hono": "^5.0.5",
+    "rimraf": "^6.1.6",
     "rxjs": "^7.8.2",
-    "tsdown": "^0.23.1",
+    "tsdown": "^0.23.12",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "repository": {
     "type": "git",

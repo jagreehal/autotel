@@ -73,7 +73,7 @@ The package splits into focused subpath exports, so you import only what you use
 | `autotel-genai/streaming` | streaming performance: `createStreamTimer()`, `recordStreamTiming()` (TTFC, throughput, inter-chunk distribution)                                                                                                        |
 | `autotel-genai/observer`  | `autotelTelemetry()` for `registerTelemetry()`, `subscribeAiTelemetry()` for the `ai:telemetry` channel, plus `createGenAiObserver()`, `createLangChainObserver()`, `createMastraObserver()`, and `observeAiSdkResult()` |
 | `autotel-genai/ai-sdk`    | legacy Vercel AI SDK `ai.*` to `gen_ai.*` mapping plus cost, and `autotelEnrich()` for `@ai-sdk/otel`                                                                                                                    |
-| `autotel-genai/signals`   | experimental: `defineSignal()`, `createSignals()` ask an evaluation model questions about finished requests                                                                                                              |
+| `autotel-genai/signals`   | experimental: `defineSignal()`, `createSignals()` ask a decision model questions about finished requests                                                                                                                 |
 | `autotel-genai/agent`     | agent identity, delegation, policy, audit, privacy, non-repudiation                                                                                                                                                      |
 | `autotel-genai/semconv`   | `GEN_AI_*` keys, `GEN_AI_OPERATION`, `GEN_AI_PROVIDER`, `genAiSpanName()`                                                                                                                                                |
 
@@ -111,6 +111,11 @@ model call, records streaming timing, and nests provider HTTP spans plus nested
 tool-triggered `generateText()` calls under the right parent. The channel
 subscriber gives you the same tree with usage and cost, but not per-call
 streaming timing.
+
+Both record `experimental_decide` as a `decide {model}` span with a
+`gen_ai.evaluation.result` event per answer. Wrap a model with
+`wrapDecisionModel` to set `booleanThresholds` or your own attributes for it. A
+wrapped model keeps one span per call.
 
 <SeeItRun app="example-ai-sdk-observer" />
 
@@ -945,17 +950,17 @@ in Grafana. Events reach a backend through a subscriber, so configure one or
 `recordEvaluationResult` is a no-op.
 
 For conversation signals at production volume (frustration, follow-up,
-disagreement, resolved, agent corrected), use `runConversationSignals` with an
-evaluation model such as TypeSafe Jev. One shared conversation state, several
+disagreement, resolved, agent corrected), use `runConversationSignals` with a
+decision model such as TypeSafe Jev. One shared conversation state, several
 independent boolean questions in one pass, each becoming a
 `gen_ai.evaluation.result` with a yes/no label from your threshold:
 
 ```typescript
 import { runConversationSignals } from 'autotel-genai';
 
-// Pin a versioned id (not jev-latest) when wiring a real evaluation model.
+// Pin a versioned id (not jev-latest) when wiring a real decision model.
 const { results } = await runConversationSignals(
-  typeSafeAi.evaluationModel('jev-1.13.0'),
+  typeSafeAi.decisionModel('jev-1.13.0'),
   {
     turns: [
       { role: 'user', text: 'Rebook my flight' },
@@ -1074,7 +1079,7 @@ export const generateWithQualityCheck = withTracing({
 
 ### Signals on finished requests (experimental)
 
-`autotel-genai/signals` asks your AI SDK evaluation model questions about
+`autotel-genai/signals` asks your AI SDK decision model questions about
 finished requests: yes/no, pick-one (`choice`) or rubric (`score`). Each answer
 lands as `signals.<name>.*` attributes, such as `signals.fault.value =
 'upstream'` and `signals.fault.confidence = 0.93`, so you can group by it and
@@ -1082,7 +1087,11 @@ alert on it. You bring the model: autotel picks no provider and reads no key.
 
 ```typescript
 import { init } from 'autotel';
-import { createSignals, defineSignal } from 'autotel-genai/signals';
+import {
+  createSignals,
+  defineSignal,
+  errorFingerprint,
+} from 'autotel-genai/signals';
 
 const fault = defineSignal({
   name: 'fault',
@@ -1093,20 +1102,21 @@ const fault = defineSignal({
     app: 'Our own code or configuration',
     upstream: 'A third-party dependency failed',
   },
+  cacheKey: errorFingerprint, // one call for a storm of the same error
 });
 
 const silentFailure = defineSignal({
   name: 'silent_failure',
   when: (e) => e.status === 200 && e.name === 'POST /api/checkout',
   ask: 'Returned 200, but the customer did not get what they came for',
-  keep: (v) => v.value && v.confidence > 0.8, // retain through tail sampling
+  keep: 0.8, // a yes above 0.8 is retained through tail sampling
 });
 
 init({
   service: 'shop',
   spanEnrichers: [
     createSignals({
-      model: evaluationModel, // any AI SDK evaluation model
+      model: decisionModel, // any AI SDK decision model
       signals: [fault, silentFailure],
       budget: { perMinute: 600 },
     }),
@@ -1122,8 +1132,11 @@ init({
 - **`keep`:** a cached answer marks the request span kept before tail sampling
   reads it. A fresh answer arrives later, so the signals span carries the
   dropped request's attributes as `signals.event.*`.
-- **Built-in limits:** `budget.perMinute` (default 600), `budget.cooldownMs`
-  after a failed call (default 30s), `timeoutMs` (default 2s), `cacheSize`
+- **Known errors:** `knownError([billingErrors])` matches an error thrown outside
+  your `defineErrorCatalog` to the entry that describes it, or to `new`.
+- **Built-in limits:** `budget.perMinute` (default 600), `budget.maxConcurrent`
+  (default 16), `budget.cooldownMs` after three failed calls in a row (default
+  30s), `timeoutMs` (default 2s), `cacheTtlMs` (default 5 minutes), `cacheSize`
   (default 1000) and `redact` (default: the `default` redaction preset). Over
   budget or past the timeout, requests pass through unjudged. Use `state` to
   send only the fields a question needs.

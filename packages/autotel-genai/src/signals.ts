@@ -1,8 +1,8 @@
 /**
  * Typed model judgments on finished requests ("signals"). Experimental: it
- * rides the AI SDK's `experimental_evaluate` model contract.
+ * rides the AI SDK's `experimental_decide` model contract.
  *
- * A signal is a question about a request, answered by an evaluation model as a
+ * A signal is a question about a request, answered by a decision model as a
  * typed value with a confidence: `signals.fault.value = 'upstream'`,
  * `signals.fault.confidence = 0.93`. You can group by it, alert on it, and use
  * it to keep requests that tail sampling would have dropped.
@@ -45,236 +45,81 @@ import {
   type Attributes,
   type AttributeValue,
   type Context,
+  type Span,
 } from '@opentelemetry/api';
-import type {
-  ReadableSpan,
-  Span,
-  SpanProcessor,
-} from '@opentelemetry/sdk-trace';
+import type { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace';
 import {
   AUTOTEL_SAMPLING_TAIL_EVALUATED,
   AUTOTEL_SAMPLING_TAIL_KEEP,
   createAttributeRedactor,
+  TokenBucketRateLimiter,
   type AttributeRedactorConfig,
   type AttributeRedactorPreset,
 } from 'autotel';
 import {
-  wrapEvaluationModel,
-  type AiSdkEvaluationAnswer,
-  type AiSdkEvaluationModel,
-  type AiSdkEvaluationResult,
-  type WrapEvaluationModelOptions,
-} from './ai-sdk-evaluate.js';
+  traceDecisionModel,
+  type AiSdkDecisionAnswer,
+  type AiSdkDecisionCall,
+  type AiSdkDecisionModel,
+  type AiSdkDecisionQuestion,
+  type AiSdkDecisionState,
+  type WrapDecisionModelOptions,
+} from './ai-sdk-decide.js';
+import {
+  answersSignal,
+  toVerdict,
+  type Signal,
+  type SignalInput,
+  type Verdict,
+} from './signal-definition.js';
+import { asNumber, asString } from './values.js';
 
-/** What a signal sees: the request span's attributes plus a few typed fields. */
-export interface SignalInput extends Record<string, unknown> {
-  /** Span name, e.g. `POST /api/checkout`. */
-  name: string;
-  /** `http.response.status_code` when present. */
-  status?: number;
-  /** True when the span ended with an error status. */
-  error: boolean;
-  durationMs: number;
-}
-
-/** Answer to a yes/no question. `confidence` is the probability of `value`. */
-export interface BooleanVerdict {
-  value: boolean;
-  confidence: number;
-}
-
-/** Answer to a pick-one question; `confidence` when the model returns a distribution. */
-export interface ChoiceVerdict<TOption extends string = string> {
-  value: TOption;
-  confidence?: number;
-}
-
-/** Answer to a rubric question; `score` is the weighted position between levels. */
-export interface ScoreVerdict<TLevel extends string = string> {
-  value: TLevel;
-  score: number;
-  confidence?: number;
-}
-
-export type Verdict = BooleanVerdict | ChoiceVerdict | ScoreVerdict;
-
-/** The question shape the evaluation model receives. */
-export type SignalQuestion =
-  | {
-      type: 'boolean';
-      instructions: string;
-      criteria?: { true?: string; false?: string };
-    }
-  | { type: 'choice'; instructions: string; criteria: Record<string, string> }
-  | { type: 'score'; instructions: string; criteria: readonly string[] };
-
-interface SignalBase<TVerdict extends Verdict> {
-  /** Attribute name under `signals.`: letters, digits, `_` and `-`. */
-  name: string;
-  /** Cheap predicate; no model call when it returns false. Required with `keep`. */
-  when?: (event: SignalInput) => boolean;
-  /** The question, in plain English. */
-  ask: string;
-  /** Keep the request past tail sampling when it returns true. Promote only. */
-  keep?: (verdict: TVerdict) => boolean;
-  /** Reuse a verdict across requests with the same key. `undefined` skips the cache. */
-  cacheKey?: (event: SignalInput) => string | undefined;
-}
-
-export interface BooleanSignalInput extends SignalBase<BooleanVerdict> {
-  criteria?: { true?: string; false?: string };
-}
-
-export interface ChoiceSignalInput<TOption extends string> extends SignalBase<
-  ChoiceVerdict<TOption>
-> {
-  /** Options, each with the description the model matches against. */
-  choice: Record<TOption, string>;
-}
-
-export interface ScoreSignalInput<TLevel extends string> extends SignalBase<
-  ScoreVerdict<TLevel>
-> {
-  /** Ordered levels, lowest first. */
-  score: readonly [TLevel, TLevel, ...TLevel[]];
-}
-
-/** A validated signal. Create with {@link defineSignal}. */
-export interface Signal {
-  name: string;
-  question: SignalQuestion;
-  when?: (event: SignalInput) => boolean;
-  keep?: (verdict: Verdict) => boolean;
-  cacheKey?: (event: SignalInput) => string | undefined;
-}
-
-export interface DefineSignal {
-  <TOption extends string>(signal: ChoiceSignalInput<TOption>): Signal;
-  <TLevel extends string>(signal: ScoreSignalInput<TLevel>): Signal;
-  (signal: BooleanSignalInput): Signal;
-}
-
-const NAME_PATTERN = /^[a-z][\w-]*$/i;
-
-/**
- * Declare a signal. `ask` alone is yes/no, `ask` + `choice` picks one option,
- * `ask` + `score` places the request on a rubric.
- */
-export const defineSignal: DefineSignal = (
-  signal:
-    BooleanSignalInput | ChoiceSignalInput<string> | ScoreSignalInput<string>,
-): Signal => {
-  const fail = (why: string) => {
-    throw new Error(`[autotel-genai/signals] signal "${signal.name}" ${why}`);
-  };
-  if (!NAME_PATTERN.test(signal.name))
-    fail('has an invalid name: use letters, digits, _ and -');
-  if (!signal.ask.trim()) fail('has an empty ask');
-  // A keep signal with no predicate would put a model call on every request.
-  if (signal.keep && !signal.when) fail('has keep without when');
-
-  let question: SignalQuestion;
-  if ('choice' in signal) {
-    if (Object.keys(signal.choice).length < 2)
-      fail('needs at least two options in choice');
-    question = {
-      type: 'choice',
-      instructions: signal.ask,
-      criteria: signal.choice,
-    };
-  } else if ('score' in signal) {
-    if (signal.score.length < 2) fail('needs at least two levels in score');
-    question = {
-      type: 'score',
-      instructions: signal.ask,
-      criteria: signal.score,
-    };
-  } else {
-    question = {
-      type: 'boolean',
-      instructions: signal.ask,
-      criteria: signal.criteria,
-    };
-  }
-  return {
-    name: signal.name,
-    question,
-    when: signal.when,
-    // SAFETY: defineSignal's overloads tie each keep to its own verdict shape,
-    // and toVerdict builds that shape from the signal's own question type.
-    keep: signal.keep as Signal['keep'],
-    cacheKey: signal.cacheKey,
-  };
-};
-
-/** False for a `choice` answer naming an option the signal does not offer. */
-function offered(signal: Signal, answer: AiSdkEvaluationAnswer): boolean {
-  return (
-    answer.type !== 'choice' ||
-    signal.question.type !== 'choice' ||
-    Object.hasOwn(signal.question.criteria, answer.choice)
-  );
-}
-
-/** Map a model answer to a verdict for the signal that asked it. */
-export function toVerdict(
-  signal: Signal,
-  answer: AiSdkEvaluationAnswer,
-): Verdict {
-  switch (answer.type) {
-    case 'boolean': {
-      const value = answer.probability >= 0.5;
-      return {
-        value,
-        confidence: value ? answer.probability : 1 - answer.probability,
-      };
-    }
-    case 'choice': {
-      const confidence = answer.probabilities?.[answer.choice];
-      return confidence === undefined
-        ? { value: answer.choice }
-        : { value: answer.choice, confidence };
-    }
-    case 'score': {
-      const levels =
-        signal.question.type === 'score' ? signal.question.criteria : [];
-      let index = Math.round(answer.score);
-      let confidence: number | undefined;
-      for (const [key, p] of Object.entries(answer.probabilities ?? {})) {
-        if (confidence === undefined || p > confidence) {
-          confidence = p;
-          index = Number(key);
-        }
-      }
-      const value =
-        levels[Math.min(levels.length - 1, Math.max(0, index))] ?? '';
-      return confidence === undefined
-        ? { value, score: answer.score }
-        : { value, score: answer.score, confidence };
-    }
-  }
-}
+export { defineSignal, toVerdict } from './signal-definition.js';
+export type {
+  BooleanSignalInput,
+  BooleanVerdict,
+  ChoiceSignalInput,
+  ChoiceVerdict,
+  DefineSignal,
+  ScoreSignalInput,
+  ScoreVerdict,
+  Signal,
+  SignalAnswer,
+  SignalInput,
+  Verdict,
+} from './signal-definition.js';
+export { errorFingerprint } from './error-fingerprint.js';
+export { knownError } from './known-error.js';
+export type { KnownErrorCatalog, KnownErrorEntry } from './known-error.js';
 
 export interface SignalsOptions {
-  /** AI SDK evaluation model (`EvaluationModelV4`). Required: there is no default. */
-  model: AiSdkEvaluationModel;
+  /** AI SDK decision model (`DecisionModelV4`). Required: there is no default. */
+  model: AiSdkDecisionModel;
   signals: Signal[];
   /** Model calls per minute across all signals; over budget, requests go unjudged. */
   budget?: {
     /** @default 600 */
     perMinute?: number;
-    /** Pause after a failed call, in milliseconds. @default 30000 */
+    /** Pause after three failed calls in a row, in milliseconds. @default 30000 */
     cooldownMs?: number;
+    /** Calls in flight at once; past it, requests go unjudged rather than queue. @default 16 */
+    maxConcurrent?: number;
   };
   /** Per-call timeout in milliseconds. @default 2000 */
   timeoutMs?: number;
   /** Verdicts kept for `cacheKey` reuse. @default 1000 */
   cacheSize?: number;
   /**
+   * How long a cached verdict is reused, in milliseconds, so an outage that
+   * cleared stops reading as one. @default 300000
+   */
+  cacheTtlMs?: number;
+  /**
    * What the model reads. Defaults to the request's attributes after redaction,
    * minus `autotel.*` internals. Pick fields to bound tokens and what leaves
    * the process.
    */
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- any JSON the caller wants the model to read; only serialized.
   state?: (event: SignalInput) => Record<string, unknown> | string;
   /** Larger states (JSON characters) are skipped. @default 100000 */
   maxStateChars?: number;
@@ -285,19 +130,23 @@ export interface SignalsOptions {
    * @default 'default'
    */
   redact?: AttributeRedactorConfig | AttributeRedactorPreset | false;
-  /** Passed to {@link wrapEvaluationModel} for the model call's span. */
-  evaluation?: WrapEvaluationModelOptions;
+  /** Passed to {@link wrapDecisionModel} for the model call's span. */
+  decision?: WrapDecisionModelOptions;
 }
 
 export interface SignalsStats {
   /** Model calls made. */
   calls: number;
-  /** Requests with due signals left unjudged: budget, breaker or state size. */
+  /** Requests with due signals left unjudged: budget, breaker, concurrency or state size. */
   skipped: number;
   /** Model calls that failed or timed out. */
   errors: number;
-  /** Verdicts served from `cacheKey`. */
+  /** Questions the model declined. They record no verdict and are not failures. */
+  refused: number;
+  /** Verdicts served through `cacheKey` without a call of their own. */
   cached: number;
+  /** Input tokens the model reported. */
+  inputTokens: number;
   /** Requests kept by a signal. */
   kept: number;
 }
@@ -307,6 +156,33 @@ export interface SignalsProcessor extends SpanProcessor {
 }
 
 const TRACER = 'autotel-genai/signals';
+/** One slow call is not an outage. */
+const FAILURES_TO_PAUSE = 3;
+/** Seconds of budget held for a burst, so an idle minute is not spent at once. */
+const BURST_SECONDS = 10;
+
+/** A finished request span, as the signals see it. */
+interface JudgedRequest {
+  span: ReadableSpan;
+  event: SignalInput;
+  attributes: Attributes;
+  /** Tail sampling already dropped it. */
+  dropped: boolean;
+  /** Already in `stats.kept`, through a cached verdict. */
+  counted: boolean;
+}
+
+/** A due signal and where its verdict is cached, if it is. */
+interface Question {
+  signal: Signal;
+  cacheId: string | undefined;
+}
+
+/** What one model call answered; empty when it failed. */
+interface Answered {
+  verdicts: Map<string, Verdict>;
+  modelId?: string;
+}
 
 function durationMs(span: ReadableSpan): number {
   const [s, ns] = span.duration;
@@ -342,93 +218,113 @@ export function createSignals(options: SignalsOptions): SignalsProcessor {
     names.add(signal.name);
   }
 
-  const model = wrapEvaluationModel(options.model, options.evaluation);
+  const model = traceDecisionModel(options.model, options.decision);
   const timeoutMs = options.timeoutMs ?? 2000;
   const maxStateChars = options.maxStateChars ?? 100_000;
-  const perMinute = options.budget?.perMinute ?? 600;
   const cooldownMs = options.budget?.cooldownMs ?? 30_000;
+  const maxConcurrent = options.budget?.maxConcurrent ?? 16;
   const cacheSize = options.cacheSize ?? 1000;
+  const cacheTtlMs = options.cacheTtlMs ?? 300_000;
   const redact =
     options.redact === false
       ? undefined
       : createAttributeRedactor(options.redact ?? 'default');
+  const perSecond = (options.budget?.perMinute ?? 600) / 60;
+  const limiter = new TokenBucketRateLimiter({
+    maxEventsPerSecond: perSecond,
+    burstCapacity: Math.max(1, perSecond * BURST_SECONDS),
+  });
 
-  const cache = new Map<string, Verdict>();
+  const cache = new Map<string, { verdict: Verdict; expiresAt: number }>();
+  /** Running calls by cache id, for requests that end while one is out. */
+  const running = new Map<string, Promise<Answered>>();
   const pending = new Set<Promise<void>>();
   const stats: SignalsStats = {
     calls: 0,
     skipped: 0,
     errors: 0,
+    refused: 0,
     cached: 0,
+    inputTokens: 0,
     kept: 0,
   };
-  let windowStart = Date.now();
-  let used = 0;
+  let calling = 0;
+  let failures = 0;
   let pausedUntil = 0;
 
-  function takeBudget(): boolean {
-    const now = Date.now();
-    if (now < pausedUntil) return false;
-    if (now - windowStart >= 60_000) {
-      windowStart = now;
-      used = 0;
-    }
-    if (used >= perMinute) return false;
-    used++;
-    return true;
+  function recall(cacheId: string): Verdict | undefined {
+    const entry = cache.get(cacheId);
+    if (!entry) return undefined;
+    if (entry.expiresAt > Date.now()) return entry.verdict;
+    cache.delete(cacheId);
+    return undefined;
   }
 
-  function remember(key: string, verdict: Verdict): void {
-    cache.delete(key);
-    cache.set(key, verdict);
+  function remember(cacheId: string, verdict: Verdict): void {
+    cache.delete(cacheId);
+    cache.set(cacheId, { verdict, expiresAt: Date.now() + cacheTtlMs });
     if (cache.size > cacheSize) cache.delete(cache.keys().next().value!);
   }
 
-  function inputFor(span: ReadableSpan): {
-    event: SignalInput;
-    attributes: Attributes;
-  } {
+  function inputFor(
+    span: ReadableSpan,
+  ): Pick<JudgedRequest, 'event' | 'attributes'> {
     const attributes: Attributes = {};
-    for (const [key, value] of Object.entries(span.attributes)) {
+    // A span that only called recordException() has its error in the event.
+    const thrown = span.events.findLast((e) => e.name === 'exception');
+    const recorded: Attributes = { ...span.attributes };
+    for (const key of ['exception.type', 'exception.message'])
+      recorded[key] ??= thrown?.attributes?.[key];
+    for (const [key, value] of Object.entries(recorded)) {
       if (key.startsWith('autotel.') || key.startsWith('signals.')) continue;
       if (value === undefined) continue;
-      attributes[key] = redact ? (redact(key, value) as AttributeValue) : value;
+      // SAFETY: a redactor replaces text inside a value and keeps its shape.
+      attributes[key] = redact
+        ? (redact(key, value, recorded) as AttributeValue)
+        : value;
     }
-    const status = span.attributes['http.response.status_code'];
     const event: SignalInput = {
       ...attributes,
-      name: span.name,
+      name: redact ? String(redact('name', span.name, recorded)) : span.name,
       error: span.status.code === SpanStatusCode.ERROR,
       durationMs: durationMs(span),
-      ...(typeof status === 'number' ? { status } : {}),
     };
+    const status = asNumber(span.attributes['http.response.status_code']);
+    if (status !== undefined) event.status = status;
     return { event, attributes };
   }
 
-  async function judge(
-    root: ReadableSpan,
-    event: SignalInput,
-    attributes: Attributes,
-    due: Signal[],
-    dropped: boolean,
-    counted: boolean,
-  ): Promise<void> {
+  /** The state to send, or `undefined` when this request goes unjudged. */
+  function admit(event: SignalInput): AiSdkDecisionState | undefined {
+    // Checked before the state is built: under a spike most requests stop
+    // here, and a skip must not cost a serialization.
+    if (
+      Date.now() < pausedUntil ||
+      calling >= maxConcurrent ||
+      limiter.getAvailableTokens() < 1
+    )
+      return undefined;
     const raw = options.state ? options.state(event) : event;
-    const json = typeof raw === 'string' ? raw : JSON.stringify(raw);
-    if (json.length > maxStateChars || !takeBudget()) {
-      stats.skipped++;
-      return;
-    }
+    const plain = asString(raw);
+    const text = plain ?? JSON.stringify(raw);
+    if (text.length > maxStateChars) return undefined;
+    limiter.tryConsume();
+    return plain === undefined
+      ? [{ type: 'json', value: JSON.parse(text) }]
+      : [{ type: 'text', text }];
+  }
 
-    const parent = trace.setSpanContext(context.active(), root.spanContext());
-    const span = trace
-      .getTracer(TRACER)
-      .startSpan(`signals ${root.name}`, {}, parent);
-    const questions = Object.fromEntries(
-      due.map((signal) => [signal.name, signal.question]),
-    );
+  /** Call the model under `span`. Never rejects: a failure answers nothing. */
+  async function callModel(
+    span: Span,
+    state: AiSdkDecisionState,
+    questions: Question[],
+  ): Promise<Answered> {
+    const answered: Answered = { verdicts: new Map() };
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    calling++;
+    stats.calls++;
     try {
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
@@ -436,52 +332,117 @@ export function createSignals(options: SignalsOptions): SignalsProcessor {
           reject(new Error(`signals timed out after ${timeoutMs}ms`));
         }, timeoutMs);
       });
-      const call = context.with(trace.setSpan(parent, span), () =>
-        model.doEvaluate({
-          state: typeof raw === 'string' ? raw : JSON.parse(json),
-          questions,
+      const call = context.with(trace.setSpan(context.active(), span), () =>
+        model.doDecide({
+          state,
+          questions: Object.fromEntries(
+            questions.map(({ signal }) => [signal.name, signal.question]),
+          ),
           abortSignal: controller.signal,
-        } as never),
+        }),
       );
-      const result: AiSdkEvaluationResult = await Promise.race([call, timeout]);
-      stats.calls++;
-
-      let keep = false;
-      for (const signal of due) {
+      const result = await Promise.race([call, timeout]);
+      failures = 0;
+      stats.inputTokens += result.usage?.inputTokens ?? 0;
+      answered.modelId = result.response?.modelId;
+      for (const { signal, cacheId } of questions) {
         const answer = result.answers[signal.name];
-        if (!answer || !offered(signal, answer)) continue;
+        if (answer?.type === 'refusal') stats.refused++;
+        if (!answer || !answersSignal(signal, answer)) continue;
         const verdict = toVerdict(signal, answer);
-        const key = attempt(() => signal.cacheKey?.(event));
-        if (key !== undefined) remember(`${signal.name}\0${key}`, verdict);
-        const kept = attempt(() => signal.keep?.(verdict)) === true;
-        keep ||= kept;
-        span.setAttributes(verdictAttributes(signal.name, verdict, kept));
-      }
-      if (result.response?.modelId)
-        span.setAttribute('signals.model', result.response.modelId);
-      if (keep) {
-        if (!counted) stats.kept++;
-        // The request span left the pipeline before the answer came back.
-        // When tail sampling dropped it, carry what the model judged.
-        if (dropped) {
-          span.setAttribute('signals.event.dropped', true);
-          for (const [key, value] of Object.entries(attributes)) {
-            if (value !== undefined)
-              span.setAttribute(`signals.event.${key}`, value);
-          }
-        }
+        if (cacheId !== undefined) remember(cacheId, verdict);
+        answered.verdicts.set(signal.name, verdict);
       }
     } catch (error) {
       stats.errors++;
-      pausedUntil = Date.now() + cooldownMs;
+      failures++;
+      if (failures >= FAILURES_TO_PAUSE) pausedUntil = Date.now() + cooldownMs;
       span.setStatus({
         code: SpanStatusCode.ERROR,
         message: error instanceof Error ? error.message : String(error),
       });
     } finally {
       clearTimeout(timer);
-      span.end();
+      calling--;
+      for (const { cacheId } of questions)
+        if (cacheId !== undefined) running.delete(cacheId);
     }
+    return answered;
+  }
+
+  /**
+   * Answer a request's questions on a `signals` child span: `toAsk` with a call
+   * of its own, `joined` from calls another request already has out.
+   */
+  async function judge(
+    request: JudgedRequest,
+    toAsk: Question[],
+    joined: Array<[signal: Signal, call: Promise<Answered>]>,
+  ): Promise<void> {
+    const { event } = request;
+    const parent = trace.setSpanContext(
+      context.active(),
+      request.span.spanContext(),
+    );
+    const open = () =>
+      trace
+        .getTracer(TRACER)
+        .startSpan(`signals ${request.span.name}`, {}, parent);
+
+    let span: Span | undefined;
+    let answered: Answered = { verdicts: new Map() };
+    const state = toAsk.length > 0 ? attempt(() => admit(event)) : undefined;
+    if (state) {
+      span = open();
+      const call = callModel(span, state, toAsk);
+      for (const { cacheId } of toAsk)
+        if (cacheId !== undefined) running.set(cacheId, call);
+      answered = await call;
+    } else if (toAsk.length > 0) {
+      stats.skipped++;
+    }
+
+    // A copy: the call's own map is shared with the requests that joined it.
+    const verdicts = new Map(answered.verdicts);
+    let { modelId } = answered;
+    for (const [signal, call] of joined) {
+      const shared = await call;
+      const verdict = shared.verdicts.get(signal.name);
+      if (!verdict) continue;
+      stats.cached++;
+      verdicts.set(signal.name, verdict);
+      modelId ??= shared.modelId;
+    }
+
+    if (verdicts.size > 0) {
+      span ??= open();
+      record(span, request, verdicts);
+      if (modelId) span.setAttribute('signals.model', modelId);
+    }
+    span?.end();
+  }
+
+  function record(
+    span: Span,
+    request: JudgedRequest,
+    verdicts: Map<string, Verdict>,
+  ): void {
+    let keep = false;
+    for (const signal of options.signals) {
+      const verdict = verdicts.get(signal.name);
+      if (!verdict) continue;
+      const kept = attempt(() => signal.keep?.(verdict)) === true;
+      keep ||= kept;
+      span.setAttributes(verdictAttributes(signal.name, verdict, kept));
+    }
+    if (!keep) return;
+    if (!request.counted) stats.kept++;
+    // The request span left the pipeline before the answer came back. When
+    // tail sampling dropped it, carry what the model judged.
+    if (!request.dropped) return;
+    span.setAttribute('signals.event.dropped', true);
+    for (const [key, value] of Object.entries(request.attributes))
+      if (value !== undefined) span.setAttribute(`signals.event.${key}`, value);
   }
 
   return {
@@ -509,7 +470,7 @@ export function createSignals(options: SignalsOptions): SignalsProcessor {
     while (pending.size > 0) await Promise.all(pending);
   }
 
-  /** A user callback inside judge: one that throws skips its signal only. */
+  /** Run a user callback; one that throws counts as an error and yields nothing. */
   function attempt<T>(callback: () => T): T | undefined {
     try {
       return callback();
@@ -530,15 +491,19 @@ export function createSignals(options: SignalsOptions): SignalsProcessor {
 
     // Cached verdicts are known now, so they go on the request span itself,
     // before tail sampling reads it. Same mutation the other enrichers use.
+    // SAFETY: only the type is readonly; the SDK reads this object at export.
     const written = span.attributes as Attributes;
-    const toAsk: Signal[] = [];
+    const toAsk: Question[] = [];
+    const joined: Array<[signal: Signal, call: Promise<Answered>]> = [];
     let counted = false;
     for (const signal of due) {
       const key = signal.cacheKey?.(event);
-      const hit =
-        key === undefined ? undefined : cache.get(`${signal.name}\0${key}`);
+      const cacheId = key === undefined ? undefined : `${signal.name}\0${key}`;
+      const hit = cacheId === undefined ? undefined : recall(cacheId);
       if (!hit) {
-        toAsk.push(signal);
+        const call = cacheId === undefined ? undefined : running.get(cacheId);
+        if (call) joined.push([signal, call]);
+        else toAsk.push({ signal, cacheId });
         continue;
       }
       stats.cached++;
@@ -551,53 +516,52 @@ export function createSignals(options: SignalsOptions): SignalsProcessor {
         written[AUTOTEL_SAMPLING_TAIL_KEEP] = true;
       }
     }
-    if (toAsk.length === 0) return;
+    if (toAsk.length === 0 && joined.length === 0) return;
 
     const dropped =
       written[AUTOTEL_SAMPLING_TAIL_EVALUATED] === true &&
       written[AUTOTEL_SAMPLING_TAIL_KEEP] === false;
-    // Caught here, not in judge: a `state` projection that throws, or state
-    // JSON.stringify rejects (a BigInt, a cycle), fails before judge's own
-    // try, and the detached cleanup below would reject unhandled.
-    const job = judge(span, event, attributes, toAsk, dropped, counted).catch(
-      () => {
-        stats.errors++;
-      },
-    );
+    // Detached, so a rejection here would be unhandled and end the process.
+    const job = judge(
+      { span, event, attributes, dropped, counted },
+      toAsk,
+      joined,
+    ).catch(() => {
+      stats.errors++;
+    });
     pending.add(job);
     void job.finally(() => pending.delete(job));
   }
 }
 
 /**
- * An evaluation model that answers from a function instead of a provider, for
+ * A decision model that answers from a function instead of a provider, for
  * tests and playgrounds without a key. `calls` records every request.
  */
-export function scriptedEvaluationModel(
+export function scriptedDecisionModel(
   answer: (
     name: string,
-    question: SignalQuestion,
-    state: unknown,
-  ) => AiSdkEvaluationAnswer,
+    question: AiSdkDecisionQuestion,
+    state: AiSdkDecisionState,
+  ) => AiSdkDecisionAnswer,
   modelId = 'scripted',
-): AiSdkEvaluationModel & {
-  calls: Array<{ state: unknown; questions: Record<string, SignalQuestion> }>;
+): AiSdkDecisionModel & {
+  calls: Array<{
+    state: AiSdkDecisionState;
+    questions: Record<string, AiSdkDecisionQuestion>;
+  }>;
 } {
   const calls: Array<{
-    state: unknown;
-    questions: Record<string, SignalQuestion>;
+    state: AiSdkDecisionState;
+    questions: Record<string, AiSdkDecisionQuestion>;
   }> = [];
   return {
     provider: 'scripted',
     modelId,
     calls,
-    doEvaluate(request: never) {
-      const { state, questions } = request as {
-        state: unknown;
-        questions: Record<string, SignalQuestion>;
-      };
+    doDecide({ state, questions }: AiSdkDecisionCall) {
       calls.push({ state, questions });
-      const answers: Record<string, AiSdkEvaluationAnswer> = {};
+      const answers: Record<string, AiSdkDecisionAnswer> = {};
       for (const [name, question] of Object.entries(questions))
         answers[name] = answer(name, question, state);
       return Promise.resolve({ answers, response: { modelId } });

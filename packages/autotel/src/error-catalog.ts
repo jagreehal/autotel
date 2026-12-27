@@ -30,6 +30,8 @@
  * ```
  */
 
+/* oxlint-disable anti-slop/no-unknown-parameters -- a catalog is asked about caught values, which can be anything, and hands an entry's own params to that entry's message function. */
+
 import {
   createStructuredError,
   type StructuredError,
@@ -96,6 +98,10 @@ export interface ErrorBuilder<E extends ErrorCatalogEntry> {
   (...args: BuilderArgs<E>): StructuredError;
   /** Stable code assigned to every error from this entry. */
   readonly code: string | number;
+  /** The entry's message, or `undefined` when it is built from params. */
+  readonly message?: string;
+  /** The entry's why, or `undefined` when absent or built from params. */
+  readonly why?: string;
   /** True when `error` was produced by this catalog entry. */
   match(error: unknown): boolean;
 }
@@ -187,6 +193,14 @@ export function defineErrorCatalog<
     Object.defineProperty(builder, 'code', {
       value: code,
       enumerable: true,
+    });
+    Object.defineProperty(builder, 'message', {
+      value: asString(entry.message),
+      enumerable: false,
+    });
+    Object.defineProperty(builder, 'why', {
+      value: asString(entry.why),
+      enumerable: false,
     });
     Object.defineProperty(builder, 'match', {
       value: (error: unknown): boolean => readCatalogCode(error) === code,

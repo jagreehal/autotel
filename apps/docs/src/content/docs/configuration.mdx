@@ -325,6 +325,11 @@ Key patterns match the full attribute key and its last dot segment, so the
 presets' anchored key patterns redact `user.password` and `http.request.header.authorization`. Custom `keyPatterns` see the last
 segment too. A string array under a matching key has each element replaced.
 
+Key patterns also apply where text writes the name out: `password=hunter2` or
+`{"apiKey":"…"}` in an error message, stack, span status message or log body,
+and `?access_token=…` in any string. Card numbers are masked only when they pass
+the Luhn checksum, so order numbers stay readable.
+
 Log records follow the same rules: key rules, paths, built-in patterns and a
 custom `redactor`. The redactor walks object bodies and nested attributes under
 dotted keys (`customer.password`), and a sensitive key redacts everything

@@ -140,7 +140,9 @@ retry: {
 }
 ```
 
-`shouldRetry(error, attempt, batch)` defaults to retrying everything. Returning `false` drops the batch after the current attempt. A classifier that throws stops the retries and surfaces its own error.
+`shouldRetry(error, attempt, batch)` defaults to retrying everything except a `DrainDeliveryError` (from `autotel/drain-pipeline`) with `retryable: false`. A drain from `defineHttpDrain` throws those by itself for statuses that would fail again, and honours `Retry-After`. Returning `false` drops the batch after the current attempt. A classifier that throws stops the retries and surfaces its own error.
+
+`onDropped(events, error, reason)` receives what was given up, with the reason `buffer-full`, `rejected`, `retries-exhausted`, `rate-limited` or `shutdown`, and `stats()` counts delivered, skipped and dropped events. A `Retry-After` longer than `maxDelayMs` pauses the pipeline with its events buffered. Await `flush()` per request and `shutdown()` before exit.
 
 ## Enrich every event
 

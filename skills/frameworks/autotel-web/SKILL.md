@@ -238,7 +238,8 @@ interaction, filter `name = inp`, `rating = poor` and group by `target` or
 `longest_script.function`. `target` stops at an id or a `data-testid`, keeps at most two named classes per element (utility classes such
 as `[&_svg]:shrink-0` are dropped) and stays within 100 characters, so add a
 `data-testid` to make an element's target readable. `attributeRedactor` applies
-to selectors and URLs. `app.jank.period` and `app.jank.threshold` are in **seconds**:
+to selectors, URLs and error text, where `password=…` and `?access_token=…` lose
+their values; a custom config lists its names in `keyPatterns`. `app.jank.period` and `app.jank.threshold` are in **seconds**:
 the browser's 50ms long-task threshold is `0.05`.
 
 ### Routes as `app.screen.name`

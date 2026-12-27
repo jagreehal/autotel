@@ -24,7 +24,11 @@ import type {
   GenAiWorkflowInput,
 } from '../attributes.js';
 import type { ModelPricingTable, TokenUsage } from '../cost.js';
-import type { GenAiMessage, GenAiMessagePart } from '../events.js';
+import type {
+  EvaluationResultEvent,
+  GenAiMessage,
+  GenAiMessagePart,
+} from '../events.js';
 import type { GenAiProviderName } from '../semconv.js';
 import type {
   AgentInputProvenance,
@@ -137,6 +141,8 @@ export interface ChatEndEvent extends SpanEnd {
    * fields here are the autotel extensions recorded on finish.
    */
   streaming?: ChatStreamTiming;
+  /** One `gen_ai.evaluation.result` event each, correlated with this span. */
+  evaluations?: readonly EvaluationResultEvent[];
 }
 
 /**

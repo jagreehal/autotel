@@ -120,6 +120,24 @@ The top row is a hypothesis. A field can move with the problem without causing
 it. You are done when you have named the cohort and confirmed the mechanism in
 two traces drawn from it.
 
+### "Which logs match a question?"
+
+A text search needs the words in the log. When you know the meaning but not the
+wording, rank the logs by a yes/no question. Check the cost with `--dry-run`,
+then name a model:
+
+```bash
+npx autotel-cli query logs --service-name checkout --limit 200 \
+  --ask "Did a customer pay without getting an order?" --dry-run
+
+npx autotel-cli query logs --service-name checkout --limit 200 \
+  --ask "Did a customer pay without getting an order?" --model <gateway-model-id>
+```
+
+It uses the project's own `ai` package and `AI_GATEWAY_API_KEY`, and redacts the
+logs before it sends them. Compare `searched` with `totalCount`: the ranking
+covers the logs the search returned.
+
 ### "Follow this user across services"
 
 Use `_correlationId` (or `user.id` if you have it):
