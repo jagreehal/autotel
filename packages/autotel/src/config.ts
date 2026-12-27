@@ -64,7 +64,9 @@ export interface RuntimeConfig {
   meterName?: string;
 
   /**
-   * Custom tracer instance (for advanced use cases like Datadog direct)
+   * Custom tracer instance (for advanced use cases like Datadog direct).
+   * `flush()` cannot reach the provider behind it: pass that provider to
+   * `setAutotelTracerProvider()` instead, or flush it yourself.
    * @default trace.getTracer(tracerName)
    */
   tracer?: Tracer;

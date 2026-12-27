@@ -11,23 +11,23 @@
  * - autotel.event_delivery.subscriber.health - Subscriber health (1=healthy, 0=unhealthy)
  */
 
-import type {
-  Counter,
-  Histogram,
-  ObservableGauge,
-  Attributes,
-  ObservableResult,
-} from '@opentelemetry/api';
+import type { Attributes } from '@opentelemetry/api';
 import type {
   EventSubscriber,
   EventAttributes,
   AutotelEventContext,
   EventSchemaMetadata,
 } from './event-subscriber';
+import { context, createContextKey } from '@opentelemetry/api';
 import { getLogger } from './init';
 import { getConfig as getRuntimeConfig } from './config';
 import { TokenBucketRateLimiter, type RateLimiterConfig } from './rate-limiter';
 import { getOrCreateCorrelationId } from './correlation-id';
+import { isWithinFlush } from './tracer-provider';
+import {
+  createEventQueueMetrics,
+  type EventQueueMetrics,
+} from './event-queue-metrics';
 
 export interface EventData {
   name: string;
@@ -70,30 +70,6 @@ const DEFAULT_CONFIG: QueueConfig = {
 };
 
 /**
- * Metrics for event delivery queue observability
- *
- * All metrics use low-cardinality labels only:
- * - subscriber: stable identifier (e.g., 'posthog', 'mixpanel')
- * - reason: one of EventDropReason values
- */
-interface EventQueueMetrics {
-  /** Current queue size (observable gauge) */
-  queueSize: ObservableGauge;
-  /** Age of oldest event in queue in ms (observable gauge) */
-  oldestAge: ObservableGauge;
-  /** Successfully delivered events (counter) */
-  delivered: Counter;
-  /** Failed event deliveries after all retries (counter) */
-  failed: Counter;
-  /** Dropped events (counter with reason label) */
-  dropped: Counter;
-  /** Event delivery latency histogram in ms */
-  latency: Histogram;
-  /** Subscriber health: 1=healthy, 0=unhealthy (observable gauge) */
-  subscriberHealth: ObservableGauge;
-}
-
-/**
  * Get subscriber name for metrics (stable, low-cardinality)
  *
  * Priority:
@@ -123,7 +99,51 @@ const shutDownSubscribers = new WeakSet<EventSubscriber>();
  * its caller (`flush()` in shutdown.ts) allows for everything.
  */
 const SHUTDOWN_DELIVERY_MS = 1500;
-/** What all pauses before a retry may take together once shutdown() began. */
+/**
+ * How many batches may be on their way before the timer starts no more: one to a
+ * subscriber that never answers is held for good, and the queue has a limit.
+ */
+const MAX_SENDING = 100;
+/** How long a subscriber may take for one event before it counts as hung. */
+const HUNG_MS = 1000;
+/**
+ * How long a flush() still waits for what others started before it, once its own
+ * events have arrived.
+ */
+const FLUSH_PATIENCE_MS = 1000;
+
+interface Delivery {
+  isOver?: true;
+}
+
+/** Holds the delivery the code runs in. */
+const DELIVERING = createContextKey('autotel.delivering');
+
+function isWithinDelivery(): boolean {
+  // SAFETY: only `send` writes the key. What outlives a delivery, such as a
+  // timer it started, still has its context: hence `isOver`.
+  const delivery = context.active().getValue(DELIVERING) as
+    Delivery | undefined;
+  return delivery !== undefined && !delivery.isOver;
+}
+
+/** Resolves once `work` has settled, or after `ms`: whether it has. */
+async function settledWithin(
+  work: Promise<unknown>,
+  ms: number,
+): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const isSettled = await Promise.race([
+    Promise.allSettled([work]).then(() => true),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(resolve, ms, false);
+    }),
+  ]);
+  clearTimeout(timer);
+  return isSettled;
+}
+
+/** What all pauses may take together once shutdown() began. */
 const SHUTDOWN_PAUSE_MS = 1000;
 
 /**
@@ -142,19 +162,21 @@ export class EventQueue {
   private readonly config: QueueConfig;
   private readonly subscribers: EventSubscriber[];
   private readonly rateLimiter: TokenBucketRateLimiter | null;
-  private flushPromise: Promise<void> | null = null;
+  private flushPromise: Promise<boolean> | null = null;
+  /** Tells when the latest flush or shutdown has sent all it had, or a subscriber hung. */
+  private flushing: Promise<boolean> | null = null;
+  /** Called each time a delivery settles. */
+  private readonly onSettled = new Set<() => void>();
   /** Batches taken off the queue and not yet delivered or given up on. */
   private readonly sending = new Set<Promise<void>>();
-  /** Ends each pause before a retry early. */
-  private readonly retryPauses = new Set<() => void>();
+  /** Ends each pause, before a retry or for the rate limit, early. */
+  private readonly pauses = new Set<() => void>();
   private shutDownAt?: number;
+  /** How many events have come in so far. */
+  tracked = 0;
   private isShuttingDown = false;
 
-  // Metrics
-  private metrics: EventQueueMetrics | null = null;
-
-  // Observable callback cleanup functions
-  private observableCleanups: Array<() => void> = [];
+  private readonly metrics: EventQueueMetrics;
 
   // Subscriber health tracking (for observable gauges)
   private subscriberHealthy: Map<string, boolean> = new Map();
@@ -190,118 +212,11 @@ export class EventQueue {
       this.subscriberHealthy.set(name, true);
     }
 
-    // Initialize metrics
-    this.initMetrics();
-  }
-
-  /**
-   * Initialize OTel metrics for queue observability
-   */
-  private initMetrics(): void {
-    const runtimeConfig = getRuntimeConfig();
-    const meter = runtimeConfig.meter;
-
-    // Queue size gauge - observe current queue length
-    const queueSize = meter.createObservableGauge(
-      'autotel.event_delivery.queue.size',
-      {
-        description: 'Current number of events in the delivery queue',
-        unit: 'count',
-      },
-    );
-    const queueSizeCallback = (observableResult: ObservableResult) => {
-      observableResult.observe(this.queue.length);
-    };
-    queueSize.addCallback(queueSizeCallback);
-    this.observableCleanups.push(() =>
-      queueSize.removeCallback(queueSizeCallback),
-    );
-
-    // Oldest event age gauge - observe wait time of oldest event
-    const oldestAge = meter.createObservableGauge(
-      'autotel.event_delivery.queue.oldest_age_ms',
-      {
-        description: 'Age of the oldest event in the queue in milliseconds',
-        unit: 'ms',
-      },
-    );
-    const oldestAgeCallback = (observableResult: ObservableResult) => {
-      if (this.queue.length > 0) {
-        const oldest = this.queue[0]!;
-        const ageMs = Date.now() - oldest.timestamp;
-        observableResult.observe(ageMs);
-      } else {
-        observableResult.observe(0);
-      }
-    };
-    oldestAge.addCallback(oldestAgeCallback);
-    this.observableCleanups.push(() =>
-      oldestAge.removeCallback(oldestAgeCallback),
-    );
-
-    // Delivered counter
-    const delivered = meter.createCounter(
-      'autotel.event_delivery.queue.delivered',
-      {
-        description: 'Number of events successfully delivered to subscribers',
-        unit: 'count',
-      },
-    );
-
-    // Failed counter
-    const failed = meter.createCounter('autotel.event_delivery.queue.failed', {
-      description:
-        'Number of events that failed delivery after all retry attempts',
-      unit: 'count',
+    this.metrics = createEventQueueMetrics(getRuntimeConfig().meter, {
+      size: () => this.queue.length,
+      oldestTimestamp: () => this.queue[0]?.timestamp,
+      subscriberHealth: () => this.subscriberHealthy,
     });
-
-    // Dropped counter (with reason label)
-    const dropped = meter.createCounter(
-      'autotel.event_delivery.queue.dropped',
-      {
-        description: 'Number of events dropped from the queue',
-        unit: 'count',
-      },
-    );
-
-    // Latency histogram
-    const latency = meter.createHistogram(
-      'autotel.event_delivery.queue.latency_ms',
-      {
-        description: 'Event delivery latency from enqueue to successful send',
-        unit: 'ms',
-      },
-    );
-
-    // Subscriber health gauge
-    const subscriberHealth = meter.createObservableGauge(
-      'autotel.event_delivery.subscriber.health',
-      {
-        description: 'Subscriber health status (1=healthy, 0=unhealthy)',
-        unit: '1',
-      },
-    );
-    const subscriberHealthCallback = (observableResult: ObservableResult) => {
-      for (const [subscriberName, isHealthy] of this.subscriberHealthy) {
-        observableResult.observe(isHealthy ? 1 : 0, {
-          subscriber: subscriberName,
-        });
-      }
-    };
-    subscriberHealth.addCallback(subscriberHealthCallback);
-    this.observableCleanups.push(() =>
-      subscriberHealth.removeCallback(subscriberHealthCallback),
-    );
-
-    this.metrics = {
-      queueSize,
-      oldestAge,
-      delivered,
-      failed,
-      dropped,
-      latency,
-      subscriberHealth,
-    };
   }
 
   /**
@@ -317,7 +232,7 @@ export class EventQueue {
     if (subscriberName) {
       attrs.subscriber = subscriberName;
     }
-    this.metrics?.dropped.add(1, attrs);
+    this.metrics.dropped.add(1, attrs);
 
     // Debug breadcrumb log (rate-limited via existing logger)
     const logLevel = reason === 'payload_invalid' ? 'error' : 'warn';
@@ -357,7 +272,7 @@ export class EventQueue {
     subscriberName: string,
     error?: Error,
   ): void {
-    this.metrics?.failed.add(1, { subscriber: subscriberName });
+    this.metrics.failed.add(1, { subscriber: subscriberName });
 
     // Mark subscriber as unhealthy
     this.subscriberHealthy.set(subscriberName, false);
@@ -393,8 +308,8 @@ export class EventQueue {
   ): void {
     const latencyMs = Date.now() - startTime;
 
-    this.metrics?.delivered.add(1, { subscriber: subscriberName });
-    this.metrics?.latency.record(latencyMs, { subscriber: subscriberName });
+    this.metrics.delivered.add(1, { subscriber: subscriberName });
+    this.metrics.latency.record(latencyMs, { subscriber: subscriberName });
 
     // Mark subscriber as healthy
     this.subscriberHealthy.set(subscriberName, true);
@@ -435,6 +350,7 @@ export class EventQueue {
     };
 
     this.queue.push(enrichedEvent);
+    this.tracked += 1;
     this.scheduleBatchFlush();
   }
 
@@ -443,6 +359,7 @@ export class EventQueue {
    */
   private scheduleBatchFlush(): void {
     if (this.flushTimer || this.flushPromise) return;
+    if (this.sending.size >= MAX_SENDING) return;
 
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
@@ -455,6 +372,8 @@ export class EventQueue {
    * Uses promise-based concurrency control to prevent race conditions
    */
   private async flushBatch(): Promise<void> {
+    // What a flush() is sending was tracked first.
+    await this.flushing;
     if (this.queue.length === 0) return;
 
     // If already flushing, wait for existing flush
@@ -463,10 +382,8 @@ export class EventQueue {
       return;
     }
 
-    this.flushPromise = this.send(
-      this.takeAllowed(this.config.batchSize),
-      null,
-    );
+    const batch = this.takeAllowed(this.config.batchSize);
+    this.flushPromise = this.startBatch(batch, null).hasHung;
 
     try {
       await this.flushPromise;
@@ -492,10 +409,18 @@ export class EventQueue {
     return this.queue.splice(0, size);
   }
 
-  /** Send a whole batch, waiting for the rate limit. */
-  private async doFlushBatch(): Promise<void> {
-    const batch = this.queue.splice(0, this.config.batchSize);
-    await this.send(batch, this.rateLimiter);
+  /** Send a batch, and tell once it has settled or a subscriber hung on it. */
+  private startBatch(
+    events: EventData[],
+    limiter: TokenBucketRateLimiter | null,
+  ) {
+    let tell = (_hasHung: boolean) => {};
+    const hasHung = new Promise<boolean>((resolve) => {
+      tell = resolve;
+    });
+    const sent = this.send(events, limiter, () => tell(true));
+    void Promise.allSettled([sent]).then(() => tell(false));
+    return { sent, hasHung };
   }
 
   /** How much of `allowance`, counted from shutdown(), is left. */
@@ -504,30 +429,48 @@ export class EventQueue {
     return Math.max(0, this.shutDownAt + allowance - performance.now());
   }
 
-  private async pauseBeforeRetry(delay: number): Promise<void> {
+  private async pause(delay: number): Promise<void> {
     const ms = Math.min(delay, this.shutdownTimeLeft(SHUTDOWN_PAUSE_MS));
     await new Promise<void>((resolve) => {
       const done = () => {
         clearTimeout(timer);
-        this.retryPauses.delete(done);
+        this.pauses.delete(done);
         resolve();
       };
       const timer = setTimeout(done, ms);
-      this.retryPauses.add(done);
+      this.pauses.add(done);
     });
+  }
+
+  /** Once shutdown() has used its pauses up: over the limit rather than lost. */
+  private async waitForToken(limiter: TokenBucketRateLimiter): Promise<void> {
+    while (
+      !limiter.tryConsume() &&
+      this.shutdownTimeLeft(SHUTDOWN_PAUSE_MS) > 0
+    )
+      await this.pause(limiter.msUntilToken());
   }
 
   /** Every send starts here, so that shutdown() can wait for it. */
   private async send(
     events: EventData[],
     limiter: TokenBucketRateLimiter | null,
+    onHung?: () => void,
   ): Promise<void> {
-    const sent = this.sendWithRetry(events, this.config.maxRetries, limiter);
+    const delivery: Delivery = {};
+    const sent = context.with(
+      context.active().setValue(DELIVERING, delivery),
+      () => this.sendWithRetry(events, this.config.maxRetries, limiter, onHung),
+    );
     this.sending.add(sent);
     try {
       await sent;
     } finally {
+      delivery.isOver = true;
+      const isFull = this.sending.size >= MAX_SENDING;
       this.sending.delete(sent);
+      for (const check of this.onSettled) check();
+      if (isFull && this.queue.length > 0) this.scheduleBatchFlush();
     }
   }
 
@@ -540,12 +483,14 @@ export class EventQueue {
     events: EventData[],
     retriesLeft: number,
     limiter: TokenBucketRateLimiter | null,
+    onHung?: () => void,
     subscribersByEventIndex?: Map<number, Set<string>>,
   ): Promise<void> {
     const failedDeliveries = await this.sendToSubscribers(
       events,
       subscribersByEventIndex,
       limiter,
+      onHung,
     );
 
     if (failedDeliveries.length > 0) {
@@ -569,11 +514,14 @@ export class EventQueue {
           failedSubscribersByRetryIndex.set(j, set);
         }
         const delay = Math.pow(2, this.config.maxRetries - retriesLeft) * 1000;
-        await this.pauseBeforeRetry(delay);
+        // Down for more than a moment is the same to what comes after it.
+        if (retriesLeft < this.config.maxRetries) onHung?.();
+        await this.pause(delay);
         return this.sendWithRetry(
           eventsToRetry,
           retriesLeft - 1,
           limiter,
+          onHung,
           failedSubscribersByRetryIndex,
         );
       } else {
@@ -606,6 +554,7 @@ export class EventQueue {
     events: EventData[],
     subscribersByEventIndex: Map<number, Set<string>> | undefined,
     limiter: TokenBucketRateLimiter | null,
+    onHung?: () => void,
   ): Promise<
     Array<{ eventIndex: number; subscriberName: string; error?: Error }>
   > {
@@ -631,17 +580,19 @@ export class EventQueue {
       }
     };
 
-    if (!limiter) {
-      for (const [i, event] of events.entries()) {
-        if (event) await sendOne(event, i);
-      }
-      return failedDeliveries;
-    }
-
+    // One after another, until a subscriber hangs on one: the rest then go out
+    // at once, for there may be no later flush.
+    const deliveries: Array<Promise<void>> = [];
+    let hasHung = false;
     for (const [i, event] of events.entries()) {
-      await limiter.waitForToken();
-      if (event) await sendOne(event, i);
+      if (limiter) await this.waitForToken(limiter);
+      if (!event) continue;
+      const delivery = sendOne(event, i);
+      deliveries.push(delivery);
+      hasHung ||= !(await settledWithin(delivery, HUNG_MS));
+      if (hasHung) onHung?.();
     }
+    await Promise.all(deliveries);
 
     return failedDeliveries;
   }
@@ -705,21 +656,93 @@ export class EventQueue {
    * auto-flush at root span end). Use shutdown() when tearing down the queue.
    */
   async flush(): Promise<void> {
+    await this.flushTracked();
+  }
+
+  /** `flush()`, and what `tracked` was when the last of them was sent. */
+  async flushTracked(): Promise<number> {
+    // A subscriber that asks for one would wait for its own delivery.
+    // So would, in a circle, a span processor and a subscriber that both do.
+    if (isWithinDelivery() || isWithinFlush()) return this.tracked;
+    const { earlier, upTo } = await this.inTurn(async (onHung) => {
+      const earlier = [...this.sending];
+      const { batches, upTo } = await this.drain(onHung);
+      await Promise.all(batches);
+      return { earlier, upTo };
+    });
+    // Overtaken or not, what was tracked before this call should arrive, but a
+    // subscriber that hung once must not hold every later operation.
+    await this.settledWithin(earlier, FLUSH_PATIENCE_MS);
+    return upTo;
+  }
+
+  /** Run `work` once the one before it has sent all it had, or hung. */
+  private async inTurn<T>(
+    work: (onHung: () => void) => Promise<T>,
+  ): Promise<T> {
+    const before = this.flushing;
+    let tell = (_hasHung: boolean) => {};
+    const hasHung = new Promise<boolean>((resolve) => {
+      tell = resolve;
+    });
+    this.flushing = hasHung;
+    try {
+      // Order matters less than not standing behind a hung subscriber.
+      await before;
+      return await work(() => tell(true));
+    } finally {
+      tell(false);
+      if (this.flushing === hasHung) this.flushing = null;
+    }
+  }
+
+  /**
+   * Resolves once these have settled, or after `ms`. It leaves nothing behind on
+   * one that never does, which every later flush() would add to.
+   */
+  private async settledWithin(
+    deliveries: Array<Promise<void>>,
+    ms: number,
+  ): Promise<void> {
+    const isUnderWay = () =>
+      deliveries.some((delivery) => this.sending.has(delivery));
+    if (!isUnderWay()) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.onSettled.delete(check);
+        resolve();
+      };
+      const check = () => {
+        if (!isUnderWay()) done();
+      };
+      const timer = setTimeout(done, ms);
+      this.onSettled.add(check);
+    });
+  }
+
+  /** Send all that is queued, batch by batch. One that hangs may be left over. */
+  private async drain(onHung?: () => void) {
     // Cancel any pending timer
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
 
-    // Wait for any in-progress flush to complete
-    if (this.flushPromise) {
-      await this.flushPromise;
-    }
+    // The timer's batch goes first, unless its subscriber hangs.
+    await this.flushPromise;
 
-    // Flush all remaining batches
+    // One after another as well, however long the rate limit makes one take.
+    const batches: Array<Promise<void>> = [];
+    let isStuck = false;
     while (this.queue.length > 0) {
-      await this.doFlushBatch();
+      const batch = this.queue.splice(0, this.config.batchSize);
+      const { sent, hasHung } = this.startBatch(batch, this.rateLimiter);
+      batches.push(sent);
+      isStuck ||= await hasHung;
+      if (isStuck) onHung?.();
     }
+    return { batches, upTo: this.tracked };
   }
 
   /**
@@ -749,12 +772,12 @@ export class EventQueue {
   async shutdown(): Promise<void> {
     this.isShuttingDown = true;
     this.shutDownAt = performance.now();
-    // From here all pauses before a retry share one allowance, which leaves
+    // From here all pauses share one allowance, which leaves
     // every subscriber time to drain below.
-    const wakeRetries = setTimeout(() => {
-      for (const wake of this.retryPauses) wake();
+    const wakePauses = setTimeout(() => {
+      for (const wake of this.pauses) wake();
     }, SHUTDOWN_PAUSE_MS);
-    await this.flush();
+    await this.inTurn((onHung) => this.drain(onHung));
 
     // What others took off the queue and are still delivering. Bounded: one
     // that never answers must not keep the rest from draining.
@@ -769,7 +792,7 @@ export class EventQueue {
       }),
     ]);
     clearTimeout(timer);
-    clearTimeout(wakeRetries);
+    clearTimeout(wakePauses);
 
     // Draining our queue into a subscriber is not delivery. Subscribers batch
     // too, so one that holds a buffer (Loki, PostHog, Mixpanel) loses whatever
@@ -806,15 +829,12 @@ export class EventQueue {
    * Call this when destroying the EventQueue instance
    */
   cleanup(): void {
-    // Remove all observable callbacks
-    for (const cleanupFn of this.observableCleanups) {
-      try {
-        cleanupFn();
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
-    this.observableCleanups = [];
+    this.metrics.stopObserving();
+  }
+
+  /** Whether no event is queued or on its way. */
+  isIdle(): boolean {
+    return this.queue.length === 0 && this.sending.size === 0;
   }
 
   /**

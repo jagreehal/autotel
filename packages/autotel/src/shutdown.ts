@@ -13,7 +13,7 @@ import {
 import { getEventQueue, resetEventQueue } from './track';
 import { resetEvents } from './event';
 import { resetMetrics } from './metric';
-import { getForceFlushableProvider } from './tracer-provider';
+import { flushInTurn, flushTracerProviders } from './tracer-provider';
 import { uninstallProcessHandlers } from './process-handlers';
 import { asRecord, asString, isFunction, readProperty } from './values';
 
@@ -74,6 +74,9 @@ function isUnreachableEndpointError(cause: unknown, depth = 0): boolean {
 
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
 
+/** How long logs and metrics wait for what a subscriber may still record. */
+const EVENTS_PATIENCE_MS = 200;
+
 const FLUSH_TIMEOUT_CODE = 'AUTOTEL_FLUSH_TIMEOUT';
 
 /**
@@ -112,29 +115,63 @@ export async function flush(options?: {
   const forShutdown = options?.forShutdown ?? false;
 
   const doFlush = async () => {
+    const flushSpans = () => flushTracerProviders(getSdk());
     // Flush events queue (or shutdown queue when tearing down)
     const eventsQueue = getEventQueue();
-    if (eventsQueue) {
-      await (forShutdown ? eventsQueue.shutdown() : eventsQueue.flush());
+    // Logs and metrics are read at flush time to include providers registered
+    // by sdkFactory; before registration the no-op providers have no forceFlush.
+    const flushRest = () => [
+      flushInTurn(logs.getLoggerProvider()),
+      // A periodic reader would otherwise hold metrics until its next interval,
+      // which a frozen serverless environment never reaches.
+      flushInTurn(metrics.getMeterProvider()),
+    ];
+    const early: Array<Promise<unknown>> = [];
+    let failure: PromiseRejectedResult | undefined;
+    /** Of the events tracked so far, how many have been delivered. */
+    let delivered = 0;
+    const isIdle = eventsQueue?.isIdle() ?? false;
+    if (eventsQueue && isIdle && !forShutdown) {
+      delivered = eventsQueue.tracked;
+    } else if (eventsQueue) {
+      // Spans that have ended leave now: a subscriber that stalls or fails must
+      // not cost them their time. Anything it records is flushed below. Logs and
+      // metrics wait a little, for a second export is one more request.
+      early.push(flushSpans().catch(() => {}));
+      const stalled = setTimeout(
+        () => early.push(Promise.allSettled(flushRest())),
+        Math.min(EVENTS_PATIENCE_MS, timeout / 2),
+      );
+      const [events] = await Promise.allSettled([
+        forShutdown ? eventsQueue.shutdown() : eventsQueue.flushTracked(),
+      ]);
+      clearTimeout(stalled);
+      if (events.status === 'rejected') failure = events;
+      else delivered = events.value ?? 0;
     }
 
     // Flush spans, logs and metrics independently, so one signal's export
     // error leaves the others flushed. The shared timeout bounds all three.
-    // Logs and metrics are read at flush time to include providers registered
-    // by sdkFactory; before registration the no-op providers have no forceFlush.
-    const flushGlobal = (provider: unknown) => {
-      const forceFlush = readProperty(provider, 'forceFlush');
-      if (isFunction(forceFlush)) return forceFlush.call(provider);
+    // The SDK's own shutdown exports what a subscriber records as it closes.
+    const again = isIdle && forShutdown ? [] : [flushSpans()];
+    await Promise.allSettled([...early, ...again, ...flushRest()]);
+    // A span processor may have tracked something, or been first to do so.
+    const deliverLate = async () => {
+      const late = forShutdown ? null : getEventQueue();
+      // Not its size: the timer or another call may be sending one just now.
+      if (!late || late.tracked === delivered) return false;
+      const [events] = await Promise.allSettled([late.flushTracked()]);
+      if (events.status === 'rejected') failure ??= events;
+      else delivered = events.value;
+      return true;
     };
-    await Promise.allSettled([
-      Promise.resolve().then(() =>
-        getForceFlushableProvider(getSdk())?.forceFlush(),
-      ),
-      Promise.resolve().then(() => flushGlobal(logs.getLoggerProvider())),
-      // A periodic reader would otherwise hold metrics until its next interval,
-      // which a frozen serverless environment never reaches.
-      Promise.resolve().then(() => flushGlobal(metrics.getMeterProvider())),
-    ]);
+    // What a subscriber recorded for it leaves too. Once: a processor that
+    // tracks on every flush would never let this end.
+    if (await deliverLate()) {
+      await Promise.allSettled([flushSpans(), ...flushRest()]);
+      await deliverLate();
+    }
+    if (failure) throw failure.reason;
   };
 
   // Add timeout protection to prevent hanging

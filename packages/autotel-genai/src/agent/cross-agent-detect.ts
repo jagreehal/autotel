@@ -47,7 +47,7 @@ export type CrossAgentSecurityEvent = {
    * name and `targetType`.
    */
   category: 'llm';
-  outcome: 'denied';
+  outcome: 'detected';
   /** `SecuritySeverity` is `info|warning|error|critical` — there is no `high`. */
   severity: 'error';
   reason: string;
@@ -139,7 +139,7 @@ export function crossAgentDetectionsToSecurityEvents(
   return detections.map((detection) => ({
     name: 'agent.shared_channel.detected',
     category: 'llm',
-    outcome: 'denied',
+    outcome: 'detected',
     severity: 'error',
     reason: detection.reason,
     targetType: 'resource',

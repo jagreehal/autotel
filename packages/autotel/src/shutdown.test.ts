@@ -58,6 +58,26 @@ describe('shutdown module', () => {
   });
 
   describe('flush()', () => {
+    it('ends when a processor and a subscriber both ask for one', async () => {
+      const subscriber = new MockAdapter();
+      subscriber.trackEvent = () => flush();
+      init({
+        service: 'nested',
+        subscribers: [subscriber],
+        spanProcessors: [
+          {
+            onStart: () => {},
+            onEnd: () => {},
+            forceFlush: () => flush(),
+            shutdown: async () => {},
+          },
+        ],
+      });
+      track('order.placed');
+      await expect(flush({ timeout: 250 })).resolves.toBeUndefined();
+      await shutdown();
+    });
+
     it('should flush events queue', async () => {
       // Initialize with adapter
       init({
@@ -123,7 +143,216 @@ describe('shutdown module', () => {
       // Flush should call tracer provider's forceFlush
       await flush();
 
-      expect(mockForceFlush).toHaveBeenCalledOnce();
+      expect(mockForceFlush).toHaveBeenCalled();
+    });
+
+    it('flushes spans once when no event is left to deliver', async () => {
+      await shutdown();
+      const forceFlush = vi.fn(async () => {});
+      init({
+        service: 'test-service',
+        sdkFactory: () =>
+          sdkDouble({
+            getTracerProvider: () => ({ forceFlush }),
+            shutdown: vi.fn(),
+            start: vi.fn(),
+          }),
+        subscribers: [mockAdapter],
+      });
+      track('test.event');
+      await flush();
+      forceFlush.mockClear();
+      await flush();
+      expect(forceFlush).toHaveBeenCalledOnce();
+      await shutdown();
+    });
+
+    it('flushes spans once in a shutdown with no event left', async () => {
+      await shutdown();
+      const forceFlush = vi.fn(async () => {});
+      init({
+        service: 'test-service',
+        sdkFactory: () =>
+          sdkDouble({
+            getTracerProvider: () => ({ forceFlush }),
+            shutdown: vi.fn(),
+            start: vi.fn(),
+          }),
+        subscribers: [new MockAdapter()],
+      });
+      track('test.event');
+      await flush();
+      expect(getEventQueue()?.isIdle()).toBe(true);
+      forceFlush.mockClear();
+      await shutdown();
+      expect(forceFlush).toHaveBeenCalledOnce();
+    });
+
+    it('exports spans while a subscriber stalls', async () => {
+      const forceFlush = vi.fn(async () => {});
+      let release = () => {};
+      const stalled = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      mockAdapter.trackEvent = () => stalled;
+      init({
+        service: 'test-service',
+        sdkFactory: () =>
+          sdkDouble({
+            getTracerProvider: () => ({ forceFlush }),
+            shutdown: vi.fn(),
+            start: vi.fn(),
+          }),
+        subscribers: [mockAdapter],
+      });
+      track('test.event');
+      const flushed = flush();
+      try {
+        await vi.waitFor(() => expect(forceFlush).toHaveBeenCalled());
+      } finally {
+        release();
+        await flushed;
+      }
+    });
+
+    it('exports logs and metrics while a subscriber stalls', async () => {
+      // The queue of the test before this one has its subscriber.
+      await shutdown();
+      const forceFlush = vi.fn(async () => {});
+      const oldLogs = logs.getLoggerProvider();
+      const oldMetrics = metrics.getMeterProvider();
+      const oldLogger = oldLogs.getLogger.bind(oldLogs);
+      const loggerProvider = { getLogger: oldLogger, forceFlush };
+      const oldMeter = oldMetrics.getMeter.bind(oldMetrics);
+      const meterProvider = { getMeter: oldMeter, forceFlush };
+      let release = () => {};
+      const stalled = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      mockAdapter.trackEvent = () => stalled;
+      init({
+        service: 'test-service',
+        sdkFactory: () => sdkDouble({ shutdown: vi.fn(), start: vi.fn() }),
+        subscribers: [mockAdapter],
+      });
+      logs.disable();
+      metrics.disable();
+      logs.setGlobalLoggerProvider(loggerProvider);
+      metrics.setGlobalMeterProvider(meterProvider);
+      try {
+        track('test.event');
+        const flushed = flush({ timeout: 600 }).catch(() => 'late');
+        expect(await flushed).toBe('late');
+        expect(forceFlush).toHaveBeenCalledTimes(2);
+      } finally {
+        release();
+        logs.disable();
+        metrics.disable();
+        logs.setGlobalLoggerProvider(oldLogs);
+        metrics.setGlobalMeterProvider(oldMetrics);
+      }
+    });
+
+    it('delivers what a span processor tracks while it is flushed', async () => {
+      await shutdown();
+      const processor = {
+        onStart: () => {},
+        onEnd: () => {},
+        forceFlush: async () => {
+          if (mockAdapter.events.length === 0 && !getEventQueue())
+            track('flushed');
+          await flush();
+        },
+        shutdown: async () => {},
+      };
+      init({
+        service: 'tracking',
+        subscribers: [mockAdapter],
+        spanProcessors: [processor],
+      });
+      await flush();
+      expect(mockAdapter.events).toMatchObject([{ name: 'flushed' }]);
+      await shutdown();
+    });
+
+    it.each([
+      ['still queued', false],
+      ['already on its way', true],
+    ])(
+      'exports what a subscriber logs for a late event %s',
+      async (_, isTaken) => {
+        await shutdown();
+        const buffered: string[] = [];
+        const exported: string[] = [];
+        const oldLogs = logs.getLoggerProvider();
+        const getLogger = oldLogs.getLogger.bind(oldLogs);
+        const loggerProvider = {
+          getLogger,
+          forceFlush: async () => {
+            exported.push(...buffered.splice(0));
+          },
+        };
+        const provider = vi
+          .spyOn(logs, 'getLoggerProvider')
+          .mockReturnValue(loggerProvider);
+        mockAdapter.trackEvent = async (name) => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          buffered.push(name);
+        };
+        let isTracked = false;
+        init({
+          service: 'late-log',
+          subscribers: [mockAdapter],
+          spanProcessors: [
+            {
+              onStart: () => {},
+              onEnd: () => {},
+              forceFlush: async () => {
+                if (isTracked) return;
+                isTracked = true;
+                // After the queue of this flush was drained.
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                track('late.event');
+                // As the queue's own timer or another request would.
+                if (isTaken) void getEventQueue()?.flushWithinRateLimit();
+              },
+              shutdown: async () => {},
+            },
+          ],
+        });
+        try {
+          await flush();
+          expect(exported).toEqual(['late.event']);
+        } finally {
+          provider.mockRestore();
+          await shutdown();
+        }
+      },
+    );
+
+    it('runs one span flush at a time', async () => {
+      let running = 0;
+      let most = 0;
+      const forceFlush = vi.fn(async () => {
+        most = Math.max(most, ++running);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        running--;
+      });
+      const provider = { forceFlush };
+      init({
+        service: 'test-service',
+        sdkFactory: () =>
+          sdkDouble({
+            getTracerProvider: () => provider,
+            shutdown: vi.fn(),
+            start: vi.fn(),
+          }),
+        subscribers: [mockAdapter],
+      });
+      track('test.event');
+      await Promise.all([flush(), flush()]);
+      expect(forceFlush).toHaveBeenCalled();
+      expect(most).toBe(1);
     });
 
     it('exports metrics a periodic reader is still holding', async () => {
@@ -259,6 +488,7 @@ describe('shutdown module', () => {
       );
 
       expect(error).toBeInstanceOf(Error);
+      // SAFETY: flush() rejects with an Error, asserted by the message above or here.
       const message = (error as Error).message;
       // The bare "Flush timeout" gave no clue what to do next.
       expect(message).toContain('100ms');

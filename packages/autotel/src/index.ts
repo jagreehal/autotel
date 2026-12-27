@@ -113,6 +113,8 @@ export {
 } from './functional';
 export { flushRootTelemetry } from './functional-wrapper';
 export { forceKeep } from './force-keep';
+export { withEnvParent } from './env-trace-context';
+export { keepMarkedSpans } from './keep-marked';
 export { AUTOTEL_DEBUG_BAGGAGE_KEY } from './sampling';
 export { experiment } from './experiment';
 export type { ExperimentOptions } from './experiment';
@@ -421,7 +423,7 @@ export { SpanKind, ROOT_CONTEXT, logs } from '@opentelemetry/api';
 // (`trace` is the hybrid; `otelTrace` is the pure TraceAPI singleton).
 
 // Export typed baggage helper
-export { defineBaggageSchema } from './trace-context';
+export { defineBaggageSchema, getContextSpan } from './trace-context';
 
 // Messaging helpers for event-driven architectures
 export {

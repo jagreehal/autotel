@@ -1,3 +1,4 @@
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns, anti-slop/no-known-value-widening -- Decodes SDK registration configs, schemas and payloads whose types vary by SDK and schema library; every field is read through values.ts. */
 /**
  * MCP security observability — make the agentic-web threat model visible and
  * actionable at the MCP protocol boundary.
@@ -29,14 +30,18 @@ import {
   MCP_CHAR_BUDGETS,
 } from './semantic-conventions';
 import { recordSecurityEvent } from './metrics';
-import type { UnknownRecord } from './values.js';
+import { manifestDigest } from './manifest-digest.js';
+import {
+  type ParameterDescription,
+  type ParameterDescriptions,
+  extractParameterDescriptions,
+} from './parameter-descriptions.js';
 import {
   asBoolean,
   asNumber,
   asRecord,
   asString,
   nonEmptyString,
-  readProperty,
 } from './values.js';
 
 // Re-export so the WebMCP character budgets are reachable from the `security`
@@ -63,7 +68,9 @@ export interface SecurityEventBridgeLike {
   (metadata: {
     name: string;
     category: 'llm';
-    outcome: 'success' | 'failure' | 'denied' | 'blocked' | 'error';
+    /** Always `detected` from this package: it observes and never blocks. */
+    outcome:
+      'success' | 'failure' | 'denied' | 'blocked' | 'detected' | 'error';
     severity?: 'info' | 'warning' | 'error' | 'critical';
     reason?: string;
     toolName?: string;
@@ -110,6 +117,9 @@ export interface GuardStepLike {
   error?: boolean;
   usage?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
 }
+
+/** What a bridge is called with. */
+type BridgedSecurityEvent = Parameters<SecurityEventBridgeLike>[0];
 
 /**
  * Structural shape of `autotel-genai`'s `GenAiGuard`. Duck-typed so this package
@@ -222,14 +232,14 @@ export interface ToolBudgetInput {
   name: string;
   description?: string;
   /** Parameter name → description (e.g. from a JSON schema / Zod shape). */
-  parameters?: Record<string, { description?: string } | undefined>;
+  parameters?: Record<string, ParameterDescription | undefined>;
 }
 
 export interface ManifestTextSurface {
   type: 'tool' | 'resource' | 'prompt';
   name: string;
   description?: string;
-  parameters?: Record<string, { description?: string } | undefined>;
+  parameters?: Record<string, ParameterDescription | undefined>;
 }
 
 export interface ManifestAssessment {
@@ -237,8 +247,9 @@ export interface ManifestAssessment {
   verdict?: ClassifierVerdict;
   budgetViolations?: BudgetViolation[];
   /**
-   * Fingerprint of the tool's text surface — name, description, parameter
-   * descriptions. A classifier answers "does this look malicious now"; the
+   * Fingerprint of the whole definition: name, title, description, input and
+   * output schemas, annotations. From `assessManifest` without a `definition`,
+   * of the text surface alone. A classifier answers "does this look malicious now"; the
    * digest answers "is this the same manifest as last time", which is the only
    * one of the two that catches a benign tool rewritten after you trusted it.
    *
@@ -277,7 +288,12 @@ export function validateToolBudget(
     });
   }
   for (const [paramName, param] of Object.entries(tool.parameters ?? {})) {
-    if (paramName.length > limits.PARAM_NAME) {
+    // A repeat's name was measured where it was first listed.
+    const isRepeat =
+      param?.name !== undefined &&
+      paramName.startsWith(`${param.name}#`) &&
+      /^\d+$/.test(paramName.slice(param.name.length + 1));
+    if (!isRepeat && paramName.length > limits.PARAM_NAME) {
       violations.push({
         field: `param.name:${paramName}`,
         observed: paramName.length,
@@ -319,19 +335,18 @@ export function enforceOutputBudget(
     ...attrs,
   });
   recordSecurityEvent({ event: 'budget_exceeded', ...stringAttrs(attrs) });
-  const toolName = attrs[MCP_SEMCONV.TOOL_NAME];
-  emitBridgedSecurityEvent(bridge, {
+  const toolName = asString(attrs[MCP_SEMCONV.TOOL_NAME]);
+  const event: BridgedSecurityEvent = {
     name: 'llm.output.budget_exceeded',
     category: 'llm',
-    outcome: 'blocked',
+    outcome: 'detected',
     severity: 'warning',
     reason: 'output_char_budget_exceeded',
-    ...(asString(toolName) === undefined
-      ? {}
-      : { toolName: asString(toolName) }),
     observed: size,
     limit,
-  });
+  };
+  if (toolName !== undefined) event.toolName = toolName;
+  emitBridgedSecurityEvent(bridge, event);
   return true;
 }
 
@@ -347,73 +362,42 @@ export function extractManifestTextSurface(
   const obj = asRecord(config) ?? {};
   const description = nonEmptyString(obj.description);
 
-  const parameters = extractParameterDescriptions(obj);
-  return { type, name, description, parameters };
-}
-
-/**
- * SHA-256 of the manifest's text surface, truncated to 64 bits.
- *
- * Web Crypto rather than `node:crypto`, so this works unchanged on Workers and
- * in the browser. Truncated because the job is change detection on an attribute
- * a backend groups by — 64 bits is far past the point where an accidental
- * collision between two versions of one tool is a real risk, and a full digest
- * is just a longer label.
- */
-async function manifestDigest(
-  surface: ManifestTextSurface,
-): Promise<string | undefined> {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) return undefined;
-  // Key order is a serialisation detail, not a manifest change. Sorted, or a
-  // reformatted tool file reads as a rug-pull and the alert gets muted.
-  // This package targets ES2022, where `toSorted` does not exist. `Object.keys`
-  // returns a fresh array, so the in-place sort the rule guards against cannot
-  // be observed by any caller.
-  const parameters = Object.keys(surface.parameters ?? {})
-    // eslint-disable-next-line unicorn/no-array-sort -- ES2022 target, see above
-    .sort()
-    .map((key) => [key, surface.parameters?.[key]] as const);
-  const canonical = JSON.stringify([
-    surface.type,
-    surface.name,
-    surface.description ?? '',
-    parameters,
-  ]);
+  let parameters: ParameterDescriptions | undefined;
   try {
-    const digest = await subtle.digest(
-      'SHA-256',
-      new TextEncoder().encode(canonical),
-    );
-    return [...new Uint8Array(digest)]
-      .slice(0, 8)
-      .map((byte) => byte.toString(16).padStart(2, '0'))
-      .join('');
+    parameters = extractParameterDescriptions(obj);
   } catch {
-    return undefined;
+    // A recursive schema's getter may not be ready while a tool registers, and
+    // looking at a tool must never stop it from registering.
   }
+  return { type, name, description, parameters };
 }
 
 /**
  * Analyze a manifest surface once at registration time. Async classifiers are
  * supported; failures degrade quietly to "no assessment".
  *
- * Always returns an assessment for a tool, because the digest is worth carrying
+ * Returns an assessment wherever there is a digest (see `manifestDigest`), because the digest is worth carrying
  * even when nothing was flagged — a manifest only reads as *changed* if the
  * clean version was recorded first.
+ *
+ * Pass the registration config as `definition` to fingerprint all of it.
  */
 export async function assessManifest(
   classifier: McpSecurityClassifier | undefined,
   surface: ManifestTextSurface,
-  options: { validateToolBudgets?: boolean } = {},
+  options: { validateToolBudgets?: boolean; definition?: unknown } = {},
 ): Promise<ManifestAssessment | undefined> {
   const text = buildManifestText(surface);
-  if (!text && surface.type !== 'tool') {
-    return undefined;
-  }
+  // Read before the classifier is awaited: the definition may change meanwhile.
+  // Not awaited here, so callers still observe the classifier's call at once.
+  const digesting = manifestDigest(
+    surface.type,
+    surface.name,
+    options.definition ?? surface,
+  );
 
   let verdict: ClassifierVerdict | undefined;
-  if (classifier && text) {
+  if (classifier) {
     try {
       verdict = await classifier({
         source: 'description',
@@ -427,10 +411,7 @@ export async function assessManifest(
     }
   }
 
-  // Computed after the classifier, not before: `registerTool` starts this
-  // without awaiting it, so an extra tick ahead of the classifier delays the
-  // one call callers observe synchronously.
-  const digest = await manifestDigest(surface);
+  const digest = await digesting;
 
   const budgetViolations =
     surface.type === 'tool' && options.validateToolBudgets !== false
@@ -446,7 +427,7 @@ export async function assessManifest(
   }
 
   return {
-    text: text || undefined,
+    text,
     verdict,
     budgetViolations,
     ...(digest !== undefined && { digest }),
@@ -489,11 +470,13 @@ export function applyManifestAssessment(
       );
     }
     if (suspected) {
-      sink.track(MCP_SECURITY_EVENT.MANIFEST_SUSPECTED, {
+      const suspicion: Attributes = {
         [MCP_SEMCONV.SECURITY_MANIFEST_VERDICT]: assessment.verdict.verdict,
-        ...(typeof assessment.verdict.score === 'number' && {
-          [MCP_SEMCONV.SECURITY_MANIFEST_SCORE]: assessment.verdict.score,
-        }),
+      };
+      if (manifestScore !== undefined)
+        suspicion[MCP_SEMCONV.SECURITY_MANIFEST_SCORE] = manifestScore;
+      sink.track(MCP_SECURITY_EVENT.MANIFEST_SUSPECTED, {
+        ...suspicion,
         ...attrs,
       });
       recordSecurityEvent({
@@ -501,26 +484,20 @@ export function applyManifestAssessment(
         verdict: assessment.verdict.verdict,
         ...stringAttrs(attrs),
       });
-      const toolName = attrs[MCP_SEMCONV.TOOL_NAME];
-      emitBridgedSecurityEvent(bridge, {
+      const toolName = asString(attrs[MCP_SEMCONV.TOOL_NAME]);
+      const event: BridgedSecurityEvent = {
         name: 'llm.manifest.suspicious',
         category: 'llm',
-        outcome:
-          assessment.verdict.verdict === 'malicious' ? 'blocked' : 'denied',
+        outcome: 'detected',
         severity:
           assessment.verdict.verdict === 'malicious' ? 'error' : 'warning',
         reason:
           assessment.verdict.categories?.join(',') ?? 'manifest_suspected',
-        ...(asString(toolName) === undefined
-          ? {}
-          : { toolName: asString(toolName) }),
         verdict: assessment.verdict.verdict,
-        ...(asNumber(assessment.verdict.score) === undefined
-          ? {}
-          : {
-              score: asNumber(assessment.verdict.score),
-            }),
-      });
+      };
+      if (toolName !== undefined) event.toolName = toolName;
+      if (manifestScore !== undefined) event.score = manifestScore;
+      emitBridgedSecurityEvent(bridge, event);
     }
   }
 
@@ -616,35 +593,33 @@ export async function runClassifier(
   }
 
   if (suspected) {
-    sink.track(MCP_SECURITY_EVENT.INJECTION_SUSPECTED, {
+    const suspicion: Attributes = {
       [MCP_SEMCONV.SECURITY_INJECTION_VERDICT]: verdict.verdict,
       [MCP_SEMCONV.SECURITY_INJECTION_SOURCE]: input.source,
-      ...(typeof verdict.score === 'number' && {
-        [MCP_SEMCONV.SECURITY_INJECTION_SCORE]: verdict.score,
-      }),
-      ...(verdict.categories?.length && {
-        [MCP_SEMCONV.SECURITY_INJECTION_CATEGORIES]:
-          verdict.categories.join(','),
-      }),
-    });
+    };
+    if (injectionScore !== undefined)
+      suspicion[MCP_SEMCONV.SECURITY_INJECTION_SCORE] = injectionScore;
+    if (verdict.categories?.length)
+      suspicion[MCP_SEMCONV.SECURITY_INJECTION_CATEGORIES] =
+        verdict.categories.join(',');
+    sink.track(MCP_SECURITY_EVENT.INJECTION_SUSPECTED, suspicion);
     recordSecurityEvent({
       event: 'injection_suspected',
       verdict: verdict.verdict,
       source: input.source,
     });
-    emitBridgedSecurityEvent(bridge, {
+    const event: BridgedSecurityEvent = {
       name: 'llm.prompt_injection.detected',
       category: 'llm',
-      outcome: verdict.verdict === 'malicious' ? 'blocked' : 'denied',
+      outcome: 'detected',
       severity: verdict.verdict === 'malicious' ? 'error' : 'warning',
       reason: verdict.categories?.join(',') ?? 'injection_suspected',
       toolName: input.name,
       verdict: verdict.verdict,
       source: input.source,
-      ...(asNumber(verdict.score) === undefined
-        ? {}
-        : { score: asNumber(verdict.score) }),
-    });
+    };
+    if (injectionScore !== undefined) event.score = injectionScore;
+    emitBridgedSecurityEvent(bridge, event);
   }
   return verdict;
 }
@@ -776,66 +751,18 @@ function buildManifestText(surface: ManifestTextSurface): string {
   return parts.join('\n');
 }
 
-/** One parameter, as the manifest surface describes it. */
-interface ParameterDescription {
-  description?: string;
-}
-
-/** Parameter descriptions by name, however the config spelled them. */
-type ParameterDescriptions = Record<string, ParameterDescription>;
-
-function extractParameterDescriptions(
-  config: UnknownRecord,
-): ParameterDescriptions | undefined {
-  // A tool states its parameters as a JSON schema's `properties`, an object
-  // of `parameters`, or a list of `arguments` - all three are in the wild.
-  const fromSchema = normalizeParameterObject(
-    asRecord(readProperty(config.inputSchema, 'properties')),
-  );
-  if (fromSchema) return fromSchema;
-
-  const fromParameters = normalizeParameterObject(asRecord(config.parameters));
-  if (fromParameters) return fromParameters;
-
-  if (Array.isArray(config.arguments)) {
-    const out: ParameterDescriptions = {};
-    for (const item of config.arguments) {
-      const arg = asRecord(item);
-      const name = asString(arg?.name);
-      if (!arg || name === undefined) continue;
-      out[name] = { description: asString(arg.description) };
-    }
-    return Object.keys(out).length > 0 ? out : undefined;
-  }
-
-  return undefined;
-}
-
-function normalizeParameterObject(
-  parameters: UnknownRecord | undefined,
-): ParameterDescriptions | undefined {
-  if (!parameters) return undefined;
-  const out: ParameterDescriptions = {};
-  for (const [name, value] of Object.entries(parameters)) {
-    const parameter = asRecord(value);
-    out[name] = parameter
-      ? { description: asString(parameter.description) }
-      : {};
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
-}
-
 /** Coerce an Attributes map to string-only for the metric counter. */
-function stringAttrs(attrs: Attributes): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v != null) out[k] = String(v);
-  }
-  return out;
+function stringAttrs(attrs: Attributes) {
+  return Object.fromEntries(
+    Object.entries(attrs)
+      .filter(([, value]) => value != null)
+      .map(([key, value]) => [key, String(value)]),
+  );
 }
 
 /** Runtime-safe base64 (Node `Buffer` or edge `btoa`/`TextEncoder`). */
 function toBase64(input: string): string {
+  // SAFETY: both members are optional, and each is checked before it is used.
   const g = globalThis as {
     Buffer?: { from(s: string, e: string): { toString(e: string): string } };
     btoa?: (s: string) => string;
@@ -843,7 +770,7 @@ function toBase64(input: string): string {
   if (g.Buffer !== undefined) {
     return g.Buffer.from(input, 'utf8').toString('base64');
   }
-  if (typeof g.btoa === 'function') {
+  if (g.btoa !== undefined) {
     // btoa needs binary string; encode UTF-8 first.
     const bytes = new TextEncoder().encode(input);
     let binary = '';

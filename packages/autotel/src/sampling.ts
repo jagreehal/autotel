@@ -22,7 +22,7 @@
  * ```
  */
 
-import type { Link, Attributes, Context } from '@opentelemetry/api';
+import type { Link, Attributes, Context, Span } from '@opentelemetry/api';
 import { TraceFlags, propagation } from '@opentelemetry/api';
 import { type Logger } from './logger';
 import { asStringRecord, readString, type UnknownRecord } from './values';
@@ -45,13 +45,6 @@ export const AUTOTEL_SAMPLING_TAIL_EVALUATED =
 export const AUTOTEL_SAMPLING_RATE = 'autotel.sampling.rate';
 
 /**
- * Spans an explicit `forceKeep()` claimed.
- *
- * The tracing wrapper writes the sampler's tail verdict once the body has
- * run, which is after any `forceKeep()` inside it. Without this the verdict
- * overwrites the override and the span the caller insisted on is dropped.
- */
-/**
  * Baggage key that turns on full-fidelity capture for a request.
  *
  * Baggage arrives on the request and propagates, so a gateway, a proxy, a
@@ -60,14 +53,30 @@ export const AUTOTEL_SAMPLING_RATE = 'autotel.sampling.rate';
  */
 export const AUTOTEL_DEBUG_BAGGAGE_KEY = 'autotel.debug';
 
-const forceKeptSpans = new WeakSet<object>();
+const FORCE_KEPT_SYMBOL = Symbol.for('autotel.forceKept');
 
-export function markForceKept(span: object): void {
-  forceKeptSpans.add(span);
+/**
+ * Spans an explicit `forceKeep()` claimed.
+ *
+ * The tracing wrapper writes the sampler's tail verdict once the body has
+ * run, which is after any `forceKeep()` inside it. Without this the verdict
+ * overwrites the override and the span the caller insisted on is dropped.
+ * One set for the ESM and the CommonJS copy of this package.
+ */
+function forceKeptSpans(): WeakSet<object> {
+  // SAFETY: the slot is this module's own, and only the line below fills it.
+  const shared = globalThis as { [FORCE_KEPT_SYMBOL]?: WeakSet<object> };
+  return (shared[FORCE_KEPT_SYMBOL] ??= new WeakSet());
 }
 
-export function isForceKept(span: object): boolean {
-  return forceKeptSpans.has(span);
+// By its context too, which a processor that wraps the span passes on as it is.
+export function markForceKept(span: Pick<Span, 'spanContext'>): void {
+  forceKeptSpans().add(span);
+  forceKeptSpans().add(span.spanContext());
+}
+
+export function isForceKept(span: Pick<Span, 'spanContext'>): boolean {
+  return forceKeptSpans().has(span) || forceKeptSpans().has(span.spanContext());
 }
 
 /**
@@ -217,10 +226,15 @@ export class AlwaysSampler implements Sampler {
   }
 }
 
+/** Tells one from the other copy of this package (ESM and CommonJS) too. */
+export const NEVER_SAMPLES = Symbol.for('autotel.neverSamples');
+
 /**
  * Never sample (0% tracing)
  */
 export class NeverSampler implements Sampler {
+  readonly [NEVER_SAMPLES] = true;
+
   shouldSample(_context: SamplingContext): boolean {
     return false;
   }
@@ -853,7 +867,7 @@ export function createLinkFromHeaders(
 ): Link | null {
   // Parse W3C traceparent header directly for reliability
   // Format: version-traceId-spanId-traceFlags (e.g., 00-abc123...-def456...-01)
-  const traceparent = headers.traceparent || headers['traceparent'];
+  const traceparent = headers.traceparent;
   if (!traceparent) {
     return null;
   }

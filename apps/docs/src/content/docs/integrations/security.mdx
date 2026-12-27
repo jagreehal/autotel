@@ -148,7 +148,7 @@ surrounding `trace()` or a `try`/`catch`.
 | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`                                            | Stable, dot-separated event name, e.g. `auth.login.failed`. Suggested names autocomplete; free-form is allowed.                                 |
 | `category`                                        | `authentication`, `authorization`, `data_access`, `admin_action`, `configuration`, `secrets`, `rate_limit`, `validation`, `supply_chain`, `llm` |
-| `outcome`                                         | `success`, `failure`, `denied`, `blocked`, `error`                                                                                              |
+| `outcome`                                         | `success`, `failure`, `denied`, `blocked`, `detected` (seen, not stopped), `error`                                                              |
 | `severity`                                        | `info` (default), `warning`, `error`, `critical`                                                                                                |
 | `actorId`                                         | A stable id or a `hashIdentifier()` digest: **never raw PII**                                                                                   |
 | `targetType` / `targetId` / `tenantId` / `reason` | Optional context                                                                                                                                |

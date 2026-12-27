@@ -39,7 +39,7 @@ async function exportedOnShutdown(
     exported.push(...spans.map((s) => s.name));
     original(spans, done);
   };
-  const ref: { current?: TracerProvider } = {};
+  const ref: Parameters<typeof lateSpanEnricher>[0] = {};
   const provider = new TracerProvider({
     spanProcessors: build(
       lateSpanEnricher(ref),
@@ -59,6 +59,26 @@ describe('EnrichedSpanProcessor', () => {
         new EnrichedSpanProcessor([enricher], [exporter]),
       ]),
     ).toEqual(['request', 'verdict']);
+  });
+
+  it('is done only when every exporter is, also when one fails', async () => {
+    let done = false;
+    const failing: SpanProcessor = {
+      onStart() {},
+      onEnd() {},
+      forceFlush: () => Promise.reject(new Error('unreachable')),
+      shutdown: () => Promise.resolve(),
+    };
+    const slow: SpanProcessor = {
+      ...failing,
+      forceFlush: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        done = true;
+      },
+    };
+    const processor = new EnrichedSpanProcessor([], [failing, slow]);
+    await expect(processor.forceFlush()).rejects.toThrow('unreachable');
+    expect(done).toBe(true);
   });
 
   it('is needed: as siblings, the exporter closes first', async () => {
@@ -85,11 +105,13 @@ describe('EnrichedSpanProcessor', () => {
         forceFlush: async () => void calls.push('flush'),
         shutdown: async () => void calls.push('shutdown'),
       };
+      // SAFETY: `fail` never returns: it rejects, or throws where a typed one cannot.
+      const failed = fail as () => Promise<void>;
       const broken: SpanProcessor = {
         onStart() {},
         onEnd() {},
-        forceFlush: fail as () => Promise<void>,
-        shutdown: fail as () => Promise<void>,
+        forceFlush: failed,
+        shutdown: failed,
       };
       const processor = new EnrichedSpanProcessor([broken], [downstream]);
       await expect(processor.forceFlush()).rejects.toThrow('enricher failed');

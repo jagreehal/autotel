@@ -48,10 +48,10 @@ import {
 import { withEnvParent } from './env-trace-context';
 import { withLocalRoot } from './request-attributes';
 import { setSpanName } from './trace-helpers';
-import { getForceFlushableProvider } from './tracer-provider';
+import { flushInTurn, flushTracerProviders } from './tracer-provider';
 import { inferVariableNameFromCallStack } from './variable-name-inference';
 import type { UnknownRecord } from './values';
-import { asString, isDevelopment, isFunction, readProperty } from './values';
+import { asString, isDevelopment } from './values';
 
 export type WrappedFunction<TArgs extends unknown[], TReturn> = (
   ...args: TArgs
@@ -464,12 +464,10 @@ export async function flushRootTelemetry(
         ? queue.flushWithinRateLimit()
         : queue.flush());
     if (initConfig?.forceFlushOnShutdown) {
-      const logProvider = logs.getLoggerProvider();
-      const flushLogs = readProperty(logProvider, 'forceFlush');
       await Promise.all([
-        getForceFlushableProvider(getSdk())?.forceFlush(),
+        flushTracerProviders(getSdk()),
         // `ctx.event` and the like leave as log records.
-        isFunction(flushLogs) ? flushLogs.call(logProvider) : undefined,
+        flushInTurn(logs.getLoggerProvider()),
       ]);
     }
   } catch (error) {

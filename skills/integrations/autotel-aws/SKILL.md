@@ -75,6 +75,10 @@ export const handler = traceLambda((ctx) => async (event, lambdaContext) => {
 | `extractTraceContext` | `true`  | Extract W3C / X-Ray trace context: API Gateway headers in any case, SQS/SNS message attributes, the SNS envelope in an SQS body, EventBridge `detail._traceContext`, `X-Amzn-Trace-Id` and SQS `AWSTraceHeader`. Pass `(event) => carrier` to read it from elsewhere (e.g. MCP `_meta` in the body); `undefined` falls back to the built-in extraction |
 | `service`             | —       | Override service name                                                                                                                                                                                                                                                                                                                                  |
 
+**Timeouts:** 500 ms before the Lambda timeout, a handler still running has its span ended as an error (`lambda.near_timeout: true`, `error.type: timeout`) and exported. Alert on `lambda.near_timeout`. Set the margin with `timeoutMargin` (ms), or `false` to turn it off. Applies to `wrapHandler`, `traceLambda` and `tracingMiddleware`.
+
+**API or queue:** the wrapper waits for event subscribers before it returns. For an API with a caller waiting, pass `flushOnRootSpanEnd: false` to `init()`: the wait stops at about 2 seconds, and queued events go out during the next invocation of the same instance. Keep the default for queues, streams and schedules, where delivery matters more than latency.
+
 ### AWS SDK v3 instrumentation
 
 Three approaches. Pick one:

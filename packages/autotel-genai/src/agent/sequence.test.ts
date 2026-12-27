@@ -308,6 +308,7 @@ describe('sequenceDetectionsToSecurityEvents', () => {
     // and `error` respectively, so a finding never silently downgrades.
     expect(securityEvent?.severity).toBe('critical');
     expect(securityEvent?.name).toBe('agent.sequence.detected');
+    expect(securityEvent?.outcome).toBe('detected');
     expect(securityEvent?.targetId).toBe('denied-then-executed');
     expect(securityEvent?.metadata.sessionId).toBe('s1');
   });
@@ -320,7 +321,7 @@ describe('SEQUENCE_RULES match real emitted telemetry', () => {
   // three shipped rules could never fire. Rules are only real if they match a
   // span the code actually produces, which is what this asserts.
   function span(
-    attributes: Record<string, unknown>,
+    attributes: SequenceSpanLike['attributes'],
     seconds: number,
   ): SequenceSpanLike {
     return { attributes, startTime: [seconds, 0] };
@@ -407,11 +408,7 @@ describe('SEQUENCE_RULES match real emitted telemetry', () => {
         }
       }
       const keys =
-        rule.correlateBy === undefined
-          ? []
-          : typeof rule.correlateBy === 'string'
-            ? [rule.correlateBy]
-            : rule.correlateBy;
+        rule.correlateBy === undefined ? [] : [rule.correlateBy].flat();
       for (const key of keys) {
         expect(emittable).toContain(key.replace(/=$/, ''));
       }
@@ -423,6 +420,7 @@ describe('emitSequenceDetections', () => {
   function logger() {
     const info = vi.fn();
     return {
+      // SAFETY: emitSequenceDetections calls these three members only.
       logger: { info, set: vi.fn(), setLevel: vi.fn() } as never,
       records: () => info.mock.calls,
     };
@@ -472,6 +470,7 @@ describe('emitSequenceDetections', () => {
       [DETECTION_ATTR.ruleId]: 'denied-then-executed',
       [DETECTION_ATTR.correlationId]: 's1',
       [DETECTION_ATTR.severity]: 'critical',
+      'security.outcome': 'detected',
     });
   });
 
@@ -510,6 +509,7 @@ describe('emitSequenceDetections', () => {
     );
 
     expect(
+      // SAFETY: null stands for "no logger", which the type does not offer.
       emitSequenceDetections(detections, { logger: null as never, seen }),
     ).toBe(0);
     expect(seen.size).toBe(0);

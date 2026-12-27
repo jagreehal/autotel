@@ -406,6 +406,9 @@ await withScopedTool(
 );
 ```
 
+The plan-risk classifier and the sequence, shared-channel and honey-token detectors emit security
+events with the outcome `detected`. Filter alerts on that value.
+
 ## Canonical attribute reference (don't deviate)
 
 - Provider: `gen_ai.provider.name`: **not** the deprecated `gen_ai.system`.

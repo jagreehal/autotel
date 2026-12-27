@@ -194,6 +194,10 @@ import { forceKeep } from 'autotel';
 if (request.headers.get('x-debug-trace') === '1') forceKeep();
 ```
 
+Pass a span to keep one that is not active: `forceKeep(span)`. A provider you
+build yourself uses its own sampler; wrap it in `keepMarkedSpans(sampler)` from
+`autotel` so spans such as a Lambda near-timeout report are kept.
+
 With an `autotel-adapters` framework adapter, the `keep` option makes the
 same decision from the finished request:
 

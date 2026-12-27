@@ -136,7 +136,8 @@ pnpm lint               # Lint package
 - `src/attributes/` - Type-safe attribute builders
 - `src/node-require.ts` - Dynamic module loading helpers (CJS/ESM)
 - `src/tail-sampling-processor.ts` - Deferred sampling decisions
-- `src/events-queue.ts` - Async event queue
+- `src/keep-marked.ts` - `keepMarkedSpans()`: a head sampler wrapper that keeps spans marked to keep
+- `src/event-queue.ts`, `src/event-queue-metrics.ts` - Async event queue and its metrics
 
 ## Code Patterns
 

@@ -23,6 +23,7 @@ export interface AgentPlanClassifierInput {
   summary?: string;
   policyIds?: string[];
   /** Extra context attrs (scopes, intents) — values are coerced for OTel. */
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- the application's own values, coerced by toAttributeValue before they are recorded.
   context?: Record<string, unknown>;
 }
 
@@ -97,7 +98,8 @@ export function recordPlanRiskAssessment(
       {
         name: 'llm.plan.risk.elevated',
         category: 'llm',
-        outcome: assessment.verdict === 'critical' ? 'blocked' : 'denied',
+        // Recorded, not stopped: a guard or policy is what blocks a plan.
+        outcome: 'detected',
         severity:
           assessment.verdict === 'critical'
             ? 'critical'

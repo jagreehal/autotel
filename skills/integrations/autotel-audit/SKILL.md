@@ -51,10 +51,18 @@ forceKeepAuditEvent(); // marks the active trace so tail-sampling keeps it
 ### Emit a security event
 
 ```ts
-import { securityEvent, withSecurity } from 'autotel-audit';
+import { hashIdentifier, securityEvent } from 'autotel-audit';
 
-securityEvent({ type: 'auth.failure', clientId: hashIdentifier(ip) });
+securityEvent({
+  name: 'auth.login.failed',
+  category: 'authentication',
+  outcome: 'failure',
+  severity: 'warning',
+  actorId: hashIdentifier(email),
+});
 ```
+
+Pick the `outcome` by what happened: `denied` or `blocked` when the action was stopped, `detected` when a signal was observed and the action went ahead.
 
 Security events force-keep by default, carry a credential-key guard, and bump a counter metric.
 

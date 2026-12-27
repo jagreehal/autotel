@@ -12,7 +12,12 @@
  * the isolated provider may inherit trace context from global spans.
  */
 
-import { ProxyTracerProvider, trace } from '@opentelemetry/api';
+import {
+  context,
+  createContextKey,
+  ProxyTracerProvider,
+  trace,
+} from '@opentelemetry/api';
 import type { TracerProvider } from '@opentelemetry/api';
 import { asFunction, isFunction, readProperty } from './values';
 import { PreciseStartTracer } from './precise-start';
@@ -289,18 +294,110 @@ export function getForceFlushableProvider(
   // sdk-node dropped getTracerProvider() in 0.220, so an SDK handle either has
   // one or it does not; both are read the same way.
   const fromSdk = asFunction(readProperty(sdk, 'getTracerProvider'));
-  const candidates: unknown[] = [fromSdk?.call(sdk)];
+  return (
+    asForceFlushable(fromSdk?.call(sdk)) ??
+    flushableBehind(trace.getTracerProvider())
+  );
+}
 
-  const globalProvider: TracerProvider = trace.getTracerProvider();
-  candidates.push(globalProvider);
-  // The API hands back a ProxyTracerProvider; the real provider (with
-  // forceFlush) sits behind getDelegate().
-  const getDelegate = asFunction(readProperty(globalProvider, 'getDelegate'));
-  if (getDelegate) candidates.push(getDelegate.call(globalProvider));
+/**
+ * A provider that can be flushed, or the one behind it: the API hands back a
+ * ProxyTracerProvider, and the real one sits behind its getDelegate().
+ */
+function flushableBehind(
+  provider: TracerProvider | null,
+): ForceFlushable | undefined {
+  const getDelegate = asFunction(readProperty(provider, 'getDelegate'));
+  return (
+    asForceFlushable(provider) ?? asForceFlushable(getDelegate?.call(provider))
+  );
+}
 
-  return candidates
-    .map((candidate) => asForceFlushable(candidate))
-    .find((found) => found !== undefined);
+interface Flushing {
+  isOver?: true;
+  /** Settles when the running flush does. */
+  over: Promise<void>;
+  /** The one flush that starts after it, for everyone who asked meanwhile. */
+  next?: Promise<void>;
+}
+
+const FLUSHING_SYMBOL = Symbol.for('autotel.flushing');
+/** Holds the flush the code runs in. */
+const FLUSHING = createContextKey('autotel.flushing');
+
+/** One for the ESM and the CommonJS copy of this package: both flush the global provider. */
+function flushesRunning(): WeakMap<ForceFlushable, Flushing> {
+  // SAFETY: the slot is this module's own, and only the line below fills it.
+  const shared = globalThis as {
+    [FLUSHING_SYMBOL]?: WeakMap<ForceFlushable, Flushing>;
+  };
+  return (shared[FLUSHING_SYMBOL] ??= new WeakMap());
+}
+
+/**
+ * `forceFlush()` a tracer, logger or meter provider, never beside a flush of
+ * the same one that is still running: an exporter at its concurrency limit
+ * rejects a batch the processor has already let go of. There is no limit on the
+ * wait: processors and exporters have their own, and `flush()` bounds its
+ * caller's. Does nothing for a provider without `forceFlush`.
+ * An export that a batch processor starts by its own timer is not waited for.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- The API types providers without forceFlush, which an SDK adds; the probe is the parse.
+export async function flushInTurn(provider: unknown): Promise<void> {
+  const target = asForceFlushable(provider);
+  if (!target) return;
+  const running = flushesRunning().get(target);
+  if (!running) return startFlush(target);
+  // Asked by a processor that is being flushed itself: it would wait for its own
+  // flush, or for one that waits for it, or start one after another.
+  if (isWithinFlush()) return;
+  running.next ??= running.over.then(() => startFlush(target));
+  return running.next;
+}
+
+/** Whether a provider that is being flushed runs this code. */
+export function isWithinFlush(): boolean {
+  // SAFETY: only startFlush writes the key. What outlives a flush, such as a
+  // timer it started, still has its context: hence `isOver`.
+  const flushing = context.active().getValue(FLUSHING) as Flushing | undefined;
+  return flushing !== undefined && !flushing.isOver;
+}
+
+function startFlush(target: ForceFlushable): Promise<void> {
+  // Not called before it is on record: a processor may ask for a flush itself.
+  const flushed = Promise.resolve().then(() =>
+    context.with(context.active().setValue(FLUSHING, state), () =>
+      target.forceFlush(),
+    ),
+  );
+  const over = flushed
+    .catch(() => {})
+    .then(() => {
+      state.isOver = true;
+      if (!state.next) flushesRunning().delete(target);
+    });
+  const state: Flushing = { over };
+  flushesRunning().set(target, state);
+  return flushed;
+}
+
+/**
+ * Flush the provider autotel's spans go to, when it is an isolated one, and the
+ * SDK's or the global one, where instrumentations send theirs.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- As getForceFlushableProvider, which reads it.
+export async function flushTracerProviders(sdk?: unknown): Promise<void> {
+  const providers = new Set([
+    flushableBehind(getGlobalState().isolatedTracerProvider),
+    getForceFlushableProvider(sdk),
+    // An `sdkFactory` may hand back another than it registered.
+    flushableBehind(trace.getTracerProvider()),
+  ]);
+  const flushed = await Promise.allSettled(
+    [...providers].map((provider) => flushInTurn(provider)),
+  );
+  for (const result of flushed)
+    if (result.status === 'rejected') throw result.reason;
 }
 
 /**

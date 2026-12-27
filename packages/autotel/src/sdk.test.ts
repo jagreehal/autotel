@@ -22,6 +22,7 @@ import {
 import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AutotelSdk, detectorsFromEnv } from './sdk';
+import { flushInTurn } from './tracer-provider';
 
 let sdk: AutotelSdk | undefined;
 
@@ -234,6 +235,7 @@ describe('AutotelSdk', () => {
     const logExporter = recorder<{ body?: unknown }>();
     tracerSdk({
       logRecordProcessors: [
+        // SAFETY: the double implements the exporter methods this test reaches.
         new SimpleLogRecordProcessor({ exporter: logExporter as never }),
       ],
     });
@@ -263,7 +265,7 @@ describe('AutotelSdk', () => {
   it('exposes the tracer provider so flush() can reach forceFlush', async () => {
     tracerSdk();
     const provider = sdk!.getTracerProvider();
-    expect(typeof provider?.forceFlush).toBe('function');
+    expect(provider).toBeDefined();
     await expect(provider!.forceFlush()).resolves.toBeUndefined();
   });
 
@@ -285,6 +287,32 @@ describe('AutotelSdk', () => {
     sdk.start();
     await expect(sdk.shutdown()).resolves.toBeUndefined();
     expect(shutdown).toHaveBeenCalledTimes(1);
+    sdk = undefined;
+  });
+
+  it('shutdown waits for a flush that is still running', async () => {
+    let running = 0;
+    let most = 0;
+    sdk = new AutotelSdk({
+      serviceName: 'sdk-test',
+      spanProcessors: [
+        {
+          onStart() {},
+          onEnd() {},
+          forceFlush: async () => {
+            most = Math.max(most, ++running);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            running--;
+          },
+          shutdown: async () => {},
+        },
+      ],
+    });
+    sdk.start();
+    const flushed = flushInTurn(sdk.getTracerProvider());
+    await sdk.shutdown();
+    await flushed;
+    expect(most).toBe(1);
     sdk = undefined;
   });
 

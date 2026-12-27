@@ -24,17 +24,45 @@
  * ```
  */
 
-import { context, SpanStatusCode } from '@opentelemetry/api';
-import { flush, trace as autotelTrace, type TraceContext } from 'autotel';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { setTimeout as sleep } from 'node:timers/promises';
+import {
+  context,
+  SpanStatusCode,
+  trace as otelTrace,
+} from '@opentelemetry/api';
+import {
+  flush,
+  flushRootTelemetry,
+  getContextSpan,
+  trace as autotelTrace,
+  withEnvParent,
+  type TraceContext,
+} from 'autotel';
+import { getConfig } from 'autotel/config';
 import type { LambdaHandler } from './types';
 import type { LambdaEvent, LambdaContext } from '../types';
 import { parentContextOf } from './context-extractor';
+import {
+  deliverInTime,
+  endNearTimeout,
+  isExported,
+  markNearTimeout,
+  watchDeadline,
+  type LambdaNearTimeoutError,
+  remainingTime,
+} from './deadline';
 import {
   invocationError,
   invocationSpan,
   responseAttributes,
 } from './invocation';
 import type { LambdaInstrumentationConfig } from '../config';
+
+/** How long the first flush waits for what a root span delivers, at most. */
+const DELIVERY_PATIENCE_MS = 200;
+
+const runNow = <T>(work: () => T): T => work();
 
 /**
  * Wrap Lambda handler with OpenTelemetry instrumentation
@@ -77,6 +105,9 @@ import type { LambdaInstrumentationConfig } from '../config';
  *
  * An SQS, SNS or EventBridge event makes it a CONSUMER span with `messaging.*`
  * attributes, in the producer's trace.
+ *
+ * A handler still running just before Lambda's timeout has its span ended as an
+ * error and exported (`timeoutMargin`); Lambda would otherwise lose it.
  */
 export function wrapHandler<TEvent = LambdaEvent, TResult = unknown>(
   handler: LambdaHandler<TEvent, TResult>,
@@ -128,16 +159,87 @@ export function traceLambda<TEvent = LambdaEvent, TResult = unknown>(
     event: TEvent,
     lambdaContext: LambdaContext,
   ): Promise<TResult> => {
+    const startedAt = Date.now();
     const parentContext = parentContextOf(event, config?.extractTraceContext);
+    const parent = parentContext ?? context.active();
     const invocation = invocationSpan(event, lambdaContext);
+    // Lambda freezes the sandbox on return, so the invocation span leaves
+    // before that or not until the next invocation.
+    const caller = otelTrace.getSpanContext(parent);
+    const send = deliverInTime(lambdaContext, async () => {
+      // `init()` still decides what a root span delivers, and may wait longer
+      // for it than `flush()` does. Inside a local span, that span is the root,
+      // and a sampler may have left none at all.
+      const isRoot = hasSpan && (!caller || caller.isRemote);
+      // First, while the queue still holds the events it waits for.
+      const delivering = isRoot
+        ? withinInvocation(() => flushRootTelemetry())
+        : undefined;
+      const flushIfAsked = async () => {
+        // At its timeout nobody else gets to flush.
+        if (config?.flush === false && !nearTimeout) return;
+        // It has logged why it failed, and the rest still has to leave.
+        await flush().catch(() => {});
+      };
+      const delivered = delivering?.then(() => true);
+      // As a rule one flush, with what a subscriber or span processor recorded.
+      // One that is slow, or a timeout, must not hold up what is ready to go.
+      const left = nearTimeout ? 0 : (remainingTime(lambdaContext) ?? Infinity);
+      const patience = sleep(Math.min(left / 10, DELIVERY_PATIENCE_MS), false, {
+        ref: false,
+      });
+      const isDelivered = await Promise.race([delivered ?? true, patience]);
+      await flushIfAsked();
+      if (isDelivered) return;
+      await delivered;
+      await flushIfAsked();
+    });
+
+    let hasSpan = false;
+    /** Runs what it is given where the handler ran, with its span and baggage. */
+    let withinInvocation: typeof runNow = runNow;
+    let handled: Promise<TResult> | undefined;
+    let nearTimeout: LambdaNearTimeoutError | undefined;
+
+    /** What `start` resolves with, or a rejection just before Lambda gives up. */
+    const beforeDeadline = async (
+      start: () => Promise<TResult>,
+    ): Promise<TResult> => {
+      let cancel = () => {};
+      // Watched from before the handler starts: what it does before its first
+      // `await` counts too.
+      const deadline = new Promise<never>((_resolve, reject) => {
+        cancel = watchDeadline(lambdaContext, {
+          margin: config?.timeoutMargin,
+          onNearTimeout: (error) => {
+            nearTimeout = error;
+            reject(error);
+          },
+        });
+      });
+      try {
+        return await Promise.race([start(), deadline]);
+      } finally {
+        cancel();
+      }
+    };
 
     const run = (): Promise<TResult> =>
       autotelTrace.run(
-        { name: invocation.name, spanKind: invocation.kind },
+        {
+          name: invocation.name,
+          spanKind: invocation.kind,
+          // `send` does this, without holding up a handler near its timeout.
+          flushOnRootSpanEnd: false,
+        },
         async (ctx): Promise<TResult> => {
+          hasSpan = ctx.spanId !== '';
           ctx.setAttributes(invocation.attributes);
           try {
-            const result = await factory(ctx)(event, lambdaContext);
+            const result = await beforeDeadline(() => {
+              handled = Promise.resolve(factory(ctx)(event, lambdaContext));
+              return handled;
+            });
             if (config?.captureResponse) {
               ctx.setAttributes(responseAttributes(result));
             }
@@ -149,7 +251,29 @@ export function traceLambda<TEvent = LambdaEvent, TResult = unknown>(
               message: failure.message,
             });
             ctx.setAttributes(failure.attributes);
+            if (nearTimeout && error === nearTimeout) {
+              // Without a span of its own, the active one is the caller's.
+              const span = hasSpan ? getContextSpan(ctx) : undefined;
+              if (span && isExported(span)) {
+                markNearTimeout(span, nearTimeout);
+              } else {
+                endNearTimeout(
+                  undefined,
+                  // The parent `trace.run` would have given it.
+                  {
+                    invocation,
+                    parent: withEnvParent(parent),
+                    startedAt,
+                    tracer: getConfig().tracer,
+                  },
+                  nearTimeout,
+                );
+                hasSpan = true;
+              }
+            }
             throw error;
+          } finally {
+            withinInvocation = AsyncLocalStorage.snapshot();
           }
         },
       );
@@ -157,15 +281,17 @@ export function traceLambda<TEvent = LambdaEvent, TResult = unknown>(
     const execute = (): Promise<TResult> =>
       parentContext ? context.with(parentContext, run) : run();
 
-    if (config?.flush === false) return execute();
-
-    // Lambda freezes the sandbox on return, so the invocation span leaves
-    // here or not until the next invocation. A failed flush is already
-    // logged and must not change the handler's outcome.
     try {
       return await execute();
+    } catch (error) {
+      // A handler may reject with undefined, which is no deadline either.
+      if (!handled || !nearTimeout || error !== nearTimeout) throw error;
+      // The span has ended; the handler has not. Send the span meanwhile, and
+      // let the handler finish if it can.
+      void send();
+      return await handled;
     } finally {
-      await flush().catch(() => {});
+      await send();
     }
   };
 }

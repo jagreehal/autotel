@@ -58,14 +58,17 @@ export class TokenBucketRateLimiter {
       return;
     }
 
-    // Calculate wait time until we have enough tokens
-    const tokensNeeded = count - this.tokens;
-    const waitMs = Math.ceil(tokensNeeded / this.refillRate);
-
+    const waitMs = this.msUntilToken(count);
     await new Promise((resolve) => setTimeout(resolve, waitMs));
 
     // After waiting, try again (recursive)
     return this.waitForToken(count);
+  }
+
+  /** How long it takes until there are enough tokens. */
+  msUntilToken(count = 1): number {
+    this.refill();
+    return Math.max(0, Math.ceil((count - this.tokens) / this.refillRate));
   }
 
   /**

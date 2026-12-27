@@ -113,9 +113,25 @@ export interface LambdaInstrumentationConfig<TEvent = unknown> {
    * so spans still sitting in the batch exporter are not sent until the next
    * invocation — or never, if the sandbox is recycled first. Leave this on
    * unless you flush yourself (an extension or an OTel Collector sidecar).
+   * An invocation about to time out is flushed all the same: nobody else can.
    * @default true
    */
   flush?: boolean;
+
+  /**
+   * Milliseconds before Lambda's timeout at which a handler that is still
+   * running has its span ended as an error (`lambda.near_timeout: true`) and
+   * exported. Lambda runs no code once it times out, so without this a timed-out
+   * invocation leaves no span. The handler is not interrupted: if it finishes in
+   * the time left, its result is returned as usual. One that blocks the event
+   * loop past that point and then finishes has a normal span: it is no longer
+   * running when that is noticed, and did not time out. With less than twice this left
+   * at the start, the span ends halfway through that time instead. An
+   * invocation a head sampler dropped gets its span at that point, unless
+   * sampling is off. `false` turns this off; 0 means the default.
+   * @default 500
+   */
+  timeoutMargin?: number | false;
 }
 
 /**

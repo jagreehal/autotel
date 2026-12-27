@@ -824,6 +824,7 @@ OTel SDK path; Cloudflare native tracing sets its own span kinds.
 | ---------------------------------- | --------- | --------------------------------------- |
 | `mcp.tool.*` (hints)               | span attr | tool trust profile / manifest vector    |
 | `mcp.tool.{arguments,result}.size` | span attr | payload size (token-exhaustion tell)    |
+| `mcp.security.manifest.digest`     | span attr | fingerprint of what the tool declares   |
 | `mcp.security.injection.*`         | span attr | classifier verdict / score / categories |
 | `mcp.security.injection_suspected` | event     | non-clean classifier verdict            |
 | `mcp.security.budget_exceeded`     | event     | output over `outputCharBudget`          |

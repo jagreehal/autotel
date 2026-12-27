@@ -38,7 +38,7 @@ export function createHoneyTokenTool(
           // `SecurityEventCategory` has no `agent` member; `llm` is the
           // supported category for this surface.
           category: 'llm',
-          outcome: 'denied',
+          outcome: 'detected',
           severity: 'critical',
           reason: 'Agent invoked honey-token decoy tool',
           targetType: 'tool',

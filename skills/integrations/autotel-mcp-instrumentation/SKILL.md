@@ -297,6 +297,8 @@ Source: packages/autotel-mcp-instrumentation/security.ts
 
 ### MEDIUM Reimplement enforcement here instead of in genai
 
+Bridged security events have `security.outcome: detected`; filter alerts on that value. To notice a tool whose definition changed, compare `mcp.security.manifest.digest` per tool: it covers the name, texts, schemas, annotations and metadata.
+
 This package detects/signals at the MCP boundary. For enforcement use `autotel-genai/guard` (cost/token/tool-call ceilings, loop detection) and `autotel-genai/agent` (identity/scope/policy). Do not add kill-switches or scope checks to the MCP layer.
 
 Source: packages/autotel-mcp-instrumentation/CLAUDE.md

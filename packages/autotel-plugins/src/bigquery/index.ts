@@ -1,691 +1,49 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// Note: `any` is only used for dynamic method wrapping on runtime objects.
-// Type-safe interfaces are used for all public APIs.
-// BigQuery is a devDependency so we type-check against the real API; consumers use the peer.
+// `any` stands for the client's own objects, whose methods are wrapped at runtime.
 
-import type { BigQuery, BigQueryOptions } from '@google-cloud/bigquery';
-import { SpanKind, otelTrace as trace, type Span, type Tracer } from 'autotel';
+import type { BigQuery } from '@google-cloud/bigquery';
+import { otelTrace as trace, type Span } from 'autotel';
 import {
-  SEMATTRS_DB_SYSTEM_NAME,
-  SEMATTRS_DB_OPERATION_NAME,
-  SEMATTRS_DB_QUERY_TEXT,
-  SEMATTRS_DB_QUERY_SUMMARY,
-  SEMATTRS_DB_NAMESPACE,
   SEMATTRS_DB_COLLECTION_NAME,
-  SEMATTRS_GCP_BIGQUERY_JOB_ID,
-  SEMATTRS_GCP_BIGQUERY_JOB_LOCATION,
-  SEMATTRS_GCP_BIGQUERY_PROJECT_ID,
+  SEMATTRS_DB_NAMESPACE,
+  SEMATTRS_DB_QUERY_SUMMARY,
+  SEMATTRS_GCP_BIGQUERY_CACHE_HIT,
   SEMATTRS_GCP_BIGQUERY_DESTINATION_TABLE,
-  SEMATTRS_GCP_BIGQUERY_QUERY_HASH,
+  SEMATTRS_GCP_BIGQUERY_JOB_ID,
   SEMATTRS_GCP_BIGQUERY_ROWS_AFFECTED,
   SEMATTRS_GCP_BIGQUERY_ROWS_RETURNED,
-  SEMATTRS_GCP_BIGQUERY_TOTAL_BYTES_PROCESSED,
   SEMATTRS_GCP_BIGQUERY_TOTAL_BYTES_BILLED,
+  SEMATTRS_GCP_BIGQUERY_TOTAL_BYTES_PROCESSED,
   SEMATTRS_GCP_BIGQUERY_TOTAL_SLOT_MS,
-  SEMATTRS_GCP_BIGQUERY_CACHE_HIT,
 } from '../common/constants';
-import { runWithSpan, finalizeSpan } from 'autotel/trace-helpers';
-import { asFunction, asString, clientResult, readProperty } from '../values.js';
+import { asString, readProperty } from '../values.js';
+import {
+  setInstrumentation,
+  type BigQueryInstrumentationConfig,
+} from './config';
+import { instrumentCreateQueryStream } from './query-stream';
+import {
+  createQuerySummary,
+  extractOperationType,
+  queryAttributes,
+} from './query-text';
+import {
+  extractLocation,
+  extractProjectId,
+  extractTableReference,
+  tableName,
+  traceMethod,
+} from './trace-method';
+
+export type {
+  BigQueryInstrumentationConfig,
+  BigQueryInstrumentationPluginOptions,
+} from './config';
 
 const DEFAULT_TRACER_NAME = 'autotel-plugins/bigquery';
-const DEFAULT_DB_SYSTEM_NAME = 'gcp.bigquery';
 const INSTRUMENTED_FLAG = '__autotelBigQueryInstrumented' as const;
 const PROTOTYPE_INSTRUMENTED_FLAG =
   '__autotelBigQueryPrototypeInstrumented' as const;
-const CONFIG_STORAGE_KEY = '__autotelBigQueryConfig' as const;
-const TRACER_STORAGE_KEY = '__autotelBigQueryTracer' as const;
-
-/**
- * Helper to get config from a BigQuery instance.
- * For Table/Dataset methods, traverses up to find the BigQuery parent.
- */
-function getInstanceConfig(
-  instance: any,
-): BigQueryInstrumentationConfig | undefined {
-  // Direct config on BigQuery instance
-  if (instance?.[CONFIG_STORAGE_KEY]) {
-    return instance[CONFIG_STORAGE_KEY];
-  }
-  // For Table: this.dataset.parent is the BigQuery instance
-  if (instance?.dataset?.parent?.[CONFIG_STORAGE_KEY]) {
-    return instance.dataset.parent[CONFIG_STORAGE_KEY];
-  }
-  // For Dataset: this.parent is the BigQuery instance
-  if (instance?.parent?.[CONFIG_STORAGE_KEY]) {
-    return instance.parent[CONFIG_STORAGE_KEY];
-  }
-  // For Job: this.parent is the BigQuery instance
-  if (instance?.parent?.[CONFIG_STORAGE_KEY]) {
-    return instance.parent[CONFIG_STORAGE_KEY];
-  }
-  return undefined;
-}
-
-/**
- * Helper to get tracer from a BigQuery instance.
- * For Table/Dataset methods, traverses up to find the BigQuery parent.
- */
-function getInstanceTracer(instance: any): Tracer | undefined {
-  // Direct tracer on BigQuery instance
-  if (instance?.[TRACER_STORAGE_KEY]) {
-    return instance[TRACER_STORAGE_KEY];
-  }
-  // For Table: this.dataset.parent is the BigQuery instance
-  if (instance?.dataset?.parent?.[TRACER_STORAGE_KEY]) {
-    return instance.dataset.parent[TRACER_STORAGE_KEY];
-  }
-  // For Dataset: this.parent is the BigQuery instance
-  if (instance?.parent?.[TRACER_STORAGE_KEY]) {
-    return instance.parent[TRACER_STORAGE_KEY];
-  }
-  // For Job: this.parent is the BigQuery instance
-  if (instance?.parent?.[TRACER_STORAGE_KEY]) {
-    return instance.parent[TRACER_STORAGE_KEY];
-  }
-  return undefined;
-}
-
-/**
- * Plugin-only options for BigQuery instrumentation (not part of official BigQueryOptions).
- */
-export interface BigQueryInstrumentationPluginOptions {
-  /**
-   * Custom tracer name (default: "autotel-plugins/bigquery").
-   */
-  tracerName?: string;
-
-  /**
-   * How to handle query text in spans:
-   * - 'never': Don't capture any query text
-   * - 'summary': Only capture low-cardinality summary (default)
-   * - 'sanitized': Sanitize by replacing literals with ?
-   * - 'raw': Capture raw query text (opt-in, not recommended for production)
-   * @default 'summary'
-   */
-  captureQueryText?: 'never' | 'summary' | 'sanitized' | 'raw';
-
-  /**
-   * Maximum length for captured query text. Queries longer than this will be truncated.
-   * @default 1000
-   */
-  maxQueryTextLength?: number;
-
-  /**
-   * Whether to include a hash of the query for exact matching without exposing text.
-   * @default true
-   */
-  includeQueryHash?: boolean;
-
-  /**
-   * Whether to instrument admin operations (dataset/table create, delete, metadata).
-   * @default false
-   */
-  instrumentAdminOps?: boolean;
-
-  /**
-   * Whether to instrument BigQuery ML (model) operations.
-   * @default false
-   */
-  instrumentBqmlOps?: boolean;
-
-  /**
-   * Whether to instrument routine (stored procedure/function) operations.
-   * @default false
-   */
-  instrumentRoutineOps?: boolean;
-}
-
-/**
- * Configuration options for BigQuery instrumentation.
- * Uses official BigQueryOptions for projectId and location (same semantics as the BigQuery constructor).
- * All other fields are plugin-only options.
- */
-export type BigQueryInstrumentationConfig = Pick<
-  BigQueryOptions,
-  'projectId' | 'location'
-> &
-  BigQueryInstrumentationPluginOptions;
-
-/**
- * Creates a simple hash of a string for query identification without exposing text.
- */
-function hashQuery(query: string): string {
-  let hash = 0;
-  for (let i = 0; i < query.length; i++) {
-    const char = query.codePointAt(i) ?? 0;
-    hash = (hash << 5) - hash + char;
-    hash = hash & hash; // Convert to 32bit integer
-  }
-  return Math.abs(hash).toString(36);
-}
-
-/**
- * Extracts the operation type (SELECT, INSERT, etc.) from SQL query.
- */
-function extractOperationType(query: string): string | undefined {
-  const trimmed = query.trimStart();
-  const match = /^(?<op>\w+)/iu.exec(trimmed);
-  return match?.groups?.op?.toUpperCase();
-}
-
-/**
- * Creates a low-cardinality summary of a query.
- * Example: "SELECT FROM users WHERE..." or "INSERT INTO orders"
- */
-function createQuerySummary(query: string): string {
-  const operation = extractOperationType(query);
-  if (!operation) {
-    return 'UNKNOWN';
-  }
-
-  // For SELECT/INSERT/UPDATE/DELETE, try to extract table name
-  const patterns: Record<string, RegExp> = {
-    SELECT: /FROM\s+(?<table>[\w.]+)/iu,
-    INSERT: /INTO\s+(?<table>[\w.]+)/iu,
-    UPDATE: /UPDATE\s+(?<table>[\w.]+)/iu,
-    DELETE: /FROM\s+(?<table>[\w.]+)/iu,
-  };
-
-  const pattern = patterns[operation];
-  if (pattern) {
-    const match = pattern.exec(query);
-    const table = match?.groups?.table;
-    if (table) {
-      return `${operation} ${table}`;
-    }
-  }
-
-  return operation;
-}
-
-/**
- * Sanitizes a query by replacing literal values with ? placeholders.
- * Handles strings, numbers, and dates.
- */
-function sanitizeQuery(query: string): string {
-  // Replace string literals: '...' or "..."
-  let sanitized = query.replaceAll(/'(?:[^'\\]|\\.)*'/gu, "'?'");
-  sanitized = sanitized.replaceAll(/"(?:[^"\\]|\\.)*"/gu, '"?"');
-
-  // Replace numeric literals (but preserve table names like table_123)
-  // Only replace standalone numbers
-  sanitized = sanitized.replaceAll(/\b\d+\.?\d*\b/gu, '?');
-
-  // Replace boolean literals
-  sanitized = sanitized.replaceAll(/\b(?:true|false)\b/giu, '?');
-
-  // Replace NULL
-  sanitized = sanitized.replaceAll(/\bNULL\b/giu, '?');
-
-  return sanitized;
-}
-
-/**
- * Truncates text to max length with ellipsis.
- */
-function truncateText(text: string, maxLength: number): string {
-  if (text.length <= maxLength) {
-    return text;
-  }
-  return `${text.slice(0, Math.max(0, maxLength - 3))}...`;
-}
-
-/**
- * Extracts project ID from BigQuery instance.
- */
-function extractProjectId(bigquery: any): string | undefined {
-  try {
-    return bigquery.projectId || bigquery.options?.projectId;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Extracts location from BigQuery instance or query options.
- */
-function extractLocation(bigquery: any, options?: any): string | undefined {
-  try {
-    return options?.location || bigquery.location || bigquery.options?.location;
-  } catch {
-    return undefined;
-  }
-}
-
-/** What extractTableReference() answers with. */
-interface ExtractTableReferenceResult {
-  datasetId?: string;
-  tableId?: string;
-  projectId?: string;
-}
-
-/**
- * Extracts dataset and table identifiers from various BigQuery objects.
- */
-function extractTableReference(obj: any): ExtractTableReferenceResult {
-  try {
-    // Plain API reference, e.g. a job configuration's destinationTable
-    if (obj.tableId) {
-      return {
-        projectId: obj.projectId,
-        datasetId: obj.datasetId,
-        tableId: obj.tableId,
-      };
-    }
-
-    // Direct properties
-    if (obj.dataset?.id || obj.parent?.id) {
-      return {
-        projectId: obj.dataset?.parent?.projectId || obj.parent?.projectId,
-        datasetId: obj.dataset?.id || obj.parent?.datasetId,
-        tableId: obj.id,
-      };
-    }
-
-    // From metadata
-    if (obj.metadata?.tableReference) {
-      return obj.metadata.tableReference;
-    }
-
-    return {};
-  } catch {
-    return {};
-  }
-}
-
-/**
- * Creates a span for a BigQuery operation.
- */
-function createSpan(
-  tracer: Tracer,
-  operationName: string,
-  target?: string,
-  projectId?: string,
-  config: BigQueryInstrumentationConfig = {},
-): Span {
-  const spanName = target ? `${operationName} ${target}` : operationName;
-
-  const attributes: Record<string, any> = {
-    [SEMATTRS_DB_SYSTEM_NAME]: DEFAULT_DB_SYSTEM_NAME,
-    [SEMATTRS_DB_OPERATION_NAME]: operationName,
-  };
-
-  if (projectId || config.projectId) {
-    attributes[SEMATTRS_GCP_BIGQUERY_PROJECT_ID] =
-      projectId || config.projectId;
-  }
-
-  if (config.location) {
-    attributes[SEMATTRS_GCP_BIGQUERY_JOB_LOCATION] = config.location;
-  }
-
-  return tracer.startSpan(spanName, { kind: SpanKind.CLIENT, attributes });
-}
-
-/**
- * Instruments BigQuery.query() method.
- */
-function instrumentQueryMethod(BigQuery: any): void {
-  const originalQuery = asFunction(BigQuery.prototype.query);
-  if (!originalQuery) return;
-
-  BigQuery.prototype.query = function instrumentedQuery(
-    this: any,
-    query: string | { query: string; [key: string]: any },
-    options?: any,
-    callback?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer) {
-      // Fall back to original if no config/tracer found
-      return originalQuery.call(this, query, options, callback);
-    }
-
-    const queryText = asString(query) ?? asString(readProperty(query, 'query'));
-    const projectId = extractProjectId(this);
-    const location = extractLocation(this, options);
-
-    const operation = queryText ? extractOperationType(queryText) : 'QUERY';
-    const summary = queryText ? createQuerySummary(queryText) : 'QUERY';
-
-    const span = createSpan(
-      tracer,
-      operation || 'QUERY',
-      summary,
-      projectId,
-      config,
-    );
-
-    // Set location if available
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    // Set query summary (always)
-    span.setAttribute(SEMATTRS_DB_QUERY_SUMMARY, summary);
-
-    // Set query text based on config
-    if (config.captureQueryText !== 'never' && queryText) {
-      if (config.captureQueryText === 'raw') {
-        const truncated = truncateText(
-          queryText,
-          config.maxQueryTextLength || 1000,
-        );
-        span.setAttribute(SEMATTRS_DB_QUERY_TEXT, truncated);
-      } else if (config.captureQueryText === 'sanitized') {
-        const sanitized = sanitizeQuery(queryText);
-        const truncated = truncateText(
-          sanitized,
-          config.maxQueryTextLength || 1000,
-        );
-        span.setAttribute(SEMATTRS_DB_QUERY_TEXT, truncated);
-      }
-      // 'summary' mode only includes summary, no raw text
-    }
-
-    // Set query hash if enabled
-    if (config.includeQueryHash !== false && queryText) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_QUERY_HASH, hashQuery(queryText));
-    }
-
-    // Set destination table if specified in options
-    if (options?.destination) {
-      const dest = extractTableReference(options.destination);
-      if (dest.tableId) {
-        const destTable = dest.datasetId
-          ? `${dest.datasetId}.${dest.tableId}`
-          : dest.tableId;
-        span.setAttribute(SEMATTRS_GCP_BIGQUERY_DESTINATION_TABLE, destTable);
-      }
-    }
-
-    // Handle callback-style API
-    if (typeof callback === 'function') {
-      const wrappedCallback = (err: any, ...args: any[]) => {
-        if (err) {
-          finalizeSpan(
-            span,
-            err instanceof Error ? err : new Error(String(err)),
-          );
-        } else {
-          // Record row count and job ID if available in response
-          const [rows, response] = args;
-          if (Array.isArray(rows)) {
-            span.setAttribute(SEMATTRS_GCP_BIGQUERY_ROWS_RETURNED, rows.length);
-          }
-          if (response?.jobReference?.jobId) {
-            span.setAttribute(
-              SEMATTRS_GCP_BIGQUERY_JOB_ID,
-              response.jobReference.jobId,
-            );
-          }
-          finalizeSpan(span);
-        }
-        return callback(err, ...args);
-      };
-      return originalQuery.call(this, query, options, wrappedCallback);
-    }
-
-    // Handle Promise-style API
-    return runWithSpan(span, () => {
-      try {
-        const result = originalQuery.call(this, query, options);
-
-        return clientResult<[any[], any]>(result)
-          .then(([rows, response]) => {
-            // Record row count
-            if (Array.isArray(rows)) {
-              span.setAttribute(
-                SEMATTRS_GCP_BIGQUERY_ROWS_RETURNED,
-                rows.length,
-              );
-            }
-
-            // Extract job ID from response if available
-            if (response?.jobReference?.jobId) {
-              span.setAttribute(
-                SEMATTRS_GCP_BIGQUERY_JOB_ID,
-                response.jobReference.jobId,
-              );
-            }
-
-            finalizeSpan(span);
-            return [rows, response];
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
-}
-
-/**
- * Instruments BigQuery.createQueryJob() method.
- */
-function instrumentCreateQueryJob(BigQuery: any): void {
-  const originalCreateQueryJob = asFunction(BigQuery.prototype.createQueryJob);
-  if (!originalCreateQueryJob) return;
-
-  BigQuery.prototype.createQueryJob = function instrumentedCreateQueryJob(
-    this: any,
-    options: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer) {
-      return originalCreateQueryJob.call(this, options);
-    }
-
-    const queryText =
-      asString(options) ?? asString(readProperty(options, 'query'));
-    const projectId = extractProjectId(this);
-    const location = extractLocation(this, options);
-
-    const operation = queryText ? extractOperationType(queryText) : 'QUERY';
-    const summary = queryText ? createQuerySummary(queryText) : 'QUERY';
-
-    const span = createSpan(
-      tracer,
-      `${operation || 'QUERY'}_JOB`,
-      summary,
-      projectId,
-      config,
-    );
-
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    span.setAttribute(SEMATTRS_DB_QUERY_SUMMARY, summary);
-
-    if (config.captureQueryText !== 'never' && queryText) {
-      if (config.captureQueryText === 'raw') {
-        const truncated = truncateText(
-          queryText,
-          config.maxQueryTextLength || 1000,
-        );
-        span.setAttribute(SEMATTRS_DB_QUERY_TEXT, truncated);
-      } else if (config.captureQueryText === 'sanitized') {
-        const sanitized = sanitizeQuery(queryText);
-        const truncated = truncateText(
-          sanitized,
-          config.maxQueryTextLength || 1000,
-        );
-        span.setAttribute(SEMATTRS_DB_QUERY_TEXT, truncated);
-      }
-    }
-
-    if (config.includeQueryHash !== false && queryText) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_QUERY_HASH, hashQuery(queryText));
-    }
-
-    if (options?.destination) {
-      const dest = extractTableReference(options.destination);
-      if (dest.tableId) {
-        const destTable = dest.datasetId
-          ? `${dest.datasetId}.${dest.tableId}`
-          : dest.tableId;
-        span.setAttribute(SEMATTRS_GCP_BIGQUERY_DESTINATION_TABLE, destTable);
-      }
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        const result = originalCreateQueryJob.call(this, options);
-
-        return clientResult<[any, any]>(result)
-          .then(([job, response]) => {
-            // Record job ID
-            if (job?.id) {
-              span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_ID, job.id);
-            } else if (response?.jobReference?.jobId) {
-              span.setAttribute(
-                SEMATTRS_GCP_BIGQUERY_JOB_ID,
-                response.jobReference.jobId,
-              );
-            }
-
-            finalizeSpan(span);
-            return [job, response];
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
-}
-
-/**
- * Instruments BigQuery.createQueryStream() method.
- *
- * A streamed query is the read path for result sets too large to buffer. The
- * call itself returns immediately, so the span is held open and closed when the
- * stream ends or errors — that duration is the read, which is the thing worth
- * measuring.
- *
- * A stream that is never drained leaves its span open until the
- * process exits. Add a configurable idle timeout if that shows up in practice.
- */
-function instrumentCreateQueryStream(BigQuery: any): void {
-  const originalCreateQueryStream = asFunction(
-    BigQuery.prototype.createQueryStream,
-  );
-  if (!originalCreateQueryStream) return;
-
-  BigQuery.prototype.createQueryStream = function instrumentedCreateQueryStream(
-    this: any,
-    options: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer) {
-      return originalCreateQueryStream.call(this, options);
-    }
-
-    const queryText = typeof options === 'string' ? options : options?.query;
-    const projectId = extractProjectId(this);
-    const location = extractLocation(this, options);
-    const summary = queryText ? createQuerySummary(queryText) : undefined;
-
-    const span = createSpan(tracer, 'QUERY_STREAM', summary, projectId, config);
-
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    if (summary) {
-      span.setAttribute(SEMATTRS_DB_QUERY_SUMMARY, summary);
-    }
-
-    if (config.captureQueryText !== 'never' && queryText) {
-      if (config.captureQueryText === 'raw') {
-        span.setAttribute(
-          SEMATTRS_DB_QUERY_TEXT,
-          truncateText(queryText, config.maxQueryTextLength || 1000),
-        );
-      } else if (config.captureQueryText === 'sanitized') {
-        span.setAttribute(
-          SEMATTRS_DB_QUERY_TEXT,
-          truncateText(
-            sanitizeQuery(queryText),
-            config.maxQueryTextLength || 1000,
-          ),
-        );
-      }
-    }
-
-    if (config.includeQueryHash !== false && queryText) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_QUERY_HASH, hashQuery(queryText));
-    }
-
-    let stream: any;
-    try {
-      stream = originalCreateQueryStream.call(this, options);
-    } catch (error) {
-      finalizeSpan(
-        span,
-        error instanceof Error ? error : new Error(String(error)),
-      );
-      throw error;
-    }
-
-    if (typeof stream?.on !== 'function') {
-      // Not an event emitter — nothing to wait for, so close immediately.
-      finalizeSpan(span);
-      return stream;
-    }
-
-    let rowsReturned = 0;
-    let settled = false;
-    const settle = (error?: Error) => {
-      if (settled) return;
-      settled = true;
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_ROWS_RETURNED, rowsReturned);
-      finalizeSpan(span, error);
-    };
-
-    stream.on('data', () => {
-      rowsReturned += 1;
-    });
-    stream.on('end', () => {
-      settle();
-    });
-    stream.on('error', (cause: unknown) => {
-      settle(cause instanceof Error ? cause : new Error(String(cause)));
-    });
-    stream.on('close', () => {
-      settle();
-    });
-
-    return stream;
-  };
-}
 
 /**
  * The job configuration keys BigQuery recognises, in the order we probe them.
@@ -706,91 +64,11 @@ function extractJobKind(options: any): string {
 }
 
 /**
- * Instruments BigQuery.createJob() method.
- *
- * `createJob()` is the generic escape hatch used for load/extract/copy jobs that
- * `Table.createLoadJob()` and friends do not cover — notably GCS-to-BigQuery
- * loads built from an explicit configuration object.
- */
-function instrumentCreateJob(BigQuery: any): void {
-  const originalCreateJob = asFunction(BigQuery.prototype.createJob);
-  if (!originalCreateJob) return;
-
-  BigQuery.prototype.createJob = function instrumentedCreateJob(
-    this: any,
-    options: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer) {
-      return originalCreateJob.call(this, options);
-    }
-
-    const kind = extractJobKind(options);
-    const projectId = extractProjectId(this);
-    const location = extractLocation(this, options);
-
-    const span = createSpan(
-      tracer,
-      `${kind}_JOB`,
-      undefined,
-      projectId,
-      config,
-    );
-
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    const destination =
-      options?.configuration?.load?.destinationTable ||
-      options?.configuration?.query?.destinationTable ||
-      options?.configuration?.copy?.destinationTable;
-    if (destination) {
-      const dest = extractTableReference(destination);
-      if (dest.tableId) {
-        span.setAttribute(
-          SEMATTRS_GCP_BIGQUERY_DESTINATION_TABLE,
-          dest.datasetId ? `${dest.datasetId}.${dest.tableId}` : dest.tableId,
-        );
-      }
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        return clientResult<[any, any]>(originalCreateJob.call(this, options))
-          .then(([job, response]) => {
-            const jobId = job?.id ?? response?.jobReference?.jobId;
-            if (jobId) {
-              span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_ID, jobId);
-            }
-
-            finalizeSpan(span);
-            return [job, response];
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
-}
-
-/**
  * BigQuery returns int64 statistics as strings over the REST API.
  */
-function toNumber(value: unknown): number | undefined {
+function toNumber(
+  value: string | number | null | undefined,
+): number | undefined {
   if (value === undefined || value === null) return undefined;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
@@ -830,887 +108,268 @@ function recordJobStatistics(span: Span, job: any): void {
     span.setAttribute(SEMATTRS_GCP_BIGQUERY_TOTAL_SLOT_MS, slotMs);
   }
 
-  if (typeof query.cacheHit === 'boolean') {
+  if (query.cacheHit === true || query.cacheHit === false) {
     span.setAttribute(SEMATTRS_GCP_BIGQUERY_CACHE_HIT, query.cacheHit);
   }
 }
 
-/**
- * Instruments Job.promise() method.
- *
- * `createJob()` returns as soon as BigQuery accepts the job; `promise()` is the
- * wait for it to finish. Without this span a multi-minute load looks
- * instantaneous — the job creation is traced and the work is not.
- */
-function instrumentJobPromise(Job: any): void {
-  const originalPromise = asFunction(Job.prototype.promise);
-  if (!originalPromise) return;
+/** Records which job answered: the job object's id, or the response's. */
+function recordJobId(span: Span, response: any, job?: any): void {
+  const jobId = job?.id ?? response?.jobReference?.jobId;
+  if (jobId) span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_ID, jobId);
+}
 
-  Job.prototype.promise = function instrumentedPromise(this: any): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
+/** For the methods that answer with `(job, response)`. */
+const recordCreatedJob = (span: Span, [job, response]: any[]) =>
+  recordJobId(span, response, job);
 
-    if (!config || !tracer) {
-      return originalPromise.call(this);
-    }
+function recordRowsReturned(span: Span, [rows]: any[]): void {
+  if (Array.isArray(rows))
+    span.setAttribute(SEMATTRS_GCP_BIGQUERY_ROWS_RETURNED, rows.length);
+}
 
-    const projectId = extractProjectId(this.parent || this);
-    const span = createSpan(tracer, 'JOB_WAIT', undefined, projectId, config);
-
-    if (this.id) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_ID, this.id);
-    }
-    if (this.location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, this.location);
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        return Promise.resolve(originalPromise.call(this))
-          .then((result: any) => {
-            recordJobStatistics(span, this);
-            finalizeSpan(span);
-            return result;
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
+/** What `query()` and `createQueryJob()` say of the query they are given. */
+function describeQuery(
+  self: any,
+  [query, options]: any[],
+  config: BigQueryInstrumentationConfig,
+) {
+  const queryText = asString(query) ?? asString(readProperty(query, 'query'));
+  const summary = queryText ? createQuerySummary(queryText) : 'QUERY';
+  return {
+    operation: (queryText && extractOperationType(queryText)) || 'QUERY',
+    target: summary,
+    projectId: extractProjectId(self),
+    location: extractLocation(self, options),
+    attributes: {
+      [SEMATTRS_DB_QUERY_SUMMARY]: summary,
+      ...(queryText && queryAttributes(queryText, config)),
+      [SEMATTRS_GCP_BIGQUERY_DESTINATION_TABLE]: tableName(
+        extractTableReference(options?.destination),
+      ),
+    },
   };
 }
 
-/**
- * Instruments Table.insert() method.
- */
-function instrumentTableInsert(Table: any): void {
-  const originalInsert = asFunction(Table.prototype.insert);
-  if (!originalInsert) return;
-
-  Table.prototype.insert = function instrumentedInsert(
-    this: any,
-    rows: any,
-    options?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer) {
-      return originalInsert.call(this, rows, options);
-    }
-
-    const tableRef = extractTableReference(this);
-    const projectId = extractProjectId(this.dataset?.parent || this.parent);
-    const location = extractLocation(
-      this.dataset?.parent || this.parent,
-      options,
-    );
-
-    const target = tableRef.tableId
-      ? tableRef.datasetId
-        ? `${tableRef.datasetId}.${tableRef.tableId}`
-        : tableRef.tableId
-      : undefined;
-
-    const span = createSpan(tracer, 'INSERT', target, projectId, config);
-
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    // Record row count
-    const rowCount = Array.isArray(rows) ? rows.length : 1;
-    span.setAttribute(SEMATTRS_GCP_BIGQUERY_ROWS_AFFECTED, rowCount);
-
-    if (tableRef.datasetId) {
-      span.setAttribute(SEMATTRS_DB_NAMESPACE, tableRef.datasetId);
-    }
-    if (tableRef.tableId) {
-      span.setAttribute(SEMATTRS_DB_COLLECTION_NAME, tableRef.tableId);
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        const result = originalInsert.call(this, rows, options);
-
-        return Promise.resolve(result)
-          .then((response: any) => {
-            // Check for insert errors
-            if (response?.insertErrors?.length > 0) {
-              span.setAttribute(
-                'gcp.bigquery.insert.errors',
-                response.insertErrors.length,
-              );
-            }
-
-            finalizeSpan(span);
-            return response;
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
+/** What every method of a table says of it. */
+function describeTable(table: any, options?: any) {
+  const reference = extractTableReference(table);
+  const client = table.dataset?.parent || table.parent;
+  return {
+    target: tableName(reference),
+    projectId: extractProjectId(client),
+    location: extractLocation(client, options),
+    attributes: {
+      [SEMATTRS_DB_NAMESPACE]: reference.datasetId,
+      [SEMATTRS_DB_COLLECTION_NAME]: reference.tableId,
+    },
   };
 }
 
-/**
- * Instruments Table.getRows() method.
- */
-function instrumentTableGetRows(Table: any): void {
-  const originalGetRows = asFunction(Table.prototype.getRows);
-  if (!originalGetRows) return;
-
-  Table.prototype.getRows = function instrumentedGetRows(
-    this: any,
-    options?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer) {
-      return originalGetRows.call(this, options);
-    }
-
-    const tableRef = extractTableReference(this);
-    const projectId = extractProjectId(this.dataset?.parent || this.parent);
-    const location = extractLocation(
-      this.dataset?.parent || this.parent,
-      options,
-    );
-
-    const target = tableRef.tableId
-      ? tableRef.datasetId
-        ? `${tableRef.datasetId}.${tableRef.tableId}`
-        : tableRef.tableId
-      : undefined;
-
-    const span = createSpan(tracer, 'SELECT', target, projectId, config);
-
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    if (tableRef.datasetId) {
-      span.setAttribute(SEMATTRS_DB_NAMESPACE, tableRef.datasetId);
-    }
-    if (tableRef.tableId) {
-      span.setAttribute(SEMATTRS_DB_COLLECTION_NAME, tableRef.tableId);
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        const result = originalGetRows.call(this, options);
-
-        return clientResult<[any[], any, any]>(result)
-          .then(([rows, nextQuery, apiResponse]) => {
-            if (Array.isArray(rows)) {
-              span.setAttribute(
-                SEMATTRS_GCP_BIGQUERY_ROWS_RETURNED,
-                rows.length,
-              );
-            }
-            finalizeSpan(span);
-            return [rows, nextQuery, apiResponse];
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
-}
-
-/**
- * Instruments Table.createLoadJob() method.
- */
-function instrumentTableCreateLoadJob(Table: any): void {
-  const originalCreateLoadJob = asFunction(Table.prototype.createLoadJob);
-  if (!originalCreateLoadJob) return;
-
-  Table.prototype.createLoadJob = function instrumentedCreateLoadJob(
-    this: any,
-    source: any,
-    metadata?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer) {
-      return originalCreateLoadJob.call(this, source, metadata);
-    }
-
-    const tableRef = extractTableReference(this);
-    const projectId = extractProjectId(this.dataset?.parent || this.parent);
-    const location = extractLocation(
-      this.dataset?.parent || this.parent,
-      metadata,
-    );
-
-    const target = tableRef.tableId
-      ? tableRef.datasetId
-        ? `${tableRef.datasetId}.${tableRef.tableId}`
-        : tableRef.tableId
-      : undefined;
-
-    const span = createSpan(tracer, 'LOAD', target, projectId, config);
-
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    if (tableRef.datasetId) {
-      span.setAttribute(SEMATTRS_DB_NAMESPACE, tableRef.datasetId);
-    }
-    if (tableRef.tableId) {
-      span.setAttribute(SEMATTRS_DB_COLLECTION_NAME, tableRef.tableId);
-    }
-
-    // Record source format if available
-    if (metadata?.sourceFormat) {
-      span.setAttribute('gcp.bigquery.source.format', metadata.sourceFormat);
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        const result = originalCreateLoadJob.call(this, source, metadata);
-
-        return clientResult<[any, any]>(result)
-          .then(([job, response]) => {
-            if (job?.id) {
-              span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_ID, job.id);
-            }
-            finalizeSpan(span);
-            return [job, response];
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
-}
-
-/**
- * Instruments Table.createCopyJob() method.
- */
-function instrumentTableCreateCopyJob(Table: any): void {
-  const originalCreateCopyJob = asFunction(Table.prototype.createCopyJob);
-  if (!originalCreateCopyJob) return;
-
-  Table.prototype.createCopyJob = function instrumentedCreateCopyJob(
-    this: any,
-    destination: any,
-    metadata?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer) {
-      return originalCreateCopyJob.call(this, destination, metadata);
-    }
-
-    const sourceRef = extractTableReference(this);
-    const projectId = extractProjectId(this.dataset?.parent || this.parent);
-    const location = extractLocation(
-      this.dataset?.parent || this.parent,
-      metadata,
-    );
-
-    const source = sourceRef.tableId
-      ? sourceRef.datasetId
-        ? `${sourceRef.datasetId}.${sourceRef.tableId}`
-        : sourceRef.tableId
-      : 'unknown';
-
-    const span = createSpan(tracer, 'COPY', source, projectId, config);
-
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    // Record destination
-    if (destination) {
-      const destRef = extractTableReference(destination);
-      const destTable = destRef.tableId
-        ? destRef.datasetId
-          ? `${destRef.datasetId}.${destRef.tableId}`
-          : destRef.tableId
-        : undefined;
-      if (destTable) {
-        span.setAttribute(SEMATTRS_GCP_BIGQUERY_DESTINATION_TABLE, destTable);
-      }
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        const result = originalCreateCopyJob.call(this, destination, metadata);
-
-        return clientResult<[any, any]>(result)
-          .then(([job, response]) => {
-            if (job?.id) {
-              span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_ID, job.id);
-            }
-            finalizeSpan(span);
-            return [job, response];
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
-}
-
-/**
- * Instruments Table.createExtractJob() method.
- */
-function instrumentTableCreateExtractJob(Table: any): void {
-  const originalCreateExtractJob = asFunction(Table.prototype.createExtractJob);
-  if (!originalCreateExtractJob) return;
-
-  Table.prototype.createExtractJob = function instrumentedCreateExtractJob(
-    this: any,
-    destination: any,
-    metadata?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer) {
-      return originalCreateExtractJob.call(this, destination, metadata);
-    }
-
-    const sourceRef = extractTableReference(this);
-    const projectId = extractProjectId(this.dataset?.parent || this.parent);
-    const location = extractLocation(
-      this.dataset?.parent || this.parent,
-      metadata,
-    );
-
-    const source = sourceRef.tableId
-      ? sourceRef.datasetId
-        ? `${sourceRef.datasetId}.${sourceRef.tableId}`
-        : sourceRef.tableId
-      : 'unknown';
-
-    const span = createSpan(tracer, 'EXTRACT', source, projectId, config);
-
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    if (sourceRef.datasetId) {
-      span.setAttribute(SEMATTRS_DB_NAMESPACE, sourceRef.datasetId);
-    }
-    if (sourceRef.tableId) {
-      span.setAttribute(SEMATTRS_DB_COLLECTION_NAME, sourceRef.tableId);
-    }
-
-    // Record destination URI
-    if (typeof destination === 'string') {
-      span.setAttribute('gcp.bigquery.destination.uri', destination);
-    } else if (Array.isArray(destination) && destination.length > 0) {
-      span.setAttribute('gcp.bigquery.destination.uri', destination[0]);
-    }
-
-    // Record format
-    const format = metadata?.destinationFormat || metadata?.format;
-    if (format) {
-      span.setAttribute('gcp.bigquery.destination.format', format);
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        const result = originalCreateExtractJob.call(
-          this,
-          destination,
-          metadata,
-        );
-
-        return clientResult<[any, any]>(result)
-          .then(([job, response]) => {
-            if (job?.id) {
-              span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_ID, job.id);
-            }
-            finalizeSpan(span);
-            return [job, response];
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
-}
-
-/**
- * Instruments Job.getQueryResults() method.
- */
-function instrumentJobGetQueryResults(Job: any): void {
-  const originalGetQueryResults = asFunction(Job.prototype.getQueryResults);
-  if (!originalGetQueryResults) return;
-
-  Job.prototype.getQueryResults = function instrumentedGetQueryResults(
-    this: any,
-    options?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer) {
-      return originalGetQueryResults.call(this, options);
-    }
-
-    const jobId = this.id || this.metadata?.jobReference?.jobId;
-    const projectId = this.parent?.projectId || this.projectId;
-    const location = this.location || options?.location;
-
-    const span = createSpan(
-      tracer,
-      'GET_QUERY_RESULTS',
-      undefined,
-      projectId,
-      config,
-    );
-
-    if (jobId) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_ID, jobId);
-    }
-
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        const result = originalGetQueryResults.call(this, options);
-
-        return clientResult<[any[], any, any]>(result)
-          .then(([rows, nextQuery, apiResponse]) => {
-            if (Array.isArray(rows)) {
-              span.setAttribute(
-                SEMATTRS_GCP_BIGQUERY_ROWS_RETURNED,
-                rows.length,
-              );
-            }
-            recordJobStatistics(span, this);
-            finalizeSpan(span);
-            return [rows, nextQuery, apiResponse];
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
-}
-
-/**
- * Instruments Dataset.create() method (admin operation).
- */
-function instrumentDatasetCreate(Dataset: any): void {
-  const originalCreate = asFunction(Dataset.prototype.create);
-  if (!originalCreate) return;
-
-  Dataset.prototype.create = function instrumentedCreate(
-    this: any,
-    options?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer || !config.instrumentAdminOps) {
-      return originalCreate.call(this, options);
-    }
-
-    const datasetId = this.id;
-    const projectId = extractProjectId(this.parent);
-    const location = extractLocation(this.parent, options);
-
-    const span = createSpan(
-      tracer,
-      'CREATE_DATASET',
-      datasetId,
-      projectId,
-      config,
-    );
-
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    if (datasetId) {
-      span.setAttribute(SEMATTRS_DB_NAMESPACE, datasetId);
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        const result = originalCreate.call(this, options);
-
-        return Promise.resolve(result)
-          .then((response) => {
-            finalizeSpan(span);
-            return response;
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
-}
-
-/**
- * Instruments Dataset.delete() method (admin operation).
- */
-function instrumentDatasetDelete(Dataset: any): void {
-  const originalDelete = asFunction(Dataset.prototype.delete);
-  if (!originalDelete) return;
-
-  Dataset.prototype.delete = function instrumentedDelete(
-    this: any,
-    options?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer || !config.instrumentAdminOps) {
-      return originalDelete.call(this, options);
-    }
-
-    const datasetId = this.id;
-    const projectId = extractProjectId(this.parent);
-
-    const span = createSpan(
-      tracer,
-      'DELETE_DATASET',
-      datasetId,
-      projectId,
-      config,
-    );
-
-    if (datasetId) {
-      span.setAttribute(SEMATTRS_DB_NAMESPACE, datasetId);
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        const result = originalDelete.call(this, options);
-
-        return Promise.resolve(result)
-          .then((response) => {
-            finalizeSpan(span);
-            return response;
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
-}
-
-/**
- * Instruments BigQuery.createDataset() method (admin operation).
- * This is different from Dataset.prototype.create - it's called as bigquery.createDataset(id).
- */
-function instrumentBigQueryCreateDataset(BigQuery: any): void {
-  const originalCreateDataset = asFunction(BigQuery.prototype.createDataset);
-  if (!originalCreateDataset) return;
-
-  BigQuery.prototype.createDataset = function instrumentedCreateDataset(
-    this: any,
-    id: string,
-    options?: any,
-    callback?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer || !config.instrumentAdminOps) {
-      return originalCreateDataset.call(this, id, options, callback);
-    }
-
-    const datasetId = id;
-    const projectId = extractProjectId(this);
-    const location = extractLocation(this, options);
-
-    const span = createSpan(
-      tracer,
-      'CREATE_DATASET',
-      datasetId,
-      projectId,
-      config,
-    );
-
-    if (location) {
-      span.setAttribute(SEMATTRS_GCP_BIGQUERY_JOB_LOCATION, location);
-    }
-
-    if (datasetId) {
-      span.setAttribute(SEMATTRS_DB_NAMESPACE, datasetId);
-    }
-
-    // Handle callback-style API
-    if (typeof callback === 'function') {
-      const wrappedCallback = (err: any, ...args: any[]) => {
-        if (err) {
-          finalizeSpan(
-            span,
-            err instanceof Error ? err : new Error(String(err)),
-          );
-        } else {
-          finalizeSpan(span);
+function instrumentClient(BigQuery: any): void {
+  traceMethod(BigQuery, 'query', (self, args, config) => ({
+    ...describeQuery(self, args, config),
+    record: (span, results) => {
+      recordRowsReturned(span, results);
+      // The response comes last: `(rows, response)` or `(rows, nextQuery, response)`.
+      recordJobId(span, results.at(-1));
+    },
+  }));
+
+  traceMethod(BigQuery, 'createQueryJob', (self, [options], config) => {
+    const query = describeQuery(self, [options, options], config);
+    return {
+      ...query,
+      operation: `${query.operation}_JOB`,
+      record: recordCreatedJob,
+    };
+  });
+
+  // The way to load from Cloud Storage with an explicit configuration.
+  traceMethod(BigQuery, 'createJob', (self, [options]) => {
+    const { load, query, copy } = options?.configuration ?? {};
+    return {
+      operation: `${extractJobKind(options)}_JOB`,
+      projectId: extractProjectId(self),
+      location: extractLocation(self, options),
+      attributes: {
+        [SEMATTRS_GCP_BIGQUERY_DESTINATION_TABLE]: tableName(
+          extractTableReference(
+            load?.destinationTable ||
+              query?.destinationTable ||
+              copy?.destinationTable,
+          ),
+        ),
+      },
+      record: recordCreatedJob,
+    };
+  });
+
+  traceMethod(BigQuery, 'createDataset', (self, [id, options], config) =>
+    config.instrumentAdminOps
+      ? {
+          operation: 'CREATE_DATASET',
+          target: id,
+          projectId: extractProjectId(self),
+          location: extractLocation(self, options),
+          attributes: { [SEMATTRS_DB_NAMESPACE]: id },
         }
-        return callback(err, ...args);
-      };
-      // Call original without runWithSpan for callbacks - the span is already active
-      return originalCreateDataset.call(this, id, options, wrappedCallback);
-    }
-
-    // Handle Promise-style API
-    return runWithSpan(span, () => {
-      try {
-        const result = originalCreateDataset.call(this, id, options);
-
-        return Promise.resolve(result)
-          .then((response) => {
-            finalizeSpan(span);
-            return response;
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
+      : undefined,
+  );
 }
 
-/**
- * Instruments Table.create() method (admin operation).
- */
-function instrumentTableCreate(Table: any): void {
-  const originalCreate = asFunction(Table.prototype.create);
-  if (!originalCreate) return;
-
-  Table.prototype.create = function instrumentedCreate(
-    this: any,
-    options?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
-
-    if (!config || !tracer || !config.instrumentAdminOps) {
-      return originalCreate.call(this, options);
-    }
-
-    const tableRef = extractTableReference(this);
-    const projectId = extractProjectId(this.dataset?.parent || this.parent);
-
-    const target = tableRef.tableId
-      ? tableRef.datasetId
-        ? `${tableRef.datasetId}.${tableRef.tableId}`
-        : tableRef.tableId
-      : undefined;
-
-    const span = createSpan(tracer, 'CREATE_TABLE', target, projectId, config);
-
-    if (tableRef.datasetId) {
-      span.setAttribute(SEMATTRS_DB_NAMESPACE, tableRef.datasetId);
-    }
-    if (tableRef.tableId) {
-      span.setAttribute(SEMATTRS_DB_COLLECTION_NAME, tableRef.tableId);
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        const result = originalCreate.call(this, options);
-
-        return Promise.resolve(result)
-          .then((response) => {
-            finalizeSpan(span);
-            return response;
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
-    });
-  };
+function instrumentDataset(Dataset: any): void {
+  traceMethod(Dataset, 'create', (self, [options], config) =>
+    config.instrumentAdminOps
+      ? {
+          operation: 'CREATE_DATASET',
+          target: self.id,
+          projectId: extractProjectId(self.parent),
+          location: extractLocation(self.parent, options),
+          attributes: { [SEMATTRS_DB_NAMESPACE]: self.id },
+        }
+      : undefined,
+  );
+  traceMethod(Dataset, 'delete', (self, _args, config) =>
+    config.instrumentAdminOps
+      ? {
+          operation: 'DELETE_DATASET',
+          target: self.id,
+          projectId: extractProjectId(self.parent),
+          attributes: { [SEMATTRS_DB_NAMESPACE]: self.id },
+        }
+      : undefined,
+  );
 }
 
-/**
- * Instruments Table.delete() method (admin operation).
- */
-function instrumentTableDelete(Table: any): void {
-  const originalDelete = asFunction(Table.prototype.delete);
-  if (!originalDelete) return;
+function instrumentTable(Table: any): void {
+  traceMethod(Table, 'insert', (self, [rows, options]) => {
+    const rowCount = Array.isArray(rows) ? rows.length : 1;
+    return {
+      operation: 'INSERT',
+      ...describeTable(self, options),
+      record: (span) =>
+        span.setAttribute(SEMATTRS_GCP_BIGQUERY_ROWS_AFFECTED, rowCount),
+      // Rows that BigQuery rejects fail the call, with one error for each row.
+      recordFailure: (span, cause) => {
+        const rejected = readProperty(cause, 'errors');
+        if (
+          readProperty(cause, 'name') !== 'PartialFailureError' ||
+          !Array.isArray(rejected)
+        )
+          return;
+        span.setAttribute('gcp.bigquery.insert.errors', rejected.length);
+        // Without it, one rejected row can make BigQuery refuse them all.
+        if (readProperty(options, 'skipInvalidRows') === true)
+          span.setAttribute(
+            SEMATTRS_GCP_BIGQUERY_ROWS_AFFECTED,
+            rowCount - rejected.length,
+          );
+      },
+    };
+  });
 
-  Table.prototype.delete = function instrumentedDelete(
-    this: any,
-    options?: any,
-  ): any {
-    const config = getInstanceConfig(this);
-    const tracer = getInstanceTracer(this);
+  traceMethod(Table, 'getRows', (self, [options]) => ({
+    operation: 'SELECT',
+    ...describeTable(self, options),
+    record: recordRowsReturned,
+  }));
 
-    if (!config || !tracer || !config.instrumentAdminOps) {
-      return originalDelete.call(this, options);
-    }
+  traceMethod(Table, 'createLoadJob', (self, [, metadata]) => {
+    const table = describeTable(self, metadata);
+    return {
+      operation: 'LOAD',
+      ...table,
+      attributes: {
+        ...table.attributes,
+        'gcp.bigquery.source.format': metadata?.sourceFormat,
+      },
+      record: recordCreatedJob,
+    };
+  });
 
-    const tableRef = extractTableReference(this);
-    const projectId = extractProjectId(this.dataset?.parent || this.parent);
+  traceMethod(Table, 'createCopyJob', (self, [destination, metadata]) => {
+    const { target = 'unknown', ...source } = describeTable(self, metadata);
+    return {
+      operation: 'COPY',
+      ...source,
+      target,
+      attributes: {
+        [SEMATTRS_GCP_BIGQUERY_DESTINATION_TABLE]: tableName(
+          extractTableReference(destination),
+        ),
+      },
+      record: recordCreatedJob,
+    };
+  });
 
-    const target = tableRef.tableId
-      ? tableRef.datasetId
-        ? `${tableRef.datasetId}.${tableRef.tableId}`
-        : tableRef.tableId
-      : undefined;
+  traceMethod(Table, 'createExtractJob', (self, [destination, metadata]) => {
+    const { target = 'unknown', ...source } = describeTable(self, metadata);
+    return {
+      operation: 'EXTRACT',
+      ...source,
+      target,
+      attributes: {
+        ...source.attributes,
+        'gcp.bigquery.destination.uri':
+          asString(destination) ??
+          (Array.isArray(destination) ? destination[0] : undefined),
+        'gcp.bigquery.destination.format':
+          metadata?.destinationFormat || metadata?.format,
+      },
+      record: recordCreatedJob,
+    };
+  });
 
-    const span = createSpan(tracer, 'DELETE_TABLE', target, projectId, config);
-
-    if (tableRef.datasetId) {
-      span.setAttribute(SEMATTRS_DB_NAMESPACE, tableRef.datasetId);
-    }
-    if (tableRef.tableId) {
-      span.setAttribute(SEMATTRS_DB_COLLECTION_NAME, tableRef.tableId);
-    }
-
-    return runWithSpan(span, () => {
-      try {
-        const result = originalDelete.call(this, options);
-
-        return Promise.resolve(result)
-          .then((response) => {
-            finalizeSpan(span);
-            return response;
-          })
-          .catch((error: unknown) => {
-            finalizeSpan(
-              span,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-            throw error;
-          });
-      } catch (error) {
-        finalizeSpan(
-          span,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-        throw error;
-      }
+  for (const [method, operation] of [
+    ['create', 'CREATE_TABLE'],
+    ['delete', 'DELETE_TABLE'],
+  ] as const)
+    traceMethod(Table, method, (self, _args, config) => {
+      if (!config.instrumentAdminOps) return;
+      const { location: _location, ...table } = describeTable(self);
+      return { operation, ...table };
     });
-  };
+}
+
+function instrumentJob(Job: any): void {
+  traceMethod(Job, 'getQueryResults', (self, [options]) => ({
+    operation: 'GET_QUERY_RESULTS',
+    projectId: self.parent?.projectId || self.projectId,
+    location: self.location || options?.location,
+    attributes: {
+      [SEMATTRS_GCP_BIGQUERY_JOB_ID]:
+        self.id || self.metadata?.jobReference?.jobId,
+    },
+    record: (span, results) => {
+      recordRowsReturned(span, results);
+      recordJobStatistics(span, self);
+    },
+  }));
+
+  // `createJob()` returns once BigQuery accepts the job; this is the wait for
+  // it to finish, which is where a load spends its time.
+  traceMethod(Job, 'promise', (self) => ({
+    operation: 'JOB_WAIT',
+    projectId: extractProjectId(self.parent || self),
+    location: self.location,
+    attributes: { [SEMATTRS_GCP_BIGQUERY_JOB_ID]: self.id },
+    record: (span) => recordJobStatistics(span, self),
+  }));
+}
+
+/** Instruments the class of an object the client makes, if it can make one. */
+function instrumentClassOf(
+  make: () => any,
+  instrument: (constructor: any) => void,
+): void {
+  let sample: any;
+  try {
+    sample = make();
+  } catch {
+    // This client has no such object.
+  }
+  if (sample) instrument(sample.constructor);
 }
 
 /**
@@ -1753,7 +412,8 @@ export function instrumentBigQuery(
     return bigquery;
   }
 
-  // Use any for internal storage and prototype patching; public API remains BigQuery-typed
+  // SAFETY: `any` for internal storage and prototype patching only; every
+  // method is checked to exist before it is wrapped, and the public API stays typed.
   const bq = bigquery as any;
 
   // Check if already instrumented
@@ -1775,84 +435,26 @@ export function instrumentBigQuery(
 
   const tracer = trace.getTracer(finalConfig.tracerName);
 
-  // Store config and tracer on this instance for per-instance customization
-  bq[CONFIG_STORAGE_KEY] = finalConfig;
-  bq[TRACER_STORAGE_KEY] = tracer;
+  setInstrumentation(bq, { config: finalConfig, tracer });
 
   // Get the BigQuery class constructor
   const BigQuery = bq.constructor;
 
   // Only patch prototypes once globally (prevent double-wrapping)
   if (!BigQuery[PROTOTYPE_INSTRUMENTED_FLAG]) {
-    // Instrument core query methods
-    instrumentQueryMethod(BigQuery);
-    instrumentCreateQueryJob(BigQuery);
-    instrumentCreateJob(BigQuery);
-    instrumentCreateQueryStream(BigQuery);
-    instrumentBigQueryCreateDataset(BigQuery);
+    instrumentClient(BigQuery);
+    instrumentClassOf(() => bq.dataset?.('__temp__'), instrumentDataset);
+    instrumentClassOf(
+      () => bq.dataset?.('__temp__').table('__temp__'),
+      instrumentTable,
+    );
+    instrumentClassOf(() => bq.job?.('__temp__'), instrumentJob);
 
-    // Instrument Dataset operations (always patch, check config at runtime)
-    if (bq.dataset) {
-      try {
-        // Get Dataset class from a temporary instance
-        const tempDataset = bq.dataset('__temp__');
-        const Dataset = tempDataset.constructor;
-
-        instrumentDatasetCreate(Dataset);
-        instrumentDatasetDelete(Dataset);
-
-        // Clean up temporary reference
-        tempDataset.dataset = null;
-      } catch {
-        // Ignore errors in getting Dataset class
-      }
-    }
-
-    // Instrument Table operations
-    if (bq.dataset) {
-      try {
-        const tempDataset = bq.dataset('__temp__');
-        const tempTable = tempDataset.table('__temp__');
-        const Table = tempTable.constructor;
-
-        // Core data operations (always instrumented)
-        instrumentTableInsert(Table);
-        instrumentTableGetRows(Table);
-        instrumentTableCreateLoadJob(Table);
-        instrumentTableCreateCopyJob(Table);
-        instrumentTableCreateExtractJob(Table);
-
-        // Admin operations (always patch, check config at runtime)
-        instrumentTableCreate(Table);
-        instrumentTableDelete(Table);
-
-        // Clean up temporary references
-        tempTable.table = null;
-        tempDataset.dataset = null;
-      } catch {
-        // Ignore errors in getting Table class
-      }
-    }
-
-    // Instrument Job operations
-    if (bq.job) {
-      try {
-        const tempJob = bq.job('__temp__');
-        const Job = tempJob.constructor;
-
-        instrumentJobGetQueryResults(Job);
-        instrumentJobPromise(Job);
-
-        // Clean up temporary reference
-        tempJob.job = null;
-      } catch {
-        // Ignore errors in getting Job class
-      }
-    }
-
-    // Mark prototypes as instrumented globally
     BigQuery[PROTOTYPE_INSTRUMENTED_FLAG] = true;
   }
+
+  // On the instance: the client's constructor assigns this method to itself.
+  instrumentCreateQueryStream(bq);
 
   // Mark this instance as instrumented
   bq[INSTRUMENTED_FLAG] = true;

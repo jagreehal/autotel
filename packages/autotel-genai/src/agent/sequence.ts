@@ -1,3 +1,4 @@
+/* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type -- reads span attributes of any producer; each value is checked before it becomes a label. */
 /**
  * Ordered sequence detection — what a run of tool calls means, not what one is.
  *
@@ -109,12 +110,12 @@ export interface SequenceDetection {
   lastAt: number;
 }
 
-const SEVERITY_RANK: Record<SequenceSeverity, number> = {
+const SEVERITY_RANK = {
   critical: 3,
   high: 2,
   medium: 1,
   low: 0,
-};
+} satisfies Record<SequenceSeverity, number>;
 
 function satisfies(event: SequenceEvent, step: readonly string[]): boolean {
   return step.every((label) => event.labels.includes(label));
@@ -315,7 +316,7 @@ export type SequenceSecurityEvent = {
   name: 'agent.sequence.detected';
   /** `SecurityEventCategory` has no `agent` member; the framing is in the name. */
   category: 'llm';
-  outcome: 'denied';
+  outcome: 'detected';
   /** `SecuritySeverity` is `info|warning|error|critical` — there is no `high`. */
   severity: 'critical' | 'error' | 'warning' | 'info';
   reason: string;
@@ -330,15 +331,12 @@ export type SequenceSecurityEvent = {
   };
 };
 
-const SEVERITY_TO_SECURITY: Record<
-  SequenceSeverity,
-  SequenceSecurityEvent['severity']
-> = {
+const SEVERITY_TO_SECURITY = {
   critical: 'critical',
   high: 'error',
   medium: 'warning',
   low: 'info',
-};
+} satisfies Record<SequenceSeverity, SequenceSecurityEvent['severity']>;
 
 export function sequenceDetectionsToSecurityEvents(
   detections: readonly SequenceDetection[],
@@ -346,7 +344,7 @@ export function sequenceDetectionsToSecurityEvents(
   return detections.map((detection) => ({
     name: 'agent.sequence.detected',
     category: 'llm',
-    outcome: 'denied',
+    outcome: 'detected',
     severity: SEVERITY_TO_SECURITY[detection.severity],
     reason: detection.description,
     targetType: 'resource',
@@ -468,14 +466,13 @@ export interface EmitSequenceDetectionsOptions {
  * fields the per-finding records the rules are generated against cannot match
  * them.
  */
-function detectionFields(
-  detection: SequenceDetection,
-): Record<string, string | number> {
+function detectionFields(detection: SequenceDetection) {
   const [event] = sequenceDetectionsToSecurityEvents([detection]);
   return {
     ...(event && {
       [SECURITY_ATTR.event]: event.name,
       [SECURITY_ATTR.targetId]: event.targetId,
+      [SECURITY_ATTR.outcome]: event.outcome,
       [SECURITY_ATTR.severity]: event.severity,
     }),
     [DETECTION_ATTR.correlationId]: detection.sessionId,

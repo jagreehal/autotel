@@ -104,6 +104,7 @@ setAutotelTracerProvider(provider);
 - Isolates span processing and export only
 - OpenTelemetry context (trace IDs, parent spans) is still shared globally
 - Spans from isolated provider may inherit context from global spans
+- The provider's own sampler decides. Wrap it in `keepMarkedSpans(sampler)` from `autotel` so spans that report a failure of a dropped operation, such as a Lambda timeout, are kept. A sampler that is always off stays off
 
 **Use cases:**
 
