@@ -51,7 +51,7 @@ are not part of the minimum.
 Work in this order. Each step is mergeable on its own, and the earlier ones
 make the later ones visible.
 
-1. **Measure.** Run `npx autotel-cli map --json --no-write` (Node 22 or later)
+1. **Measure.** Run `npx autotel-cli map --json --no-write` (Node 24 or later)
    and keep the score and the dark routes for the report. On an unsupported
    framework, list entry points by hand.
 2. **Startup and shutdown (`safe-telemetry`).** Set up the instrumentation file
@@ -205,7 +205,7 @@ annotates the lines:
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 } # the baseline is read from origin/main
 - uses: actions/setup-node@v4
-  with: { node-version: 22 }
+  with: { node-version: 24 }
 - run: npx autotel-cli map --baseline git:origin/main --min-score 70 --format github --no-write
 ```
 

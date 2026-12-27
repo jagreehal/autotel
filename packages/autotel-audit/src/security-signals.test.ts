@@ -31,7 +31,7 @@ function makeSpan(
   );
   return {
     attributes: recorded,
-    spanContext,
+    spanContext: () => spanContext ?? { traceId: 'trace-default' },
     setAttribute: vi.fn((key: string, value: AttributeValue) => {
       recorded[key] = value;
     }),
@@ -517,11 +517,11 @@ describe('createSecuritySignalProcessor — suspicious action chains', () => {
       now: () => clock,
     });
 
-    processor.onStart(
+    processor.onEnding(
       makeSpan(
         {
           'mcp.tool.untrusted_content': true,
-          'mcp.tool.name': 'read_inbox',
+          'gen_ai.tool.name': 'read_inbox',
         },
         { traceId: 'trace-abc' },
       ),
@@ -531,11 +531,11 @@ describe('createSecuritySignalProcessor — suspicious action chains', () => {
     const destructive = makeSpan(
       {
         'mcp.tool.destructive': true,
-        'mcp.tool.name': 'send_email',
+        'gen_ai.tool.name': 'send_email',
       },
       { traceId: 'trace-abc' },
     );
-    processor.onStart(destructive);
+    processor.onEnding(destructive);
 
     expect(signals).toEqual([
       expect.objectContaining({
@@ -580,33 +580,33 @@ describe('createSecuritySignalProcessor — suspicious action chains', () => {
       now: () => clock,
     });
 
-    processor.onStart(
+    processor.onEnding(
       makeSpan(
         {
           'mcp.tool.untrusted_content': true,
-          'mcp.tool.name': 'read_inbox',
+          'gen_ai.tool.name': 'read_inbox',
         },
         { traceId: 'trace-repeat' },
       ),
     );
 
     clock += 1000;
-    processor.onStart(
+    processor.onEnding(
       makeSpan(
         {
           'mcp.tool.destructive': true,
-          'mcp.tool.name': 'send_email',
+          'gen_ai.tool.name': 'send_email',
         },
         { traceId: 'trace-repeat' },
       ),
     );
 
     clock += 1000;
-    processor.onStart(
+    processor.onEnding(
       makeSpan(
         {
           'mcp.tool.destructive': true,
-          'mcp.tool.name': 'delete_message',
+          'gen_ai.tool.name': 'delete_message',
         },
         { traceId: 'trace-repeat' },
       ),
@@ -628,22 +628,22 @@ describe('createSecuritySignalProcessor — suspicious action chains', () => {
       now: () => clock,
     });
 
-    processor.onStart(
+    processor.onEnding(
       makeSpan(
         {
           'mcp.tool.untrusted_content': true,
-          'mcp.tool.name': 'read_inbox',
+          'gen_ai.tool.name': 'read_inbox',
         },
         { traceId: 'trace-expire' },
       ),
     );
 
     clock += 20_000;
-    processor.onStart(
+    processor.onEnding(
       makeSpan(
         {
           'mcp.tool.destructive': true,
-          'mcp.tool.name': 'send_email',
+          'gen_ai.tool.name': 'send_email',
         },
         { traceId: 'trace-expire' },
       ),

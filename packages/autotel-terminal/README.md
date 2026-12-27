@@ -528,7 +528,7 @@ This is intentionally Autotel-native: you can wire this from request logger/cano
 
 ## Requirements
 
-- Node.js 22+
+- Node.js 24+
 - Terminal with TTY support (for colors and interactivity)
 - `autotel` package (peer dependency)
 

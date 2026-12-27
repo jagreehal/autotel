@@ -269,7 +269,7 @@ init({ service: 'my-app' }); // Minimal config, env vars fill the rest
 
 ### Prerequisites
 
-- Node.js 22+
+- Node.js 24+
 - pnpm 8+
 
 ### Setup

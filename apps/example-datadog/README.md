@@ -19,7 +19,7 @@ All configuration is done via environment variables (`DATADOG_API_KEY` and `DATA
    - Get your API key from [Organization Settings → API Keys](https://app.datadoghq.com/organization-settings/api-keys)
 
 2. **Node.js**
-   - Node.js 22.15+ installed
+   - Node.js 24+ installed
    - pnpm package manager
 
 ## Quick Start

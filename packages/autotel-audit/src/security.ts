@@ -42,6 +42,7 @@ export type SecurityEventCategory =
   | 'rate_limit'
   | 'validation'
   | 'supply_chain'
+  | 'network'
   | 'llm';
 
 /**
@@ -76,6 +77,9 @@ export type SuggestedSecurityEventName =
   | 'validation.failed'
   | 'webhook.signature.failed'
   | 'dependency.scan.failed'
+  | 'decoy.touched'
+  | 'egress.destination.new'
+  | 'client.automation.suspected'
   | 'llm.prompt_injection.detected'
   | 'llm.tool_call.denied'
   | 'llm.output.blocked'

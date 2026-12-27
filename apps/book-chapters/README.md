@@ -32,7 +32,7 @@ pnpm --filter @autotel/book-chapters test:oe    # the 11 chapter examples
 pnpm --filter @autotel/book-chapters example:oe-08   # one of them
 ```
 
-Node 22+. No backend, no API key, no Docker. Every example collects its own
+Node 24+. No backend, no API key, no Docker. Every example collects its own
 spans in memory.
 
 Chapters 21 and 22 are the exception: they call a real model, because a chapter

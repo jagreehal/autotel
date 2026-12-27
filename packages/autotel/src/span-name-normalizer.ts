@@ -88,10 +88,7 @@ const NORMALIZER_PATTERNS = {
 /**
  * Built-in normalizer presets
  */
-const NORMALIZER_PRESETS: Record<
-  SpanNameNormalizerPreset,
-  SpanNameNormalizerFn
-> = {
+const NORMALIZER_PRESETS = {
   /**
    * REST API preset - normalizes common REST path patterns
    * Handles: numeric IDs, UUIDs, ObjectIds, dates, timestamps, emails
@@ -126,7 +123,7 @@ const NORMALIZER_PRESETS: Record<
       .replaceAll(NORMALIZER_PATTERNS.uuid, '/:uuid')
       .replaceAll(NORMALIZER_PATTERNS.numericId, '/:id');
   },
-};
+} satisfies Record<SpanNameNormalizerPreset, SpanNameNormalizerFn>;
 
 /**
  * Resolve normalizer config to a function
@@ -134,6 +131,7 @@ const NORMALIZER_PRESETS: Record<
 function resolveNormalizer(
   config: SpanNameNormalizerConfig,
 ): SpanNameNormalizerFn {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the option is a function or a preset's name, and only this tells them apart.
   if (typeof config === 'function') {
     return config;
   }
@@ -188,6 +186,11 @@ export class SpanNameNormalizingProcessor implements SpanProcessor {
     }
 
     this.wrappedProcessor.onStart(span, parentContext);
+  }
+
+  /** Forwarded, so a wrapped processor can write to the span as it ends. */
+  onEnding(span: Span): void {
+    this.wrappedProcessor.onEnding?.(span);
   }
 
   /**

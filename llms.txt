@@ -42,7 +42,7 @@ init({
 });
 ```
 
-### ESM Setup (Node 18.19+)
+### ESM Setup
 
 ESM apps require special setup for auto-instrumentation to work:
 

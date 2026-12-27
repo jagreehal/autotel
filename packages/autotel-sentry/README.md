@@ -8,7 +8,7 @@ On the server, to put captured errors on the active trace, call `Sentry.setOpenT
 
 ## Prerequisites
 
-- Node.js 22+
+- Node.js 24+
 - `autotel`
 - `@sentry/node`, to capture the errors. This package calls no Sentry API and
   declares no dependency on it.

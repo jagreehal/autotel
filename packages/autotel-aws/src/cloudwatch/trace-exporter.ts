@@ -27,7 +27,7 @@ export interface CloudWatchTraceExporterConfig {
   credentials?: AwsCredentialsProvider;
   /** Per-export timeout in ms. Defaults to 10s (CloudWatch's documented soft cap). */
   timeoutMs?: number;
-  /** Optional `fetch` override (Node 18+ has it globally; useful in tests). */
+  /** Optional `fetch` override, useful in tests. */
   fetchImpl?: typeof fetch;
 }
 

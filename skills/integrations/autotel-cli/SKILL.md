@@ -4,7 +4,8 @@ description: >
   Runs the autotel CLI to set up, diagnose, extend, and score OpenTelemetry
   instrumentation in a Node.js project: init, doctor, add, map, and codemod trace.
   Use this skill when installing autotel from the command line, diagnosing a setup
-  that is not exporting, or adding a backend, subscriber, or plugin. Do not use for
+  that is not exporting, adding a backend, subscriber, or plugin, or triaging a
+  security incident with `autotel security`. Do not use for
   acting on an observability score in detail — use skill find-observability-gaps —
   or for querying telemetry from a running service, which skill analyze-traces
   covers.
@@ -12,7 +13,7 @@ description: >
 
 # autotel-cli
 
-CLI for autotel: detection-driven setup, diagnostics, incremental feature addition, an observability score, and a codemod to adopt tracing on existing code. The npm package is `autotel-cli`; the binary it installs is `autotel`. Requires Node.js >= 22.
+CLI for autotel: detection-driven setup, diagnostics, incremental feature addition, an observability score, and a codemod to adopt tracing on existing code. The npm package is `autotel-cli`; the binary it installs is `autotel`. Requires Node.js >= 24.
 
 ## Setup
 
@@ -86,8 +87,7 @@ Generated files:
 After init, start your app with `--import`:
 
 ```bash
-# Node.js ESM (loading a .mts file directly needs Node 22.18+ type stripping;
-# otherwise use tsx or compile it)
+# Node.js ESM (Node strips the types from a .mts file)
 node --import ./src/instrumentation.mts dist/index.js
 
 # With tsx (development)
@@ -182,6 +182,27 @@ There is no plain `otlp` slug: use `otlp-http` or `otlp-grpc`. Run `add <type> -
 `add` requires an existing CLI-owned instrumentation file (created by `autotel init`). Use `--force` to modify a user-created file.
 
 ---
+
+### `autotel security <command>`
+
+Query stored telemetry for security work. Each command prints one JSON document and takes the `--backend` and time-window flags.
+
+```bash
+# Counts of security events, probes and denied responses
+npx autotel security summary --lookback-minutes 60
+
+# Which services run a vulnerable package, and which requests reach them
+npx autotel security exposure --affected 'lodash@<4.17.21'
+
+# One trace, or one client, as confirmed, inferred and not visible
+npx autotel security investigate <traceId>
+npx autotel security investigate --client 203.0.113.7
+
+# Hosts called in the window and not in the week before
+npx autotel security destinations
+```
+
+`exposure` needs `startRuntimeInventory()` from `autotel-audit` in each service. Report `exposed` as "loaded and receiving requests", not as exploitable, and check `truncated` before quoting a count as a total.
 
 ### `autotel codemod trace <path>`
 
@@ -323,4 +344,4 @@ npx autotel-cli codemod trace "src/**/*.ts"
 
 ## Version
 
-Targets autotel-cli v0.21.1. Node.js >= 22.0.0 required.
+Targets autotel-cli v0.21.1. Node.js >= 24 required.

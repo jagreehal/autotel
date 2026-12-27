@@ -48,6 +48,7 @@ import {
 } from './security.js';
 import { errorType, isCallerError, rpcStatusCode } from './error-name.js';
 import { traceEventsHandlers } from './events';
+import { sinceToolList, timeToolLists } from './list-timing.js';
 import {
   createdTask,
   elicitationActions,
@@ -240,6 +241,7 @@ function wrapHandler<T extends (...args: any[]) => any>(
   return async function (this: any, ...args: any[]) {
     // What the request asked for, where that is this registration.
     const requested = requestedName(args);
+    const sinceList = type === 'tool' ? sinceToolList() : undefined;
     const alias =
       requested !== undefined && live?.calledAs?.has(requested)
         ? requested
@@ -285,6 +287,8 @@ function wrapHandler<T extends (...args: any[]) => any>(
           case 'tool': {
             ctx.setAttribute(MCP_SEMCONV.TOOL_NAME, name);
             ctx.setAttribute(MCP_SEMCONV.OPERATION_NAME, 'execute_tool');
+            if (sinceList !== undefined)
+              ctx.setAttribute(MCP_SEMCONV.TOOL_SINCE_LIST_MS, sinceList);
             break;
           }
           case 'resource': {
@@ -765,6 +769,7 @@ export function instrumentMcpServer<T extends Record<string, any>>(
   const lowLevel = !isFunction(member(server, 'registerTool'));
   if (lowLevel) traceLowLevelHandlers(server, mergedConfig);
   else noteRequestedNames(server);
+  timeToolLists(server);
   traceEventsHandlers(server, mergedConfig);
   traceExtensionHandlers(server, mergedConfig);
   if (config)

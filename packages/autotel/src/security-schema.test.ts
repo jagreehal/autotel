@@ -19,6 +19,7 @@ describe('security-schema', () => {
     expect(parseSecuritySeverity('critical')).toBe('critical');
     expect(parseSecuritySeverity('warning')).toBe('warning');
     expect(parseSecuritySeverity('CRITICAL')).toBe('info');
+    expect(parseSecuritySeverity('constructor')).toBe('info');
     expect(parseSecuritySeverity(42)).toBe('info');
     expect(parseSecuritySeverity(undefined)).toBe('info');
     expect(parseSecuritySeverity(undefined, 'warning')).toBe('warning');

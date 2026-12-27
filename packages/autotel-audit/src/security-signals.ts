@@ -1,16 +1,43 @@
 /* oxlint-disable anti-slop/no-runtime-typeof -- span attributes arrive as OpenTelemetry's AttributeValue union, which typeof narrows. */
 import {
-  AUTOTEL_SAMPLING_TAIL_EVALUATED,
-  AUTOTEL_SAMPLING_TAIL_KEEP,
-} from 'autotel';
-import {
   HTTP_STATUS_ATTRIBUTES,
   SECURITY_ATTR,
   SECURITY_DENIED_STATUSES,
   SECURITY_METRICS,
 } from 'autotel/security-schema';
+import {
+  createActionChainDetector,
+  type LlmActionChainSuspiciousSignal,
+} from './action-chain.js';
+import {
+  createAutomationDetector,
+  type AutomatedClientSignal,
+  type AutomationOptions,
+} from './automated-client.js';
+import { createDecoyRouteDetector, type DecoyRouteSignal } from './decoys.js';
 import { lazyCounter } from './lazy-counter';
-import { applySecurityEventAttributes } from './security.js';
+import {
+  createOutboundDetector,
+  type NewDestinationSignal,
+  type OutboundOptions,
+} from './outbound.js';
+import { SlidingWindow } from './sliding-window.js';
+import {
+  keepSpan,
+  readAttribute,
+  readString,
+  type MutableSpanLike,
+  type ReadableSpanLike,
+} from './span-shape.js';
+
+export type { AttributeValue } from './span-shape.js';
+export type { LlmActionChainSuspiciousSignal } from './action-chain.js';
+export type {
+  AutomatedClientSignal,
+  AutomationOptions,
+} from './automated-client.js';
+export type { DecoyRouteSignal } from './decoys.js';
+export type { NewDestinationSignal, OutboundOptions } from './outbound.js';
 
 /**
  * Zero-code security signal derivation from spans you already have.
@@ -24,11 +51,13 @@ import { applySecurityEventAttributes } from './security.js';
  *   `autotel.security.http.denied` metric
  * - detects auth-failure bursts per client (sliding window) and surfaces
  *   them via the `autotel.security.anomaly` metric and an `onSignal` callback
+ * - reports requests to `decoyPaths`, and, when switched on, outbound calls to
+ *   new hosts (`outbound`) and clients working at machine speed (`automation`)
  *
  * ```typescript
  * init({
  *   service: 'api',
- *   spanProcessors: [createSecuritySignalProcessor()],
+ *   spanEnrichers: [createSecuritySignalProcessor()],
  * });
  * ```
  *
@@ -37,39 +66,9 @@ import { applySecurityEventAttributes } from './security.js';
  * exist, survive sampling, and stay queryable under a stable schema.
  */
 
-// Structural subset of @opentelemetry/sdk-trace types, kept local so
-// autotel-audit adds no new dependencies. Objects returned here satisfy the
-// real SpanProcessor interface structurally (must mirror @opentelemetry/api's
-// AttributeValue, including nullable array entries).
-export type AttributeValue =
-  | string
-  | number
-  | boolean
-  | Array<null | undefined | string>
-  | Array<null | undefined | number>
-  | Array<null | undefined | boolean>;
-
-/** The parent context OTel hands a processor. This package never reads it. */
-export interface SpanParentContext {
-  getValue?: (key: symbol) => ContextValue;
-}
-
-/** Whatever OTel stored under a context key. This package never reads one. */
-export type ContextValue = object | string | number | boolean | undefined;
-
-interface MutableSpanLike {
-  attributes: Record<string, AttributeValue | undefined>;
-  spanContext?: { traceId: string };
-  setAttribute(key: string, value: AttributeValue): void;
-}
-
-interface ReadableSpanLike {
-  attributes: Record<string, AttributeValue | undefined>;
-  spanContext?: { traceId: string };
-}
-
 export interface SecuritySignalProcessor {
-  onStart(span: MutableSpanLike, parentContext?: SpanParentContext): void;
+  onStart(span: MutableSpanLike): void;
+  onEnding(span: MutableSpanLike): void;
   onEnd(span: ReadableSpanLike): void;
   shutdown(): Promise<void>;
   forceFlush(): Promise<void>;
@@ -111,23 +110,15 @@ export interface LlmTokenBudgetSignal {
   windowMs: number;
 }
 
-export interface LlmActionChainSuspiciousSignal {
-  signal: 'llm_action_chain_suspicious';
-  /** Trace where the suspicious chain was observed. */
-  traceId: string;
-  /** Tool that followed untrusted-content processing. */
-  toolName?: string;
-  /** Milliseconds since the untrusted tool call on the same trace. */
-  elapsedMs: number;
-  untrustedTool?: string;
-}
-
 export type SecuritySignal =
   | SuspiciousRequestSignal
   | AuthFailureBurstSignal
   | LlmExcessiveTokensSignal
   | LlmTokenBudgetSignal
-  | LlmActionChainSuspiciousSignal;
+  | LlmActionChainSuspiciousSignal
+  | DecoyRouteSignal
+  | NewDestinationSignal
+  | AutomatedClientSignal;
 
 export interface BurstOptions {
   /** HTTP statuses counted toward a burst. Default `[401, 403]`. */
@@ -194,18 +185,28 @@ export interface SecuritySignalProcessorOptions {
   detectSuspiciousActionChains?: boolean;
   /** Max ms between untrusted and destructive tool calls on one trace. Default 300_000. */
   actionChainWindowMs?: number;
+  /**
+   * Paths no real client asks for, e.g. `/backup.zip`. A request to one records
+   * a critical `decoy.touched` event. No route handler is needed. Matched
+   * exactly, ignoring case, the query string and a trailing slash.
+   */
+  decoyPaths?: readonly string[];
+  /**
+   * Report outbound calls to a host this process has not called before.
+   * Off by default; `true` learns for ten minutes first.
+   */
+  outbound?: boolean | OutboundOptions;
+  /**
+   * Report clients that work faster than a person can. Off by default. Needs
+   * the real client address on the span, not the proxy's.
+   */
+  automation?: boolean | AutomationOptions;
   /** Emit `autotel.security.*` metrics. Default true. */
   metrics?: boolean;
   /** Called whenever a signal fires. Keep it fast and non-throwing. */
   onSignal?: (signal: SecuritySignal) => void;
   /** Clock override for tests. */
   now?: () => number;
-}
-
-/** A burst window's weight before and after recording one more event. */
-interface BurstCount {
-  before: number;
-  after: number;
 }
 
 /**
@@ -228,59 +229,6 @@ const TARGET_ATTRIBUTES = [
   'http.target',
   'http.url',
 ] as const;
-
-function readAttribute(
-  attributes: Record<string, AttributeValue | undefined>,
-  keys: readonly string[],
-): AttributeValue | undefined {
-  for (const key of keys) {
-    const value = attributes[key];
-    if (value !== undefined) return value;
-  }
-  return undefined;
-}
-
-/**
- * Weighted sliding-window counter with bounded key cardinality.
- * Weight 1 per hit counts occurrences; token counts as weights sum usage.
- */
-class SlidingWindow {
-  private readonly hits = new Map<string, Array<[number, number]>>();
-
-  constructor(
-    private readonly windowMs: number,
-    private readonly maxKeys: number,
-  ) {}
-
-  /**
-   * Record a hit; returns the totals inside the window before and after it,
-   * so callers can signal exactly once on a threshold crossing.
-   */
-  record(key: string, now: number, weight = 1): BurstCount {
-    let entries = this.hits.get(key);
-    if (!entries) {
-      // Bound memory: random client addresses must not grow the map forever.
-      if (this.hits.size >= this.maxKeys) {
-        const oldest = this.hits.keys().next().value;
-        if (oldest !== undefined) this.hits.delete(oldest);
-      }
-      entries = [];
-      this.hits.set(key, entries);
-    }
-
-    const cutoff = now - this.windowMs;
-    // SAFETY: the loop condition established the array is non-empty, and every
-    // entry it holds was pushed as a [timestamp, weight] pair below.
-    while (entries.length > 0 && (entries[0] as [number, number])[0] < cutoff) {
-      entries.shift();
-    }
-
-    let before = 0;
-    for (const [, w] of entries) before += w;
-    entries.push([now, weight]);
-    return { before, after: before + weight };
-  }
-}
 
 /** Burst detection options with defaults applied and the window attached. */
 interface BurstConfig {
@@ -338,42 +286,15 @@ function resolveLlmConfig(
   };
 }
 
-const MCP_TOOL_UNTRUSTED = 'mcp.tool.untrusted_content';
-const MCP_TOOL_DESTRUCTIVE = 'mcp.tool.destructive';
-const MCP_TOOL_NAME = 'mcp.tool.name';
-
-interface UntrustedToolHit {
-  toolName?: string;
-  timestamp: number;
-}
-
-function pruneExpiredUntrustedTraces(
-  hits: Map<string, UntrustedToolHit>,
-  cutoff: number,
-): void {
-  for (const [traceId, hit] of hits) {
-    if (hit.timestamp < cutoff) {
-      hits.delete(traceId);
-    }
-  }
-}
-
-function readTraceId(span: ReadableSpanLike): string | undefined {
-  const fromContext = span.spanContext?.traceId;
-  if (typeof fromContext === 'string' && fromContext.length > 0) {
-    return fromContext;
-  }
-  const fromAttr = readAttribute(span.attributes, ['trace_id']);
-  return typeof fromAttr === 'string' && fromAttr.length > 0
-    ? fromAttr
-    : undefined;
-}
-
-function readBooleanAttribute(
-  attributes: Record<string, AttributeValue | undefined>,
-  key: string,
-): boolean {
-  return readAttribute(attributes, [key]) === true;
+/** Where a detector sends what it found. */
+export interface SignalReport {
+  /** Whether `autotel.security.*` metrics are on. */
+  metrics: boolean;
+  /** Pass `anomaly` to count the signal under those attributes too. */
+  signal(
+    signal: SecuritySignal,
+    anomaly?: Record<string, string | number>,
+  ): void;
 }
 
 export function createSecuritySignalProcessor(
@@ -394,10 +315,6 @@ export function createSecuritySignalProcessor(
 
   const burst = resolveBurstConfig(options.burst);
   const llm = resolveLlmConfig(options.llm);
-  const detectActionChains = options.detectSuspiciousActionChains !== false;
-  const actionChainWindowMs = options.actionChainWindowMs ?? 300_000;
-  const untrustedByTrace = new Map<string, UntrustedToolHit>();
-
   const counters = {
     suspicious: lazyCounter(
       SECURITY_METRICS.httpSuspicious,
@@ -517,88 +434,104 @@ export function createSecuritySignalProcessor(
     }
   }
 
-  function checkSuspiciousActionChain(span: MutableSpanLike): void {
-    if (!detectActionChains) return;
+  const report: SignalReport = {
+    metrics: metricsEnabled,
+    signal(signal, anomaly) {
+      if (anomaly) count('anomaly', anomaly);
+      emit(signal);
+    },
+  };
+  const decoys = createDecoyRouteDetector(options.decoyPaths ?? [], report);
+  // Read once a span has all its attributes: instrumentations set most of them
+  // after the span starts.
+  const finishedDetectors = [
+    options.detectSuspiciousActionChains === false
+      ? undefined
+      : createActionChainDetector(
+          { windowMs: options.actionChainWindowMs ?? 300_000, now },
+          report,
+        ),
+    options.outbound
+      ? createOutboundDetector(
+          options.outbound === true ? {} : options.outbound,
+          now,
+          report,
+        )
+      : undefined,
+    options.automation
+      ? createAutomationDetector(
+          options.automation === true ? {} : options.automation,
+          now,
+          report,
+        )
+      : undefined,
+  ].filter((detector) => detector !== undefined);
 
-    const traceId = readTraceId(span);
-    if (!traceId) return;
-
-    const nowMs = now();
-    const cutoff = nowMs - actionChainWindowMs;
-    pruneExpiredUntrustedTraces(untrustedByTrace, cutoff);
-
-    if (readBooleanAttribute(span.attributes, MCP_TOOL_UNTRUSTED)) {
-      const toolName = readAttribute(span.attributes, [MCP_TOOL_NAME]);
-      untrustedByTrace.set(traceId, {
-        timestamp: nowMs,
-        ...(typeof toolName === 'string' && { toolName }),
-      });
-      return;
-    }
-
-    if (!readBooleanAttribute(span.attributes, MCP_TOOL_DESTRUCTIVE)) {
-      return;
-    }
-
-    const prior = untrustedByTrace.get(traceId);
-    if (!prior) {
-      return;
-    }
-    untrustedByTrace.delete(traceId);
-
-    const toolName = readAttribute(span.attributes, [MCP_TOOL_NAME]);
-    const elapsedMs = nowMs - prior.timestamp;
-    count('anomaly', { signal: 'llm_action_chain_suspicious' });
-    emit({
-      signal: 'llm_action_chain_suspicious',
-      traceId,
-      elapsedMs,
-      ...(typeof toolName === 'string' && { toolName }),
-      ...(prior.toolName !== undefined && { untrustedTool: prior.toolName }),
-    });
-    applySecurityEventAttributes(
-      span,
-      {
-        name: 'llm.action_chain.suspicious',
-        category: 'llm',
-        outcome: 'detected',
-        severity: 'warning',
-        reason: 'untrusted_then_destructive',
-        targetType: 'trace',
-        targetId: traceId,
-        ...(typeof toolName === 'string' && { destructiveTool: toolName }),
-        ...(prior.toolName !== undefined && { untrustedTool: prior.toolName }),
-        elapsedMs,
-      },
-      { forceKeep: true, metrics: false },
-    );
+  function inspectFinished(
+    span: ReadableSpanLike,
+    writable?: MutableSpanLike,
+  ): void {
+    for (const inspect of finishedDetectors) inspect(span, writable);
   }
+
+  function isProbe(
+    span: ReadableSpanLike,
+    writable?: MutableSpanLike,
+  ): boolean {
+    if (!detect) return false;
+    const target = readString(span.attributes, TARGET_ATTRIBUTES);
+    if (target === undefined) return false;
+    // First match wins: one signal per span.
+    const match = Object.entries(patterns).find(([, pattern]) =>
+      pattern.test(target),
+    );
+    if (!match) return false;
+
+    const [name] = match;
+    writable?.setAttribute(SECURITY_ATTR.suspiciousRequest, true);
+    writable?.setAttribute(SECURITY_ATTR.signal, name);
+    if (forceKeep && writable) keepSpan(writable);
+    count('suspicious', { pattern: name });
+    emit({ signal: 'suspicious_request', pattern: name, target });
+    return true;
+  }
+
+  // The path is read as a span starts, and again as it ends for an
+  // instrumentation that sets it later. Each check reports a span once.
+  const targetChecks = [decoys, isProbe].map((check) => ({
+    check,
+    reported: new WeakSet<ReadableSpanLike>(),
+  }));
+
+  function inspectTarget(
+    span: ReadableSpanLike,
+    writable?: MutableSpanLike,
+  ): void {
+    for (const { check, reported } of targetChecks) {
+      if (!reported.has(span) && check(span, writable)) reported.add(span);
+    }
+  }
+
+  // An SDK or a wrapping processor without `onEnding` leaves only `onEnd`,
+  // where the signal still fires but the span can no longer be marked.
+  let hasOnEnding = false;
 
   return {
     onStart(span) {
-      checkSuspiciousActionChain(span);
-      if (!detect) return;
+      inspectTarget(span, span);
+    },
 
-      const target = readAttribute(span.attributes, TARGET_ATTRIBUTES);
-      if (typeof target !== 'string' || target.length === 0) return;
-
-      for (const [name, pattern] of Object.entries(patterns)) {
-        if (!pattern.test(target)) continue;
-
-        span.setAttribute(SECURITY_ATTR.suspiciousRequest, true);
-        span.setAttribute(SECURITY_ATTR.signal, name);
-        if (forceKeep) {
-          span.setAttribute(AUTOTEL_SAMPLING_TAIL_EVALUATED, true);
-          span.setAttribute(AUTOTEL_SAMPLING_TAIL_KEEP, true);
-        }
-
-        count('suspicious', { pattern: name });
-        emit({ signal: 'suspicious_request', pattern: name, target });
-        return; // first match wins — one signal per span
-      }
+    onEnding(span) {
+      hasOnEnding = true;
+      inspectTarget(span, span);
+      inspectFinished(span, span);
     },
 
     onEnd(span) {
+      if (!hasOnEnding) {
+        inspectTarget(span);
+        inspectFinished(span);
+      }
       checkDeniedResponse(span);
       checkLlmConsumption(span);
     },

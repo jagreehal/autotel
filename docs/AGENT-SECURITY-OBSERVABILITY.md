@@ -36,7 +36,7 @@ import { instrumentMcpClient } from 'autotel-mcp-instrumentation/client';
 
 init({
   service: 'agent-api',
-  spanProcessors: [createSecuritySignalProcessor()],
+  spanEnrichers: [createSecuritySignalProcessor()],
 });
 
 startSecurityHeartbeat();
@@ -216,6 +216,9 @@ Stamps `agent.plan.risk.*` attrs; optional `llm.plan.risk.elevated` security eve
 | `llm.manifest.suspicious`       | MCP manifest classifier verdict ≠ clean (via bridge) |
 | `llm.plan.risk.elevated`        | Plan-risk classifier verdict ≠ low                   |
 | `llm.action_chain.suspicious`   | Untrusted MCP tool then destructive tool (passive)   |
+| `client.automation.suspected`   | A client acts faster than a person (`automation`)    |
+| `egress.destination.new`        | First call to a host (`outbound`)                    |
+| `decoy.touched`                 | A decoy route or credential was used                 |
 
 Events from the MCP bridge, the plan-risk classifier, the action-chain, sequence
 and shared-channel detectors and the honey token have the outcome `detected`: they report a signal and stop nothing. `blocked` and `denied` mean
@@ -237,6 +240,7 @@ autotel-schema diff snapshots/agent-security.snapshot.json current.json
 autotel security summary --lookback-minutes 60
 autotel security mcp --lookback-minutes 60
 autotel security events --severity error --lookback-minutes 240
+autotel security investigate <traceId>
 ```
 
 ## What NOT to log

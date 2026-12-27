@@ -23,6 +23,12 @@ export { configureAudit } from './context';
 export * from './security';
 export * from './security-signals';
 export * from './security-heartbeat';
+export * from './runtime-inventory';
+export {
+  createDecoyCredential,
+  type DecoyCredential,
+  type DecoyCredentialOptions,
+} from './decoys';
 export * from './mcp-bridge';
 
 export interface AuditMetadata {

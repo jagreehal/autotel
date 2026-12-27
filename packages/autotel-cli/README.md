@@ -256,7 +256,7 @@ const adapter: MapAdapter<{ routesFile?: string }> = {
 export default adapter;
 ```
 
-Set `ambient: true` on a route whose span comes from instrumentation the scan can't see, such as `HttpInstrumentation`. Adapters are loaded with `require()`: ESM without top-level await or CommonJS, and a local `.ts` file on a Node that strips types (22.18+).
+Set `ambient: true` on a route whose span comes from instrumentation the scan can't see, such as `HttpInstrumentation`. Adapters are loaded with `require()`: ESM without top-level await or CommonJS, and a local `.ts` file.
 
 **Checks:**
 
@@ -314,6 +314,27 @@ The baseline pairs each entry point with its own `id` first. A handler moved to 
 ::warning file=src/index.ts,line=6,title=autotel map%3A audit::no audit trail (money: path says "payment") — withAudit() survives tail sampling
 ::notice title=autotel map::score 15/100 (at-risk): 0 instrumented, 0 partial, 3 dark; 6 more findings not shown
 ```
+
+### `autotel security <command>`
+
+Query stored telemetry for security work. Each command prints one JSON document and takes the `--backend` and time-window flags.
+
+```bash
+# Counts of security events, probes and denied responses
+npx autotel security summary --lookback-minutes 60
+
+# Which services run a vulnerable package, and which requests reach them
+npx autotel security exposure --affected 'lodash@<4.17.21'
+
+# One trace, or one client, as confirmed, inferred and not visible
+npx autotel security investigate <traceId>
+npx autotel security investigate --client 203.0.113.7
+
+# Hosts called in the window and not in the week before
+npx autotel security destinations
+```
+
+`exposure` needs [`startRuntimeInventory()`](../autotel-audit#find-vulnerable-packages-that-are-running) in your services. `--osv` sends package names and versions to api.osv.dev; `--advisories <file>` reads OSV records from disk.
 
 ### `autotel codemod trace <path>`
 

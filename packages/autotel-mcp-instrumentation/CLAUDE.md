@@ -71,6 +71,7 @@ pnpm lint               # Lint package
 - `src/context.ts` - Context utilities (extractOtelContextFromMeta, injectOtelContextToMeta)
 - `src/security.ts` - Security observability (annotations, payload sizing, char budgets, injection classifier, spotlighting)
 - `src/manifest-digest.ts` - Fingerprint of a definition (`mcp.security.manifest.digest`)
+- `src/list-timing.ts` - Time from a `tools/list` to the first call after it (`mcp.tool.since_list_ms`)
 - `src/schema-reader.ts` - Reads Zod 3, Zod 4 and Standard Schema definitions without running a first read
 - `src/parameter-descriptions.ts` - The parameter text the classifier sees
 - `src/registration.ts` - A live registration: renames, updates and its manifest assessment

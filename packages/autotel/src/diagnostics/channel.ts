@@ -9,8 +9,7 @@
  * HTTP spans) and any app- or library-specific channel you want to bridge into
  * a span/event.
  *
- * `diagnostics_channel.subscribe` (Node 18.7+) and `tracingChannel` (Node 19+)
- * are used; autotel targets Node 22+, but on any runtime that lacks them the
+ * On a runtime without `diagnostics_channel.subscribe` or `tracingChannel` the
  * loader returns `undefined` and the helpers no-op.
  */
 

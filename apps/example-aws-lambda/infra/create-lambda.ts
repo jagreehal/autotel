@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Duration, Stack } from 'aws-cdk-lib';
+import { Duration } from 'aws-cdk-lib';
 import {
   LayerVersion,
   Runtime,
@@ -19,10 +19,6 @@ import { StackConfig, type OtelMode } from './constants';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Find esbuild binary in the monorepo
-const monorepoRoot = path.resolve(__dirname, '../../../..');
-const esbuildPath = path.join(monorepoRoot, 'node_modules/.bin/esbuild');
-
 const defaultNodejsFunctionProps: NodejsFunctionProps = {
   bundling: {
     minify: true,
@@ -34,14 +30,13 @@ const defaultNodejsFunctionProps: NodejsFunctionProps = {
     externalModules: [
       '@aws-sdk/*', // AWS SDK v3 is included in Lambda runtime
     ],
-    // Use local bundling with explicit esbuild path (fixes pnpm monorepo issues)
+    // Bundle locally, without Docker
     forceDockerBundling: false,
     esbuildArgs: {
       '--log-level': 'warning',
     },
   },
-  // Use Node.js 20 for better LocalStack compatibility
-  runtime: Runtime.NODEJS_20_X,
+  runtime: Runtime.NODEJS_24_X,
   tracing: Tracing.ACTIVE,
   timeout: Duration.seconds(30),
   memorySize: 256,

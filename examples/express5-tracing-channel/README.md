@@ -50,5 +50,5 @@ instrumentExpress();
 `pnpm test` checks the nesting, overlapping requests and error status against
 an in-memory exporter.
 
-Needs Node 22+ and `router` 2.3+. Every Express 5 app depends on `router`; a
+Needs Node 24+ and `router` 2.3+. Every Express 5 app depends on `router`; a
 fresh lockfile picks up 2.3.

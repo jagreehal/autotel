@@ -864,6 +864,11 @@ export class AttributeRedactingProcessor implements SpanProcessor {
     this.wrappedProcessor.onStart(span, parentContext);
   }
 
+  /** Forwarded, so a wrapped processor can write to the span as it ends. */
+  onEnding(span: Span): void {
+    this.wrappedProcessor.onEnding?.(span);
+  }
+
   /**
    * Redact attributes and forward to wrapped processor
    */

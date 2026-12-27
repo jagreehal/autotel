@@ -188,6 +188,7 @@
   "mcp.tool.open_world": "autotel extension (autotel-mcp-instrumentation)",
   "mcp.tool.read_only": "autotel extension (autotel-mcp-instrumentation)",
   "mcp.tool.result.size": "autotel extension (autotel-mcp-instrumentation)",
+  "mcp.tool.since_list_ms": "autotel extension (autotel-mcp-instrumentation)",
   "mcp.tool.untrusted_content": "autotel extension (autotel-mcp-instrumentation)",
   "mcp.tool_call": "autotel extension (autotel-mcp-instrumentation)",
   "mcp.tools.listed": "autotel extension (autotel-mcp-instrumentation)",

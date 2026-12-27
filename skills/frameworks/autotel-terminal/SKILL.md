@@ -269,4 +269,4 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4319
 
 ## Version
 
-Targets autotel-terminal v17.0.8. Requires `autotel` (peer), `@opentelemetry/api ^1.10.0`, `@opentelemetry/sdk-trace ^3.1.0`. Node.js 22.15+. Uses Ink v6 / React 19 internally.
+Targets autotel-terminal v17.0.8. Requires `autotel` (peer), `@opentelemetry/api ^1.10.0`, `@opentelemetry/sdk-trace ^3.1.0`. Node.js 24+. Uses Ink v6 / React 19 internally.

@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --experimental-strip-types src/index.ts"
+    "check": "node src/index.ts"
   },
   "dependencies": {
     "autotel": "workspace:*",

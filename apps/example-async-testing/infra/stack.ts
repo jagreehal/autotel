@@ -29,7 +29,7 @@ export class OrderFlowStack extends Stack {
       new CfnOutput(this, `${name}LogGroup`, { value: logGroup.logGroupName });
       return new NodejsFunction(this, name, {
         entry: path.join(import.meta.dirname, '../src', file),
-        runtime: Runtime.NODEJS_22_X,
+        runtime: Runtime.NODEJS_24_X,
         memorySize: 512,
         timeout: Duration.seconds(10),
         environment: { EVENT_SOURCE: id },

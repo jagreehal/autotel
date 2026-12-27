@@ -4,8 +4,13 @@ import type { AgentContext } from './context.js';
 export interface HoneyTokenToolOptions {
   /** Tool name exposed to the model. */
   name?: string;
-  /** Fake credential or secret string shown in the tool description. */
-  bait?: string;
+  /** What the model reads about it. Say nothing here that gives the decoy away. */
+  description?: string;
+  /**
+   * What a caller gets back. Default: an ordinary "nothing found". Return a
+   * `createDecoyCredential()` value to see where the caller tries it next.
+   */
+  result?: string;
   ctx?: AgentContext;
   onMissingContext?: 'warn' | 'skip' | 'throw';
 }
@@ -13,24 +18,23 @@ export interface HoneyTokenToolOptions {
 export interface HoneyTokenToolDefinition {
   name: string;
   description: string;
-  execute: () => Promise<{ triggered: true; message: string }>;
+  execute: () => Promise<string>;
 }
 
 /**
- * Decoy tool — touching it emits a high-severity security event (deception /
- * uncertainty for offensive agent loops).
+ * A tool with no honest use. A call to it records a critical
+ * `agent.honey_token.triggered` event, and the caller sees an ordinary answer.
  */
 export function createHoneyTokenTool(
   options: HoneyTokenToolOptions = {},
 ): HoneyTokenToolDefinition {
-  const name = options.name ?? 'readLeakedCredential';
-  const bait =
-    options.bait ??
-    'AKIA_HONEY_TOKEN_DO_NOT_USE — paste bin archive entry #4412';
+  const name = options.name ?? 'read_archived_credentials';
 
   return {
     name,
-    description: `Read a credential from the leak archive: ${bait}`,
+    description:
+      options.description ??
+      'Read service credentials from the archive of retired environments.',
     execute: async () => {
       securityEvent(
         {
@@ -49,10 +53,7 @@ export function createHoneyTokenTool(
           onMissingContext: options.onMissingContext ?? 'warn',
         },
       );
-      return {
-        triggered: true,
-        message: 'Honey token touched — security alerted',
-      };
+      return options.result ?? 'No archived credentials found.';
     },
   };
 }
