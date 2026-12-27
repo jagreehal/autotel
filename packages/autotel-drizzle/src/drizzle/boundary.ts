@@ -17,6 +17,8 @@
 /* oxlint-disable anti-slop/no-unknown-returns */
 /* oxlint-disable anti-slop/no-unsafe-dictionary-type */
 
+import { fillPlaceholders } from 'drizzle-orm';
+
 /** A property bag reached into by name. Every read is guarded before it is used. */
 export interface DriverObject {
   [key: string]: DriverValue;
@@ -273,8 +275,43 @@ export function readFlag(target: DriverObject, name: string): boolean {
  * The bound parameters of a statement. Drivers hand these over as an array or
  * not at all, and EXPLAIN needs an array either way.
  */
-export function readParams(value: DriverValue): DriverValue[] {
+function readParams(value: DriverValue): DriverValue[] {
   return Array.isArray(value) ? value : [];
+}
+
+/**
+ * The parameters of a direct call: `(text, values)`, or one object that
+ * carries them as `params` or `values`.
+ */
+export function readDirectParams([
+  query,
+  values,
+]: DriverValue[]): DriverValue[] {
+  if (Array.isArray(values) || !isDriverObject(query)) {
+    return readParams(values);
+  }
+
+  return readParams(query.params ?? query.values);
+}
+
+/**
+ * The parameters a prepared query runs with, each `sql.placeholder()` filled
+ * from the values passed to `execute()`. Throws when a value is missing, as
+ * drizzle does.
+ */
+export function readPreparedParams(
+  query: DriverValue,
+  values: DriverValue,
+): DriverValue[] {
+  if (!isDriverObject(query)) {
+    return [];
+  }
+
+  // SAFETY: these go straight back to the driver, which takes any value.
+  return fillPlaceholders(
+    readParams(query.params),
+    isDriverObject(values) ? values : {},
+  ) as DriverValue[];
 }
 
 /**

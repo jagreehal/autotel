@@ -111,6 +111,42 @@ describe.skipIf(!url).each(Object.entries(drivers))(
       expect(span?.attributes['db.plan.hash']).toEqual(expect.any(String));
     });
 
+    it('plans a prepared query with the values it was executed with', async () => {
+      const prepared = db
+        .select()
+        .from(items)
+        .where(eq(items.groupId, sql.placeholder('group')))
+        .prepare('autotel_items_by_group');
+
+      expect(await prepared.execute({ group: 3 })).toHaveLength(100);
+      expect(await prepared.execute({ group: -1 })).toHaveLength(0);
+
+      expect(
+        itemSpans().map((span) => [
+          span.attributes['db.plan.status'],
+          span.attributes['db.plan.rows_returned'],
+        ]),
+      ).toEqual([
+        ['captured', 100],
+        ['captured', 0],
+      ]);
+    });
+
+    it('leaves a missing placeholder value for drizzle to report', async () => {
+      const prepared = db
+        .select()
+        .from(items)
+        .where(eq(items.groupId, sql.placeholder('group')))
+        .prepare('autotel_items_missing_value');
+
+      await expect(prepared.execute()).rejects.toThrow(
+        'No value for placeholder "group" was provided',
+      );
+
+      const [span] = itemSpans();
+      expect(span?.attributes['db.plan.status']).toBe('failed');
+    });
+
     it('plans a query inside a transaction on a connection of its own', async () => {
       const rows = await db.transaction(async (tx) => {
         await tx.insert(items).values({ groupId: 42 });

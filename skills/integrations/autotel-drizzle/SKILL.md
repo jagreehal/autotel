@@ -108,10 +108,12 @@ Every query span also carries `db.statement.hash`, even when text capture is off
 instrumentDrizzleClient(db, { dbSystem: 'postgresql', explain: 'plan' });
 ```
 
-Spans gain `db.plan.*` from `autotel-db`: `stages`, `full_scan` (a `Seq Scan`), `blocking_sort`, `indexes`, `cost`, `rows_estimated`, and with `'analyze'` `rows_examined`, `rows_returned` and `execution_ms`. `db.plan.status` records `captured`, `failed` (sanitised reason in `db.plan.error`) or `unsupported` (DDL, other dialects).
+Spans gain `db.plan.*` from `autotel-db`: `stages`, `full_scan` (a `Seq Scan`), `blocking_sort`, `indexes`, `cost`, `rows_estimated`, and with `'analyze'` `rows_examined`, `rows_returned`, `blocks` (cached and disk reads for the whole plan) and `execution_ms`. `db.plan.status` records `captured`, `failed` (sanitised reason in `db.plan.error`) or `unsupported` (DDL, other dialects).
 
 - `'analyze'` executes reads only; writes are planned with plain `EXPLAIN`.
 - Inside `db.transaction()` statements run exactly as without instrumentation. With a node-postgres `Pool` or postgres.js the plan comes from a separate connection (`pool.connect()` or `sql.reserve()`), rolled back, with a lock timeout; with a single node-postgres `Client` those statements record `unsupported`.
+- `EXPLAIN` runs with the statement's bound values, including values passed to `execute()` for `sql.placeholder()`.
+- Each `EXPLAIN` is planned from scratch, while Postgres may reuse a generic plan for a named prepared statement. With `'analyze'`, compare span duration with `db.plan.execution_ms`; if the span takes much longer, check `generic_plans` in `pg_prepared_statements`.
 - Use it in development, CI, or on a sample of traffic: it adds a round trip per query.
 
 ### Disabling SQL capture (PII safety)
