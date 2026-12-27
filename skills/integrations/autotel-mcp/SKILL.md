@@ -99,7 +99,7 @@ Tools are registered per backend capability. Agents only see tools the backend c
 | OTel semantic conventions  | `semconv_list_namespaces`, `semconv_get_namespace`, `semconv_refresh_cache`                                                                                                                                         |
 | Collector schema           | `collector_list_components`, `collector_component_schema`, `collector_component_readme`, `collector_validate_component_config`, `collector_get_versions`, `collector_refresh_catalog`                               |
 | Health                     | `backend_health`, `backend_capabilities`, `list_capabilities`                                                                                                                                                       |
-| MCP server analytics       | `mcp_sessions`: agent sessions on an MCP server you instrument, with each call's intent, the outcome, common tool paths and where sessions fail                                                                     |
+| MCP server analytics       | `mcp_sessions`: agent sessions on an MCP server you instrument, with each call's intent, the outcome, common tool paths and where sessions fail; per-tool latency, error rate and result size                       |
 | Coding agents (devtools)   | `agent_usage`: spend by session, prompt, repository or agent, with `cost` / `tokens` completeness; `agent_sessions`: search history by text, with failed tool calls and flagged replies                             |
 | Live validation (devtools) | `semconv_validate`: received telemetry against semantic conventions through `weaver`; `run: true` re-checks                                                                                                         |
 
@@ -108,6 +108,8 @@ Report `agent_usage` totals with their completeness: `partial` is a lower bound 
 Span `filters` take the names the tools use: `service`, `operation` (or `operationName`, `operation_name`), `trace_id`, `duration_ms`, `status_code`, `has_error`, or any span attribute key. camelCase and dotted spellings resolve to the same field. When a filtered query returns nothing and a filter's field exists on no span, the response's `hint` names it.
 
 Ask `what_changed` first when behaviour shifted: it lists each `service.version` and `feature_flag.version` change in the window (`from` / `to`, or `lookbackMinutes`), with error rate and p95 before and after. Pass `serviceName` for one service.
+
+In `mcp_sessions`, `tools` ranks each tool by p95 with its failure categories and result size. A session is `running` while a background task has no reported outcome.
 
 Start triage with `list_issues` (grouped failures with status, count, trend, versions and affected users), then `get_issue` for the stack, latest trace and nearby logs.
 
@@ -146,6 +148,7 @@ Clients that render MCP Apps (Claude, ChatGPT, VS Code) show `get_trace` as an i
 | `AUTOTEL_COLLECTOR_PORT`        | `4318`                   | OTLP receiver port (collector backend)                                                               |
 | `AUTOTEL_PERSIST`               | —                        | libsql file path (persistent collector storage)                                                      |
 | `AUTOTEL_RETENTION_MS`          | `3600000` / `86400000`   | Data retention (in-memory / persistent)                                                              |
+| `AUTOTEL_SELF_TRACE_ENDPOINT`   | —                        | OTLP endpoint for traces of this server's own tool calls                                             |
 | `JAEGER_BASE_URL`               | `http://localhost:16686` | Jaeger backend                                                                                       |
 | `TEMPO_BASE_URL`                | `http://localhost:3200`  | Tempo backend                                                                                        |
 | `PROMETHEUS_BASE_URL`           | `http://localhost:9090`  | Prometheus backend                                                                                   |

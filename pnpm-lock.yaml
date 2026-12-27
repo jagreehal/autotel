@@ -3194,9 +3194,15 @@ importers:
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
+      autotel:
+        specifier: workspace:*
+        version: link:../autotel
       autotel-db:
         specifier: workspace:*
         version: link:../autotel-db
+      autotel-mcp-instrumentation:
+        specifier: workspace:*
+        version: link:../autotel-mcp-instrumentation
       hono:
         specifier: ^4.13.13
         version: 4.13.13

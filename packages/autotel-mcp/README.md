@@ -361,32 +361,33 @@ everything.
 
 ### Flags and environment variables
 
-| Flag                   | Variable                  | Default                                       | Description                                     |
-| ---------------------- | ------------------------- | --------------------------------------------- | ----------------------------------------------- |
-| `-b, --backend`        | `AUTOTEL_BACKEND`         | `collector`                                   | Backend: `collector`, `jaeger`, …               |
-| `-t, --transport`      | `AUTOTEL_TRANSPORT`       | `stdio`                                       | MCP transport: `stdio` or `http`                |
-| `-p, --port`           | `AUTOTEL_PORT`            | `3000`                                        | MCP HTTP port                                   |
-| `--allowed-hosts`      | `AUTOTEL_ALLOWED_HOSTS`   | localhost only                                | Hostnames the HTTP endpoint answers for         |
-| `--allowed-origins`    | `AUTOTEL_ALLOWED_ORIGINS` | localhost only                                | Hostnames of browser origins allowed to call it |
-| `-H, --host`           | `AUTOTEL_HOST`            | `127.0.0.1`                                   | MCP HTTP bind address                           |
-| `--collector-port`     | `AUTOTEL_COLLECTOR_PORT`  | `4318`                                        | OTLP receiver port                              |
-| `--persist`            | `AUTOTEL_PERSIST`         | —                                             | libsql file path (omit for in-memory)           |
-| `--retention-ms`       | `AUTOTEL_RETENTION_MS`    | `3600000` (1h mem) / `86400000` (24h persist) | Data retention                                  |
-| `--max-traces`         | `AUTOTEL_MAX_TRACES`      | `10000`                                       | Max traces before eviction                      |
-| `--fixture`            | `AUTOTEL_FIXTURE_PATH`    | `./fixtures/telemetry.json`                   | Fixture backend data                            |
-| `--jaeger-url`         | `JAEGER_BASE_URL`         | `http://localhost:16686`                      | Jaeger API URL                                  |
-| `--devtools-url`       | `DEVTOOLS_BASE_URL`       | `http://localhost:4318`                       | autotel-devtools URL                            |
-| `--tempo-url`          | `TEMPO_BASE_URL`          | `http://localhost:3200`                       | Tempo URL                                       |
-| `--prometheus-url`     | `PROMETHEUS_BASE_URL`     | `http://localhost:9090`                       | Prometheus URL                                  |
-| `--loki-url`           | `LOKI_BASE_URL`           | `http://localhost:3100`                       | Loki URL                                        |
-| `--tempo-user`         | `TEMPO_USERNAME`          | —                                             | Grafana Cloud Tempo user id                     |
-| `--loki-user`          | `LOKI_USERNAME`           | —                                             | Grafana Cloud Loki user id                      |
-| `--prometheus-user`    | `PROMETHEUS_USERNAME`     | —                                             | Grafana Cloud Prometheus user id                |
-| `--grafana-url`        | `GRAFANA_URL`             | —                                             | Grafana fronting Tempo, for trace links         |
-| `--toolsets`           | `AUTOTEL_TOOLSETS`        | `all`                                         | Tool groups to register                         |
-| `--omit-tools`         | `AUTOTEL_OMIT_TOOLS`      | —                                             | Tool names to leave out                         |
-| `--datadog-site`       | `DD_SITE`                 | `datadoghq.com`                               | Datadog region                                  |
-| `--cloudflare-account` | `CLOUDFLARE_ACCOUNT_ID`   | —                                             | Cloudflare account id                           |
+| Flag                   | Variable                      | Default                                       | Description                                     |
+| ---------------------- | ----------------------------- | --------------------------------------------- | ----------------------------------------------- |
+| `-b, --backend`        | `AUTOTEL_BACKEND`             | `collector`                                   | Backend: `collector`, `jaeger`, …               |
+| `-t, --transport`      | `AUTOTEL_TRANSPORT`           | `stdio`                                       | MCP transport: `stdio` or `http`                |
+| `-p, --port`           | `AUTOTEL_PORT`                | `3000`                                        | MCP HTTP port                                   |
+| `--allowed-hosts`      | `AUTOTEL_ALLOWED_HOSTS`       | localhost only                                | Hostnames the HTTP endpoint answers for         |
+| `--allowed-origins`    | `AUTOTEL_ALLOWED_ORIGINS`     | localhost only                                | Hostnames of browser origins allowed to call it |
+| `-H, --host`           | `AUTOTEL_HOST`                | `127.0.0.1`                                   | MCP HTTP bind address                           |
+| `--collector-port`     | `AUTOTEL_COLLECTOR_PORT`      | `4318`                                        | OTLP receiver port                              |
+| `--persist`            | `AUTOTEL_PERSIST`             | —                                             | libsql file path (omit for in-memory)           |
+| `--retention-ms`       | `AUTOTEL_RETENTION_MS`        | `3600000` (1h mem) / `86400000` (24h persist) | Data retention                                  |
+| `--max-traces`         | `AUTOTEL_MAX_TRACES`          | `10000`                                       | Max traces before eviction                      |
+| `--self-trace`         | `AUTOTEL_SELF_TRACE_ENDPOINT` | —                                             | OTLP endpoint for traces of this server's calls |
+| `--fixture`            | `AUTOTEL_FIXTURE_PATH`        | `./fixtures/telemetry.json`                   | Fixture backend data                            |
+| `--jaeger-url`         | `JAEGER_BASE_URL`             | `http://localhost:16686`                      | Jaeger API URL                                  |
+| `--devtools-url`       | `DEVTOOLS_BASE_URL`           | `http://localhost:4318`                       | autotel-devtools URL                            |
+| `--tempo-url`          | `TEMPO_BASE_URL`              | `http://localhost:3200`                       | Tempo URL                                       |
+| `--prometheus-url`     | `PROMETHEUS_BASE_URL`         | `http://localhost:9090`                       | Prometheus URL                                  |
+| `--loki-url`           | `LOKI_BASE_URL`               | `http://localhost:3100`                       | Loki URL                                        |
+| `--tempo-user`         | `TEMPO_USERNAME`              | —                                             | Grafana Cloud Tempo user id                     |
+| `--loki-user`          | `LOKI_USERNAME`               | —                                             | Grafana Cloud Loki user id                      |
+| `--prometheus-user`    | `PROMETHEUS_USERNAME`         | —                                             | Grafana Cloud Prometheus user id                |
+| `--grafana-url`        | `GRAFANA_URL`                 | —                                             | Grafana fronting Tempo, for trace links         |
+| `--toolsets`           | `AUTOTEL_TOOLSETS`            | `all`                                         | Tool groups to register                         |
+| `--omit-tools`         | `AUTOTEL_OMIT_TOOLS`          | —                                             | Tool names to leave out                         |
+| `--datadog-site`       | `DD_SITE`                     | `datadoghq.com`                               | Datadog region                                  |
+| `--cloudflare-account` | `CLOUDFLARE_ACCOUNT_ID`       | —                                             | Cloudflare account id                           |
 
 Credentials have no flag form. `argv` is readable by any process that can list
 the process table, so `LOGFIRE_READ_TOKEN`, `DD_API_KEY`, `DD_APP_KEY`,
@@ -397,6 +398,20 @@ Passing one as a flag is an error that names the variable to set instead.
 An unrecognised flag is reported on stderr and ignored, not treated as an error:
 this binary read no `argv` at all until recently, and client configs in the wild
 carry flags it never defined.
+
+### Tracing autotel-mcp itself
+
+```bash
+npx autotel-mcp --self-trace http://localhost:4318
+```
+
+Each tool call this server answers becomes a span (`tools/call search_traces`)
+with its duration, failure category and result size, inside the caller's trace
+when the client sends `traceparent`. Arguments and results are not recorded.
+Point it at the built-in collector and `mcp_sessions` reports on autotel-mcp's
+own tools. It is off by default, and `OTEL_EXPORTER_OTLP_ENDPOINT` alone does not
+turn it on, because coding agents pass that variable to the servers they start.
+`OTEL_EXPORTER_OTLP_HEADERS` supplies auth headers.
 
 ### Issue automations
 
@@ -604,7 +619,7 @@ Every backend returns nested attributes as dotted keys (`nested.id: 1`) and arra
 - **get_llm_expensive_traces**: Top traces by token count
 - **get_llm_slow_traces**: Slowest LLM traces
 - **list_llm_tools**: Tool/function call usage by name
-- **mcp_sessions**: How agents use an MCP server instrumented with `autotel-mcp-instrumentation`: sessions in call order with each call's intent, user, client and model; an outcome per session (`completed`, `recovered`, `failed`, `paused`, `missing_tool`); the common tool paths with their completion rate; where failed sessions stop; and the capabilities agents asked for and did not find
+- **mcp_sessions**: How agents use an MCP server instrumented with `autotel-mcp-instrumentation`: sessions in call order with each call's intent, user, client and model; an outcome per session (`completed`, `recovered`, `failed`, `paused`, `running`, `missing_tool`); the common tool paths with their completion rate; where failed sessions stop; and the capabilities agents asked for and did not find. `tools` lists each tool's calls, error rate, failure categories, p50/p95/p99 and result size in characters, plus `repeatedCalls` (the same arguments again after a success) when the server captures arguments. A call that ran as a background task takes its outcome and duration from the `tasks/get` spans, and is `running` until one reports it finished. A cancelled task counts as a failure in the `cancelled` category
 
 </details>
 

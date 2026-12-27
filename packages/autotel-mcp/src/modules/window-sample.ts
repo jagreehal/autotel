@@ -91,7 +91,7 @@ export function queryWindow(query: {
 }
 
 export async function sampleSpans(
-  backend: TelemetryBackend,
+  backend: Pick<TelemetryBackend, 'searchSpans'>,
   query: SpanSearchQuery,
   options: { refine?: boolean } = {},
 ): Promise<{ items: SpanRecord[]; capped: boolean }> {

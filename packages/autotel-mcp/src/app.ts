@@ -55,6 +55,8 @@ export interface CreateAppOptions {
   env?: Env;
   /** Skips resolution entirely when you already have a config. */
   config?: AppConfig;
+  /** Wraps each server before its tools register, e.g. to instrument it. */
+  wrapServer?: (server: McpServer) => McpServer;
 }
 
 /**
@@ -81,7 +83,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<App> {
   let availability: RuntimeSignalAvailability | undefined;
 
   const createServer: McpServerFactory = () => {
-    const server = new McpServer(
+    const rawServer = new McpServer(
       { name: 'autotel-mcp', version: VERSION },
       {
         capabilities: {
@@ -96,6 +98,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<App> {
         },
       },
     );
+    const server = options.wrapServer?.(rawServer) ?? rawServer;
     registerTools(server, backend, availability, {
       toolsets: config.toolsets,
       omitTools: config.omitTools,

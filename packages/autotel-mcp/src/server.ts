@@ -13,6 +13,7 @@ import { helpText, parseCliArgs } from './cli-args';
 import { ConfigError, resolveConfig } from './config';
 import { VERSION } from './version';
 import { startIssueWatcher } from './issue-watcher';
+import { startSelfTrace, stopSelfTrace } from './self-trace';
 
 async function main() {
   const parsed = parseCliArgs(process.argv.slice(2));
@@ -35,7 +36,13 @@ async function main() {
     return;
   }
 
-  const app = await createApp({ config: resolveConfig(parsed) });
+  const config = resolveConfig(parsed);
+  const app = await createApp({
+    config,
+    wrapServer: config.selfTraceEndpoint
+      ? startSelfTrace(config.selfTraceEndpoint, config.transport)
+      : undefined,
+  });
   await app.start();
   startIssueWatcher(app.backend, process.env, app.config.persist);
 
@@ -143,6 +150,8 @@ async function main() {
 function installShutdown(app: App, closeTransport: () => Promise<void> | void) {
   const shutdown = async () => {
     await closeTransport();
+    // Before the backend stops: it may be the collector these spans go to.
+    if (app.config.selfTraceEndpoint) await stopSelfTrace();
     await app.stop();
     // oxlint-disable-next-line unicorn/no-process-exit -- Signal handler for the CLI entry: installing a SIGINT/SIGTERM listener replaces Node's default termination, so the process must exit explicitly once shutdown completes.
     process.exit(0);

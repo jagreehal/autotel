@@ -10,7 +10,12 @@ import {
   rankSlowTraces,
   listToolUsage,
 } from '../modules/llm-analytics';
-import { respondJSON, toTraceSearchQuery, READ_ONLY } from './shared';
+import {
+  respondError,
+  respondJSON,
+  toTraceSearchQuery,
+  READ_ONLY,
+} from './shared';
 
 type AnalyticsInput = {
   startTime?: string;
@@ -161,8 +166,8 @@ export function registerLlmAnalyticsTools(
       const traces = await collectTracesForAnalytics(backend, input);
       const stats = getModelStats(traces, input.modelName);
       if (!stats) {
-        return respondJSON({
-          error: `No traces found for model '${input.modelName}' in the specified time range`,
+        return respondError({
+          message: `No traces found for model '${input.modelName}' in the specified time range`,
         });
       }
       return respondJSON(stats);

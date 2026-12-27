@@ -147,7 +147,7 @@ export interface WhatChangedResult {
   unversioned: string[];
 }
 
-function groupBy(
+export function groupBy(
   spans: readonly SpanRecord[],
   keyOf: (span: SpanRecord) => string | undefined,
 ): Map<string, SpanRecord[]> {

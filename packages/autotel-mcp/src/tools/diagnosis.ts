@@ -6,7 +6,7 @@ import { findRootCause } from '../modules/correlator';
 import { findRepeatedQueries } from '../modules/repeated-queries';
 import { compactTrace } from '../modules/trace-payload';
 import { issueContext, loadIssues } from '../modules/issues';
-import { respondJSON, READ_ONLY } from './shared';
+import { respondError, respondJSON, READ_ONLY } from './shared';
 import { nonEmptyString } from '../lib/values';
 
 /**
@@ -90,7 +90,7 @@ export function registerDiagnosisTools(
     async ({ traceId }: { traceId: string }) => {
       const trace = await backend.getTrace(traceId);
       if (!trace) {
-        return respondJSON({ error: `Trace not found: ${traceId}` });
+        return respondError({ message: `Trace not found: ${traceId}` });
       }
       const result = findRootCause(trace);
       // The bottleneck span otherwise carries the whole service, host and
@@ -122,7 +122,7 @@ export function registerDiagnosisTools(
     async ({ traceId }: { traceId: string }) => {
       const trace = await backend.getTrace(traceId);
       if (!trace) {
-        return respondJSON({ error: `Trace not found: ${traceId}` });
+        return respondError({ message: `Trace not found: ${traceId}` });
       }
       return respondJSON(findRepeatedQueries(trace));
     },
@@ -303,8 +303,8 @@ export function registerDiagnosisTools(
       });
       const issue = issues.find((i) => i.fingerprint === fingerprint);
       if (!issue) {
-        return respondJSON({
-          error: `Issue not found in the last ${lookbackMinutes} minutes: ${fingerprint}`,
+        return respondError({
+          message: `Issue not found in the last ${lookbackMinutes} minutes: ${fingerprint}`,
         });
       }
       return respondJSON(await issueContext(backend, issue, contextSeconds));

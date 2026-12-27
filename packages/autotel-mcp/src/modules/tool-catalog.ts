@@ -130,7 +130,7 @@ export function buildToolCatalog(): ToolCatalogEntry[] {
     {
       name: 'mcp_sessions',
       description:
-        'Agent sessions on an instrumented MCP server: intents, outcomes, common tool paths and where sessions fail.',
+        'Agent sessions on an instrumented MCP server: intents, outcomes, common tool paths, where sessions fail, and per-tool latency, errors and result size.',
       intent: 'see how agents use your MCP server',
     },
     {

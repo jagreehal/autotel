@@ -600,6 +600,23 @@ AUTOTEL_OMIT_TOOLS=service_map npx autotel-mcp
 `AUTOTEL_OMIT_TOOLS` takes a comma-separated list of tool names to leave out of
 whichever toolsets you load.
 
+### Tool health and self-tracing
+
+`mcp_sessions` also reports on each tool of the MCP server you instrumented:
+calls, error rate, failure categories, p50/p95/p99 and how many characters it
+returns to the agent, slowest first. A call that ran as a background task takes
+its outcome and duration from the `tasks/get` spans. Until one reports the task
+finished, the session's outcome is `running`.
+
+autotel-mcp can trace its own tool calls the same way:
+
+```bash
+npx autotel-mcp --self-trace http://localhost:4318
+```
+
+Spans join the caller's trace and never carry arguments or results. This is off
+by default.
+
 ### Traces in the chat
 
 `get_trace` comes with an interactive waterfall. Clients that render MCP Apps

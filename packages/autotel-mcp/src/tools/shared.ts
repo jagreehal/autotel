@@ -36,6 +36,7 @@ export function respondError(params: {
   details?: Record<string, unknown>;
 }) {
   return {
+    isError: true,
     content: [
       {
         type: 'text' as const,
