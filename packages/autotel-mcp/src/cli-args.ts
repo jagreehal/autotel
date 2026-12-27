@@ -32,6 +32,7 @@ export const VALUE_FLAGS = new Map<string, string>([
   ['--persist', 'AUTOTEL_PERSIST'],
   ['--retention-ms', 'AUTOTEL_RETENTION_MS'],
   ['--max-traces', 'AUTOTEL_MAX_TRACES'],
+  ['--self-trace', 'AUTOTEL_SELF_TRACE_ENDPOINT'],
   ['--fixture', 'AUTOTEL_FIXTURE_PATH'],
   ['--jaeger-url', 'JAEGER_BASE_URL'],
   ['--devtools-url', 'DEVTOOLS_BASE_URL'],
@@ -162,6 +163,9 @@ Options:
                                                             [AUTOTEL_PERSIST]
       --retention-ms <n>     Data retention window     [AUTOTEL_RETENTION_MS]
       --max-traces <n>       Traces kept before eviction  [AUTOTEL_MAX_TRACES]
+      --self-trace <url>     OTLP endpoint for traces of this server's own tool
+                             calls, default off
+                                                [AUTOTEL_SELF_TRACE_ENDPOINT]
       --fixture <path>       Fixture backend data     [AUTOTEL_FIXTURE_PATH]
       --jaeger-url <url>     Jaeger API base URL          [JAEGER_BASE_URL]
       --devtools-url <url>   autotel-devtools base URL  [DEVTOOLS_BASE_URL]

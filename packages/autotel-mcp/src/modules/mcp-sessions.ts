@@ -1,8 +1,18 @@
 import type { SpanRecord, TagValue } from '../types';
+import { isRunningTask, settleTasks } from './mcp-tasks';
+import { groupBy, latencyStats, type LatencyStats } from './span-aggregate';
 
-/** How a session ended, read off its last tool call. */
-export type SessionOutcome =
-  'completed' | 'recovered' | 'failed' | 'paused' | 'missing_tool';
+export const SESSION_OUTCOMES = [
+  'completed',
+  'recovered',
+  'failed',
+  'paused',
+  'running',
+  'missing_tool',
+] as const;
+
+/** How a session ended, read off its last tool call and its open tasks. */
+export type SessionOutcome = (typeof SESSION_OUTCOMES)[number];
 
 export interface SessionCall {
   tool: string;
@@ -14,6 +24,8 @@ export interface SessionCall {
   failureCategory?: string;
   /** The call asked the user for input and will be retried. */
   paused?: true;
+  /** The call started a background task with no outcome seen yet. */
+  running?: true;
   /** What the agent looked for, on a `get_more_tools` report. */
   missingTool?: string;
 }
@@ -42,7 +54,23 @@ export interface SessionPattern {
   exampleSessionIds: string[];
 }
 
+/** One tool's health across every call counted. */
+export interface McpToolStats extends LatencyStats {
+  tool: string;
+  /** Failed calls by `mcp.failure.category`. */
+  failures: Record<string, number>;
+  /** Characters returned to the agent: what the tool costs its context. */
+  resultChars?: { total: number; avg: number; max: number };
+  /**
+   * Calls repeating the arguments of one that already succeeded in the same
+   * session. Absent when no call recorded both arguments and a session.
+   */
+  repeatedCalls?: number;
+}
+
 export interface McpSessionReport {
+  /** Slowest p95 first. */
+  tools: McpToolStats[];
   sessions: McpSession[];
   patterns: SessionPattern[];
   outcomes: OutcomeCounts;
@@ -83,6 +111,68 @@ function toolCalls(spans: SpanRecord[]): SpanRecord[] {
   );
 }
 
+function repeatedCalls(calls: SpanRecord[]): number | undefined {
+  // Earliest finish of a success: overlapping calls do not repeat each other.
+  const succeededAt = new Map<string, number>();
+  let comparable = false;
+  let repeats = 0;
+  for (const span of calls) {
+    const session = sessionOf(span);
+    const args = text(span.tags['gen_ai.tool.call.arguments']);
+    if (session === undefined || args === undefined) continue;
+    comparable = true;
+    const key = JSON.stringify([session, args]);
+    const doneAt = succeededAt.get(key) ?? Infinity;
+    if (span.startTimeUnixMs >= doneAt) repeats++;
+    // A failure, a pause or a running task returned no result to repeat.
+    if (
+      !span.hasError &&
+      span.tags['mcp.input_required'] !== true &&
+      !isRunningTask(span)
+    )
+      succeededAt.set(
+        key,
+        Math.min(doneAt, span.startTimeUnixMs + span.durationMs),
+      );
+  }
+  return comparable ? repeats : undefined;
+}
+
+function toolStats(calls: SpanRecord[]): McpToolStats[] {
+  const byTool = groupBy(
+    calls.toSorted((a, b) => a.startTimeUnixMs - b.startTimeUnixMs),
+    (span) => String(span.tags['gen_ai.tool.name']),
+  );
+  return Array.from(byTool, ([tool, group]) => {
+    const failures = new Map<string, number>();
+    for (const span of group) {
+      if (!span.hasError) continue;
+      const category = text(span.tags['mcp.failure.category']) ?? 'unknown';
+      failures.set(category, (failures.get(category) ?? 0) + 1);
+    }
+    const stats: McpToolStats = {
+      tool,
+      ...latencyStats(group),
+      failures: Object.fromEntries(failures),
+    };
+    const sizes = group
+      .map((span) => text(span.tags['mcp.tool.result.size']))
+      .filter((size) => size !== undefined)
+      .map(Number);
+    if (sizes.length > 0) {
+      const total = sizes.reduce((sum, size) => sum + size, 0);
+      stats.resultChars = {
+        total,
+        avg: Math.round(total / sizes.length),
+        max: Math.max(...sizes),
+      };
+    }
+    const repeats = repeatedCalls(group);
+    if (repeats !== undefined) stats.repeatedCalls = repeats;
+    return stats;
+  }).toSorted((a, b) => b.p95Ms - a.p95Ms);
+}
+
 /** The call that finished last; calls can overlap, so not always the last to start. */
 function lastFinished(calls: SessionCall[]): SessionCall {
   return calls.reduce((last, call) =>
@@ -98,6 +188,7 @@ function outcomeOf(calls: SessionCall[]): SessionOutcome {
   if (calls.some((call) => call.tool === MISSING_TOOL)) return 'missing_tool';
   if (!last.ok) return 'failed';
   if (last.paused) return 'paused';
+  if (calls.some((call) => call.running)) return 'running';
   return calls.some((call) => !call.ok) ? 'recovered' : 'completed';
 }
 
@@ -110,6 +201,7 @@ export interface OutcomeCounts {
   recovered: number;
   failed: number;
   paused: number;
+  running: number;
   missing_tool: number;
 }
 
@@ -119,6 +211,7 @@ function countOutcomes(sessions: McpSession[]): OutcomeCounts {
     recovered: 0,
     failed: 0,
     paused: 0,
+    running: 0,
     missing_tool: 0,
   };
   for (const session of sessions) counts[session.outcome]++;
@@ -128,23 +221,17 @@ function countOutcomes(sessions: McpSession[]): OutcomeCounts {
 /**
  * Rebuild agent sessions from MCP tool-call spans (autotel-mcp-instrumentation
  * with `sessionHandles` or a transport session, and `captureIntent` for the
- * why), then group sessions that took the same path through the tools.
+ * why), then group sessions that took the same path through the tools. Pass
+ * their `tasks/get` spans too, for the outcome of calls that ran as tasks.
+ * `tools` covers calls without a session too, unless `keep` selects sessions.
  */
 export function analyzeMcpSessions(
   spans: SpanRecord[],
-  keep: (session: McpSession) => boolean = () => true,
+  keep?: (session: McpSession) => boolean,
 ): McpSessionReport {
-  const calls = toolCalls(spans);
-  const bySession = new Map<string, SpanRecord[]>();
-  let unsessionedCalls = 0;
-  for (const span of calls) {
-    const id = sessionOf(span);
-    if (id === undefined) unsessionedCalls++;
-    else if (bySession.has(id)) bySession.get(id)!.push(span);
-    else bySession.set(id, [span]);
-  }
+  const calls = settleTasks(toolCalls(spans), spans);
 
-  const sessions = [...bySession]
+  const sessions = [...groupBy(calls, sessionOf)]
     .map(([id, group]): McpSession => {
       const ordered = group.toSorted(
         (a, b) => a.startTimeUnixMs - b.startTimeUnixMs,
@@ -162,6 +249,7 @@ export function analyzeMcpSessions(
         const category = text(span.tags['mcp.failure.category']);
         if (category) call.failureCategory = category;
         if (span.tags['mcp.input_required'] === true) call.paused = true;
+        if (isRunningTask(span)) call.running = true;
         const missingTool = text(span.tags['mcp.missing_tool.description']);
         if (missingTool) call.missingTool = missingTool;
         return call;
@@ -190,7 +278,7 @@ export function analyzeMcpSessions(
       if (agentModel) session.agentModel = agentModel;
       return session;
     })
-    .filter(keep);
+    .filter((session) => keep?.(session) ?? true);
   sessions.sort((a, b) => b.endTimeUnixMs - a.endTimeUnixMs);
 
   const byPath = new Map<string, McpSession[]>();
@@ -241,7 +329,11 @@ export function analyzeMcpSessions(
       missing.set(missingTool, (missing.get(missingTool) ?? 0) + 1);
   }
 
+  const kept = new Set(sessions.map((session) => session.id));
   return {
+    tools: toolStats(
+      keep ? calls.filter((span) => kept.has(sessionOf(span) ?? '')) : calls,
+    ),
     sessions,
     patterns,
     outcomes: countOutcomes(sessions),
@@ -254,6 +346,7 @@ export function analyzeMcpSessions(
         reports,
       }))
       .toSorted((a, b) => b.reports - a.reports),
-    unsessionedCalls,
+    unsessionedCalls: calls.filter((span) => sessionOf(span) === undefined)
+      .length,
   };
 }

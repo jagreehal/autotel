@@ -4,20 +4,13 @@ import type { TelemetryBackend } from '../backends/telemetry';
 import { READ_ONLY, respondSafe } from './shared';
 import {
   analyzeMcpSessions,
+  SESSION_OUTCOMES,
   type SessionOutcome,
   type McpSessionReport,
 } from '../modules/mcp-sessions';
 import type { SpanSearchQuery } from '../types';
+import { sampleToolCalls } from '../modules/mcp-tasks';
 import { resolveTimeRange } from '../modules/time-range';
-import { sampleSpans } from '../modules/window-sample';
-
-const OUTCOMES = [
-  'completed',
-  'recovered',
-  'failed',
-  'paused',
-  'missing_tool',
-] as const satisfies readonly SessionOutcome[];
 
 interface McpSessionAnswer extends McpSessionReport {
   sampledSpans: number;
@@ -37,13 +30,13 @@ export function registerMcpSessionTools(
     'mcp_sessions',
     {
       description:
-        'How agents use an MCP server, rebuilt from its tool-call spans (autotel-mcp-instrumentation). Each session lists its calls in order with the agent-stated intent (mcp.tool.call.intent), the user, client and model, and an outcome read off how it ended: completed, recovered (errors, then success), failed (ended on an error), paused (waiting on user input) or missing_tool (the agent reported a capability the server lacks). patterns groups sessions that took the same path through the tools, with completion rate and example intents; endedOn shows where failed sessions stopped; missingTools lists what agents looked for. Sessions come from gen_ai.conversation.id (sessionHandles) or mcp.session.id; intents need captureIntent. Outcomes are inferred, so a session still running when the window ends reads as its latest call.',
+        "How agents use an MCP server and how its tools perform, rebuilt from its tool-call spans (autotel-mcp-instrumentation). tools gives each tool's calls, error rate, failure categories, p50/p95/p99 and result size in characters (context cost), slowest p95 first (a call that ran as a background task counts until the agent saw its outcome), with repeatedCalls (same arguments again after a success) when arguments are captured. Each session lists its calls in order with the agent-stated intent (mcp.tool.call.intent), the user, client and model, and an outcome read off how it ended: completed, recovered (errors, then success), failed (ended on an error), paused (waiting on user input), running (a background task whose outcome no tasks/get span reports yet) or missing_tool (the agent reported a capability the server lacks). patterns groups sessions that took the same path through the tools, with completion rate and example intents; endedOn shows where failed sessions stopped; missingTools lists what agents looked for. Sessions come from gen_ai.conversation.id (sessionHandles) or mcp.session.id; intents need captureIntent. Outcomes are inferred, so a session still running when the window ends reads as its latest call.",
       annotations: READ_ONLY,
       inputSchema: z.object({
         serviceName: z.string().min(1).optional(),
         session: z.string().min(1).optional(),
         userId: z.string().min(1).optional(),
-        outcome: z.enum(OUTCOMES).optional(),
+        outcome: z.enum(SESSION_OUTCOMES).optional(),
         lookbackMinutes: z.coerce
           .number()
           .int()
@@ -72,21 +65,26 @@ export function registerMcpSessionTools(
           lookbackMinutes: input.lookbackMinutes,
           defaultLookbackMinutes: 24 * 60,
         });
-        const query: SpanSearchQuery = {
-          ...range,
-          tags: { 'mcp.method.name': 'tools/call' },
-        };
+        const query: SpanSearchQuery = { ...range };
         if (input.serviceName) query.service = input.serviceName;
-        const sample = await sampleSpans(backend, query);
+        const { calls, polls, capped } = await sampleToolCalls(backend, query);
+        const selectsSessions =
+          input.session !== undefined ||
+          input.userId !== undefined ||
+          input.outcome !== undefined;
         const report = analyzeMcpSessions(
-          sample.items,
-          (session) =>
-            (input.session === undefined || session.id === input.session) &&
-            (input.userId === undefined || session.userId === input.userId) &&
-            (input.outcome === undefined || session.outcome === input.outcome),
+          [...calls, ...polls],
+          selectsSessions
+            ? (session) =>
+                (input.session === undefined || session.id === input.session) &&
+                (input.userId === undefined ||
+                  session.userId === input.userId) &&
+                (input.outcome === undefined ||
+                  session.outcome === input.outcome)
+            : undefined,
         );
         const hints = [
-          ...(sample.capped
+          ...(capped
             ? [
                 'Computed from a sample that hit its cap, so some calls are missing and long sessions may be cut short. Narrow the window or filter by serviceName.',
               ]
@@ -98,9 +96,10 @@ export function registerMcpSessionTools(
             : []),
         ];
         const answer: McpSessionAnswer = {
-          sampledSpans: sample.items.length,
+          sampledSpans: calls.length,
           totalSessions: report.sessions.length,
           outcomes: report.outcomes,
+          tools: report.tools.slice(0, input.limit),
           patterns: report.patterns.slice(0, input.limit),
           endedOn: report.endedOn.slice(0, input.limit),
           missingTools: report.missingTools.slice(0, input.limit),

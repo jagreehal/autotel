@@ -500,7 +500,7 @@ instrumentMcpServer(server, {
 - A schema that accepts any argument name (`additionalProperties: true` or a schema, `patternProperties`, a Zod `catchall`) gets nothing injected: the name could be the tool's own data, and stripping it would take it from the handler.
 - Works per request: a 2026-07-28 server built inside `createMcpHandler` rebuilds what its listing advertised before the first call.
 - `captureIntent` records model-written free text. Pass it through `redact` (below) or your attribute redactor.
-- [`autotel-mcp`](../autotel-mcp/README.md)'s `mcp_sessions` tool reads these spans back as sessions: each call's intent in order, how each session ended, the tool paths agents take most often with their completion rate, and the capabilities agents asked for and did not find.
+- [`autotel-mcp`](../autotel-mcp/README.md)'s `mcp_sessions` tool reads these spans back as sessions: each call's intent in order, how each session ended, the tool paths agents take most often with their completion rate, and the capabilities agents asked for and did not find. It also gives each tool's error rate, latency percentiles and result size.
 - A low-level `Server` whose tool schemas depend on the caller: pass `resolveOriginalTool: (name, request, ctx) => tool`, returning the tool as defined for this caller, so only what was injected into _their_ schema is stripped. Without it the last listing decides.
 
 ### Client identity on stateless HTTP

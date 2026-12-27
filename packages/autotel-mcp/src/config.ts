@@ -118,6 +118,9 @@ const configSchema = z.object({
   persist: z.string().optional(),
   retentionMs: z.coerce.number().optional(),
   maxTraces: z.coerce.number().default(10_000),
+  // Its own setting, not OTEL_EXPORTER_OTLP_ENDPOINT: a coding agent that
+  // exports its telemetry passes that variable to every server it starts.
+  selfTraceEndpoint: z.url().optional(),
   jaegerBaseUrl: z.string().default('http://localhost:16686'),
   devtoolsBaseUrl: z.string().default('http://localhost:4318'),
   tempoBaseUrl: z.string().default('http://localhost:3200'),
@@ -137,7 +140,7 @@ const configSchema = z.object({
     .transform((value) => commaList(value))
     .superRefine((entries, ctx) => {
       for (const entry of entries) {
-        if (entry === 'all' || (TOOLSETS as readonly string[]).includes(entry))
+        if (entry === 'all' || TOOLSETS.some((toolset) => toolset === entry))
           continue;
         ctx.addIssue({
           code: 'custom',
@@ -218,6 +221,7 @@ export function resolveConfig(
     persist: read('AUTOTEL_PERSIST'),
     retentionMs: read('AUTOTEL_RETENTION_MS'),
     maxTraces: read('AUTOTEL_MAX_TRACES'),
+    selfTraceEndpoint: read('AUTOTEL_SELF_TRACE_ENDPOINT') || undefined,
     jaegerBaseUrl: read('JAEGER_BASE_URL'),
     devtoolsBaseUrl: read('DEVTOOLS_BASE_URL'),
     tempoBaseUrl: read('TEMPO_BASE_URL'),
