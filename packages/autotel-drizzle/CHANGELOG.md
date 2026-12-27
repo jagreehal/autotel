@@ -1,5 +1,11 @@
 # autotel-drizzle
 
+## 1.0.23
+
+### Patch Changes
+
+- 018732b: With `explain` on, Postgres plans each statement with the values you ran it with. This covers `sql.placeholder()` values passed to `execute()` and direct `query(text, values)` calls. `db.plan.blocks` reports the whole plan's buffer total, as Postgres counts it.
+
 ## 1.0.22
 
 ### Patch Changes
