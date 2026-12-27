@@ -1,7 +1,7 @@
 ---
 name: autotel-audit
 description: >
-  Use this skill when writing compliance audit trails or security events that must survive tail-sampling — withAudit() for actor/resource/action logging, forceKeepAuditEvent() to bypass tail-drop, securityEvent()/withSecurity() for OWASP-aligned security.* events, createSecuritySignalProcessor() for zero-code signals from HTTP spans, or hashIdentifier() to correlate PII without logging it.
+  Use this skill when writing compliance audit trails or security events that must survive tail-sampling — withAudit() for actor/resource/action logging, forceKeepAuditEvent() to bypass tail-drop, securityEvent()/withSecurity() for OWASP-aligned security.* events, createSecuritySignalProcessor() for zero-code signals from HTTP spans, startRuntimeInventory() to report loaded packages, createDecoyCredential() to plant a decoy, or hashIdentifier() to correlate PII without logging it.
 ---
 
 # autotel-audit
@@ -69,13 +69,48 @@ Security events force-keep by default, carry a credential-key guard, and bump a 
 ### Zero-code security signals from HTTP spans
 
 ```ts
+import { init } from 'autotel';
 import { createSecuritySignalProcessor } from 'autotel-audit';
 
-const processor = createSecuritySignalProcessor();
-// register with your TracerProvider
+init({
+  service: 'api',
+  spanEnrichers: [
+    createSecuritySignalProcessor({
+      decoyPaths: ['/backup.zip'], // critical event on any request
+      outbound: { known: ['api.stripe.com'] }, // reports other hosts
+      automation: true, // reports clients faster than a person
+    }),
+  ],
+});
 ```
 
+Use `spanEnrichers`, not `spanProcessors`: the latter replaces autotel's own pipeline, exporter included.
+
 It flags suspicious paths, meters denied responses, and detects per-client auth-failure bursts from the HTTP spans already flowing.
+
+### Report loaded packages
+
+```ts
+import { init } from 'autotel';
+import { startRuntimeInventory } from 'autotel-audit';
+
+init({ service: 'api' });
+startRuntimeInventory(); // before the application is imported
+```
+
+`autotel security exposure --affected 'lodash@<4.17.21'` then shows which services load that version and which requests reach them. A finding means loaded and receiving requests, not exploitable. Bundled apps must pass `bundledPackages`.
+
+### Plant a decoy credential
+
+```ts
+import { createDecoyCredential } from 'autotel-audit';
+
+const decoy = createDecoyCredential({
+  name: 'legacy-admin-key',
+  value: process.env.DECOY_ADMIN_KEY!,
+});
+const isDecoy = decoy.matches('presented-key'); // reject it like any wrong key
+```
 
 ### Correlate PII safely
 

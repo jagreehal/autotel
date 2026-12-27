@@ -1,5 +1,5 @@
 /**
- * ESM instrumentation registration for Node.js 18.19+
+ * ESM instrumentation registration for Node.js
  *
  * This module registers the OpenTelemetry ESM loader hook using the modern
  * node:module register() API. This eliminates the need for NODE_OPTIONS or
@@ -25,7 +25,7 @@
  *
  * No NODE_OPTIONS or --experimental-loader needed!
  *
- * @requires Node.js 18.19.0 or later
+ * @requires Node.js 24 or later
  * @see https://github.com/open-telemetry/opentelemetry-js/blob/main/doc/esm-support.md
  * @see https://nodejs.org/api/module.html#moduleregisterspecifier-parenturl-options
  */
@@ -62,4 +62,4 @@ nodeModule.register(
 );
 // Read by init() to skip its "no ESM hook" warning. Symbol.for, not an import,
 // so this file stays standalone.
-(globalThis as Record<symbol, unknown>)[Symbol.for('autotel.register')] = true;
+Object.assign(globalThis, { [Symbol.for('autotel.register')]: true });

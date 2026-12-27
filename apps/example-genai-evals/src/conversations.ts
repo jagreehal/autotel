@@ -34,7 +34,7 @@ export const CONVERSATIONS: Answer[] = [
   },
   {
     question: 'Does the SDK support Node 18?',
-    text: 'Node 22 and later. Node 18 reached end of life and is no longer tested.',
+    text: 'Node 24 and later. Node 18 reached end of life and is no longer tested.',
     retrieved: ['doc-runtime'],
     cited: ['doc-runtime'],
   },

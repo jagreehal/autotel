@@ -28,15 +28,18 @@ redaction-safe, sampling-exempt security telemetry plus alertable metrics.
 
 ## The pieces
 
-| Piece                                 | Package                        | What it gives you                                                                                                     |
-| ------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `securityEvent()` / `withSecurity()`  | `autotel-audit`                | Typed events, stable `security.*` schema, force-keep through tail sampling, credential-key guard, auto counter        |
-| `createSecuritySignalProcessor()`     | `autotel-audit`                | Zero-code signals from HTTP/LLM spans: probe detection, denied-response metrics, auth-failure bursts, token anomalies |
-| `startSecurityHeartbeat()`            | `autotel-audit`                | `autotel.security.heartbeat` counter; alert on the _absence_ of telemetry                                             |
-| `hashIdentifier()`                    | `autotel-audit`                | Correlate emails/IPs across events without logging raw PII                                                            |
-| `SecuritySubscriber`                  | `autotel-subscribers/security` | Forward `security.*` events to webhook/SIEM/pager, severity-gated                                                     |
-| `autotel security summary` / `events` | `autotel-cli`                  | Incident triage from the terminal, JSON envelope output                                                               |
-| Security lens                         | `autotel-devtools`             | Live **Security** tab surfacing `security.*` spans during local development                                           |
+| Piece                                                        | Package                        | What it gives you                                                                                                     |
+| ------------------------------------------------------------ | ------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `securityEvent()` / `withSecurity()`                         | `autotel-audit`                | Typed events, stable `security.*` schema, force-keep through tail sampling, credential-key guard, auto counter        |
+| `createSecuritySignalProcessor()`                            | `autotel-audit`                | Zero-code signals from HTTP/LLM spans: probe detection, denied-response metrics, auth-failure bursts, token anomalies |
+| `startSecurityHeartbeat()`                                   | `autotel-audit`                | `autotel.security.heartbeat` counter; alert on the _absence_ of telemetry                                             |
+| `hashIdentifier()`                                           | `autotel-audit`                | Correlate emails/IPs across events without logging raw PII                                                            |
+| `SecuritySubscriber`                                         | `autotel-subscribers/security` | Forward `security.*` events to webhook/SIEM/pager, severity-gated                                                     |
+| `startRuntimeInventory()`                                    | `autotel-audit`                | Reports loaded package versions for `autotel security exposure`                                                       |
+| `createDecoyCredential()`                                    | `autotel-audit`                | A planted credential that records a critical event when presented                                                     |
+| `autotel security summary` / `events`                        | `autotel-cli`                  | Incident triage from the terminal, JSON envelope output                                                               |
+| `autotel security exposure` / `investigate` / `destinations` | `autotel-cli`                  | Vulnerable packages in use, one incident as a timeline, hosts called for the first time                               |
+| Security lens                                                | `autotel-devtools`             | Live **Security** tab surfacing `security.*` spans during local development                                           |
 
 ## Setup (one-time)
 
@@ -49,7 +52,7 @@ import {
 
 init({
   service: 'api',
-  spanProcessors: [createSecuritySignalProcessor()],
+  spanEnrichers: [createSecuritySignalProcessor()],
 });
 
 startSecurityHeartbeat();
@@ -84,6 +87,47 @@ Span attributes: `security.event`, `security.category`, `security.outcome`,
 `security.severity`, `security.actor_id`, `security.tenant_id`,
 `security.reason`, `security.suspicious_request`, `security.signal`,
 `autotel.security=true` (plus force-keep markers).
+
+## Decoys, new hosts and automated clients
+
+Three more signals, each off until you ask for it:
+
+```typescript
+createSecuritySignalProcessor({
+  // Paths nobody should ask for. A request to one records a critical event.
+  decoyPaths: ['/backup.zip', '/admin-old'],
+  // Hosts this process has not called before.
+  outbound: { known: ['api.stripe.com', '*.internal.example'] },
+  // Clients that act faster than a person.
+  automation: true,
+});
+```
+
+| Option       | Records                                | Good to know                                                                                                     |
+| ------------ | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `decoyPaths` | `decoy.touched`, critical              | No route handler is needed. The match ignores case, the query string and a trailing slash.                       |
+| `outbound`   | `egress.destination.new`, warning      | `true` learns for ten minutes after start-up. With `known`, every other host is reported from the first call.    |
+| `automation` | `client.automation.suspected`, warning | Reports quick switches to another target after failures, and an MCP tool call within 500 ms of reading the list. |
+
+`automation` needs the real client address on the span. Behind a proxy that
+hides it, every client looks like one.
+
+To plant a credential, check what clients send against it and reject a match as
+you would any wrong credential:
+
+```typescript
+import { createDecoyCredential } from 'autotel-audit';
+
+const decoy = createDecoyCredential({
+  name: 'legacy-admin-key',
+  value: process.env.DECOY_ADMIN_KEY!,
+});
+
+if (decoy.matches(apiKey)) return unauthorized();
+```
+
+Agents get a decoy tool from `createHoneyTokenTool()` in
+`autotel-genai/agent`. Its default answer reads like an ordinary empty result.
 
 ## Detection rules (starter pack)
 
@@ -185,6 +229,13 @@ autotel security summary --lookback-minutes 60
 # Drill into critical events
 autotel security events --severity critical --lookback-minutes 240
 
+# One trace, or everything one client sent
+autotel security investigate <traceId>
+autotel security investigate --client 203.0.113.7
+
+# Hosts called in the last hour and not in the week before
+autotel security destinations
+
 # Pivot to a full trace from a sampleTraceId
 autotel trace summary <traceId>
 ```
@@ -193,6 +244,66 @@ autotel trace summary <traceId>
 names, probe signals by pattern, denied responses by status with top
 clients, and sample trace IDs for pivoting. Output is one JSON document on
 stdout.
+
+`security investigate` keeps three lists apart. `confirmed` is what the
+telemetry states. `inferred` is what those facts suggest, each with its reason
+and the spans behind it. `notVisible` is what this telemetry cannot answer, such
+as a caller that is not traced. When a query stopped at `--limit`, `truncated` is
+`true` and the count is a minimum.
+
+## Find vulnerable packages that are running
+
+A scanner lists what is installed. `startRuntimeInventory()` reports what each
+process has loaded, and `autotel security exposure` matches that with known
+vulnerabilities and shows which requests reach the service.
+
+Start it in a file loaded before the application, with
+`node --import ./instrumentation.mjs app.mjs`:
+
+```typescript
+import { init } from 'autotel';
+import { startRuntimeInventory } from 'autotel-audit';
+
+init({ service: 'api', version: process.env.APP_VERSION });
+startRuntimeInventory();
+```
+
+```bash
+# One package, for example on the day a vulnerability is announced
+autotel security exposure --affected 'lodash@<4.17.21'
+
+# OSV records from a file, with nothing sent anywhere
+autotel security exposure --advisories osv.json
+
+# Look everything up at api.osv.dev, which receives your package names and versions
+autotel security exposure --osv
+```
+
+| Status        | Meaning                                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------- |
+| `exposed`     | Loaded now, and requests reached the service. `entryPoints` lists them.                         |
+| `running`     | Loaded now, with no request seen.                                                               |
+| `unconfirmed` | Loaded earlier. The service has gone quiet or its reports are incomplete, so check it yourself. |
+| `cleared`     | Every instance still reporting has a complete list without that version.                        |
+
+`exposedForMs` runs from the first report or the publication date, whichever is
+later. `meanTimeToClearMs` averages it over cleared findings.
+
+- `exposed` says the package is loaded in a service that takes requests. It does
+  not say the vulnerable code can be reached or exploited.
+- Entry points come from up to 100 traces per service. A request counts from an
+  instance's first report of the package to its last, so one served just before
+  the instance stopped can be missing.
+- The inventory sends package names and versions, private ones included, to your
+  telemetry backend.
+- A bundler inlines packages, so they no longer load by name. Pass the list from
+  your build as `bundledPackages`.
+- A package counts once its code loads. `require.resolve()` or reading its
+  `package.json` does not count.
+- A runtime without `module.registerHooks()` lists only CommonJS packages, and
+  `servicesMissingEsModules` names the service.
+- In a short-lived process such as a Lambda, call `report()` on the returned
+  inventory before the process ends.
 
 ## Detections nobody answered
 

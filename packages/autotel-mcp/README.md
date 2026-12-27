@@ -11,7 +11,7 @@ An MCP server that gives AI agents the ability to investigate OpenTelemetry trac
 
 ### Requirements
 
-- Node.js 22.15 or newer
+- Node.js 24 or newer
 - An MCP client: Claude Code, Claude Desktop, VS Code, Cursor, Windsurf, Goose, or any other MCP client
 
 ## Getting started

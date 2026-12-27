@@ -21,24 +21,23 @@ export const SECURITY_SEVERITIES: readonly SecuritySeverity[] = [
 ];
 
 /** Numeric rank per severity for threshold comparisons. */
-export const SECURITY_SEVERITY_RANK: Record<SecuritySeverity, number> = {
+export const SECURITY_SEVERITY_RANK = {
   info: 0,
   warning: 1,
   error: 2,
   critical: 3,
-};
+} as const satisfies Record<SecuritySeverity, number>;
 
 /**
  * Parse an untrusted value (span attribute, event payload field) into a
  * severity, falling back when it is missing or malformed.
  */
 export function parseSecuritySeverity(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- this is the parser for a value off a span or an event.
   value: unknown,
   fallback: SecuritySeverity = 'info',
 ): SecuritySeverity {
-  return typeof value === 'string' && value in SECURITY_SEVERITY_RANK
-    ? (value as SecuritySeverity)
-    : fallback;
+  return SECURITY_SEVERITIES.find((known) => known === value) ?? fallback;
 }
 
 /** `true` when `severity` meets or exceeds `min`. */
@@ -83,6 +82,24 @@ export const SECURITY_ATTR = {
   suspiciousRequest: 'security.suspicious_request',
   /** Pattern name that flagged a suspicious request, e.g. `path_traversal`. */
   signal: 'security.signal',
+} as const;
+
+/**
+ * Span attributes of one runtime inventory report. A report is split over
+ * `chunks` spans, because some backends cut an attribute at 2 KB.
+ */
+export const SECURITY_INVENTORY_ATTR = {
+  /** `name version` entries, comma separated. */
+  packages: 'security.inventory.packages',
+  packageCount: 'security.inventory.package_count',
+  reportId: 'security.inventory.report_id',
+  chunk: 'security.inventory.chunk',
+  chunks: 'security.inventory.chunks',
+  /** One per process, so a restart reads as a new instance. */
+  instanceId: 'security.inventory.instance_id',
+  intervalMs: 'security.inventory.interval_ms',
+  /** What the inventory could see: `modules`, or `commonjs` without module hooks. */
+  coverage: 'security.inventory.coverage',
 } as const;
 
 /** Metric names emitted by the security instrumentation. */

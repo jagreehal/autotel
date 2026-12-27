@@ -674,6 +674,19 @@ const INVESTIGATE_COMMANDS: CommandSpec[] = [
     'security mcp',
     'MCP protocol-boundary security: injection verdicts, output-budget breaches, untrusted-content tool calls',
   ),
+  investigateCmd(
+    'security exposure',
+    'Known vulnerabilities in loaded packages, the requests that reach them, and how long they have run',
+  ),
+  investigateCmd(
+    'security destinations',
+    'Hosts called in the window and not before it',
+  ),
+  investigateCmd(
+    'security investigate',
+    'One trace or client as a timeline: confirmed, inferred, not visible',
+    { args: [{ ...traceIdArg[0]!, required: false }] },
+  ),
 
   investigateCmd('semconv', 'Semantic conventions lookup (parent)', {
     static: true,

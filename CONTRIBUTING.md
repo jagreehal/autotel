@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Autotel! This guide will help you
 
 ### Prerequisites
 
-- Node.js 22+
+- Node.js 24+
 - pnpm 8+
 - Git
 

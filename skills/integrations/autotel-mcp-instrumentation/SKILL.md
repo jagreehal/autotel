@@ -219,7 +219,7 @@ this for detection.
 
 On by default (no config): annotation hints → `mcp.tool.*` attrs
 (`read_only`, `destructive`, `idempotent`, `open_world`, `untrusted_content`);
-payload sizes → `mcp.tool.{arguments,result}.size`.
+payload sizes → `mcp.tool.{arguments,result}.size`; time from `tools/list` to the first call → `mcp.tool.since_list_ms`.
 
 Opt-in:
 

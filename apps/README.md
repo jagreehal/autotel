@@ -4,7 +4,7 @@ Simple working examples demonstrating autotel functionality.
 
 ## Prerequisites
 
-1. Node.js 22+ installed
+1. Node.js 24+ installed
 2. Grafana Cloud account (or local OTLP collector)
 3. Environment variables configured
 

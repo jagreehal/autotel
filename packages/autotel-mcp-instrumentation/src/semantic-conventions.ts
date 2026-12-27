@@ -57,6 +57,12 @@ export const MCP_SEMCONV = {
   TOOL_IDEMPOTENT: 'mcp.tool.idempotent', // idempotentHint
   TOOL_OPEN_WORLD: 'mcp.tool.open_world', // openWorldHint
   TOOL_UNTRUSTED_CONTENT: 'mcp.tool.untrusted_content', // untrustedContentHint
+  /**
+   * On the first call after a `tools/list` in the same session: how long the
+   * client took to pick a tool. A few hundred milliseconds is quicker than a
+   * model reads a list, so the client knew what it wanted.
+   */
+  TOOL_SINCE_LIST_MS: 'mcp.tool.since_list_ms',
 
   // Multi-round-trip (MCP 2026-07-28): the call returned `input_required`
   // instead of a result — it paused for elicitation/sampling and will be

@@ -242,6 +242,11 @@ export class TailSamplingSpanProcessor implements SpanProcessor {
     trace.running.set(span.spanContext().spanId, span);
   }
 
+  /** Forwarded, so a wrapped processor can write to the span as it ends. */
+  onEnding(span: Span): void {
+    this.wrappedProcessor.onEnding?.(span);
+  }
+
   onEnd(span: ReadableSpan): void {
     const { spanId, traceId } = span.spanContext();
     // A span started before buffering was never keyed; group it by trace id.

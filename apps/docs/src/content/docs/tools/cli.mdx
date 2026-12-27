@@ -107,6 +107,11 @@ npx autotel correlate trace <traceId>
 npx autotel security summary --lookback-minutes 60
 npx autotel security events --severity critical --lookback-minutes 240
 
+# vulnerable packages in use, one incident, first-time hosts
+npx autotel security exposure --affected 'lodash@<4.17.21'
+npx autotel security investigate <traceId>
+npx autotel security destinations
+
 # MCP protocol-boundary security (mcp.security.* / mcp.tool.*)
 npx autotel security mcp --lookback-minutes 60
 ```

@@ -707,6 +707,9 @@ With no extra config, every instrumented tool span now carries:
 - **Annotation hints** → `mcp.tool.read_only`, `mcp.tool.destructive`,
   `mcp.tool.idempotent`, `mcp.tool.open_world`, `mcp.tool.untrusted_content`
   (read off the tool's `annotations` block).
+- **Time since the tool list** → `mcp.tool.since_list_ms`, on the first call
+  after a `tools/list` over stdio or in a session. A few hundred milliseconds is
+  quicker than a model reads a list.
 - **Payload sizes** → `mcp.tool.arguments.size` / `mcp.tool.result.size` (sizes
   only. No content). A tool whose output suddenly balloons is a classic
   injection / token-exhaustion tell.

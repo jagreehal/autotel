@@ -561,7 +561,7 @@ As of late 2025 / early 2026, CloudWatch accepts OTLP/HTTP directly. No collecto
 | Logs    | `https://logs.<region>.amazonaws.com/v1/logs`          | CloudWatch Logs (Logs Insights / LiveTail)       |
 | Metrics | `https://monitoring.<region>.amazonaws.com/v1/metrics` | CloudWatch Metrics (PromQL-queryable)            |
 
-`autotel-aws/cloudwatch` ships SpanExporter / LogRecordExporter / PushMetricExporter implementations that serialize OTLP/JSON, sign with SigV4, and POST via `globalThis.fetch`. Usable directly from a Lambda or any Node 18+ runtime, no sidecar.
+`autotel-aws/cloudwatch` ships SpanExporter / LogRecordExporter / PushMetricExporter implementations that serialize OTLP/JSON, sign with SigV4, and POST via `globalThis.fetch`. Usable directly from a Lambda or any Node 24+ runtime, no sidecar.
 
 ### Enable Transaction Search once per account and region
 
@@ -746,7 +746,7 @@ pnpm --filter autotel-aws build:layer
 aws lambda publish-layer-version \
   --layer-name autotel-aws \
   --zip-file fileb://dist/layer/autotel-aws-layer.zip \
-  --compatible-runtimes nodejs22.x \
+  --compatible-runtimes nodejs24.x \
   --compatible-architectures x86_64 arm64
 ```
 

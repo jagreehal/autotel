@@ -47,7 +47,7 @@ async function zipLambda(): Promise<Buffer> {
       outfile: path.join(dir, 'index.mjs'),
       bundle: true,
       platform: 'node',
-      target: 'node22',
+      target: 'node24',
       format: 'esm',
       logLevel: 'error',
       banner: {
@@ -79,7 +79,7 @@ export default async function setup(project: TestProject) {
     const { FunctionArn } = await lambda.send(
       new CreateFunctionCommand({
         FunctionName: name,
-        Runtime: 'nodejs22.x',
+        Runtime: 'nodejs24.x',
         Handler: 'index.handler',
         Role: 'arn:aws:iam::000000000000:role/emulator',
         Timeout: 15,

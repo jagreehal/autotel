@@ -23,7 +23,7 @@ This document gives AI coding agents **before/after examples**, **when-to-use-wh
 | Wrap a sensitive operation                                    | `withSecurity()` from `autotel-audit`                                                        | API key creation                                                 |
 | Correlate actor without raw PII                               | `hashIdentifier()` from `autotel-audit`                                                      | Email or IP in `actorId`                                         |
 | Validation mismatch observability                             | `defineValidator()` from `autotel/validate`                                                  | POST body shape at boundary                                      |
-| Zero-code probe/401/LLM signals                               | `createSecuritySignalProcessor()` in `init({ spanProcessors })`                              | Scanner traffic, credential stuffing                             |
+| Zero-code probe/401/LLM signals                               | `createSecuritySignalProcessor()` in `init({ spanEnrichers })`                               | Scanner traffic, credential stuffing                             |
 | Join PostHog session to traces                                | `joinPostHog(posthog)` from `autotel-posthog` in `spanEnrichers`                             | Browser + PostHog on the same page                               |
 | Join any other frontend SDK to traces                         | `enrichSpans()` + `currentSpanContext({ error })` from `autotel-web/join`                    | Bugsnag, LogRocket, an in-house tracker                          |
 | Join the Sentry browser SDK to traces                         | `joinSentry(Sentry)` from `autotel-sentry/browser` in `spanEnrichers`                        | Sentry errors and replays, autotel traces                        |
@@ -355,7 +355,7 @@ Use the optional `autotel-audit` package for compliance and security telemetry:
 
 - **Audit trail** (`withAudit`, `forceKeepAuditEvent`, `setAuditAttributes`): who did what to which resource.
 - **Security signals** (`securityEvent`, `withSecurity`): abuse and detection events at auth, access control, and secret-handling decision points.
-- **Zero-code HTTP signals**: register `createSecuritySignalProcessor()` in `init({ spanProcessors })` for probe paths, denied responses, and auth bursts.
+- **Zero-code HTTP signals**: register `createSecuritySignalProcessor()` in `init({ spanEnrichers })` for probe paths, denied responses, and auth bursts.
 
 See `docs/SECURITY-OBSERVABILITY.md` and the published guide at `integrations/security`.
 

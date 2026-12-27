@@ -10,7 +10,7 @@
  *
  * All three endpoints use SigV4 authentication. This module supplies
  * exporters that serialize OTLP/JSON, sign with SigV4, and POST via
- * `globalThis.fetch` (Node 18+).
+ * `globalThis.fetch`.
  *
  * ## Required dependencies
  *

@@ -8,7 +8,7 @@ You are working on the Langfuse compatibility package. You understand the OpenTe
 
 ## Tech Stack
 
-- **Runtime**: Node.js 22+
+- **Runtime**: Node.js 24+
 - **Language**: TypeScript 5.0+ (ESM-first, CJS fallback)
 - **Build**: tsdown
 - **Testing**: vitest

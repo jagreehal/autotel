@@ -409,6 +409,9 @@ bridge below.
 
 - Annotation hints → `mcp.tool.read_only`, `mcp.tool.destructive`,
   `mcp.tool.idempotent`, `mcp.tool.open_world`, `mcp.tool.untrusted_content`
+- Time since the tool list → `mcp.tool.since_list_ms`, on the first call after a
+  `tools/list` over stdio or in a session. A few hundred milliseconds is quicker
+  than a model reads a list
 - Payload sizes → `mcp.tool.arguments.size`, `mcp.tool.result.size` (sizes only,
   no content). A token-exhaustion / contaminated-output tell
 
@@ -512,7 +515,7 @@ don't need Jaeger, Tempo, or Grafana.
 
 ### Requirements
 
-- Node.js 22.15+
+- Node.js 24+
 - An MCP-compatible client
 
 ### Protocol

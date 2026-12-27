@@ -30,7 +30,7 @@
  * - AUTOTEL_DEBUG: Set to 'true' to enable console span output
  * - AUTOTEL_CONFIG_FILE: Path to YAML config file (overrides autotel.yaml discovery)
  *
- * @requires Node.js 20.6.0 or later
+ * @requires Node.js 24 or later
  */
 
 // Registers the ESM hook first, before any instrumented module loads.
