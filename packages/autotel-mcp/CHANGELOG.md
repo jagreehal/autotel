@@ -1,5 +1,44 @@
 # autotel-mcp
 
+## 30.1.0
+
+### Minor Changes
+
+- 249e7af: See how each tool on your MCP server performs, and trace autotel-mcp itself.
+
+  - `mcp_sessions` returns `tools`: calls, error rate, failure categories, p50/p95/p99, result size and repeated calls for each tool, slowest first.
+  - Calls that run as background tasks take their outcome and duration from `tasks/get`. Sessions with an open task have the new outcome `running`.
+  - `--self-trace <url>` (or `AUTOTEL_SELF_TRACE_ENDPOINT`) sends a span for each tool call autotel-mcp answers, joined to the caller's trace. Arguments and results stay private.
+  - Tools set `isError: true` and use the standard error body when a call fails or finds no match.
+  - `createApp` accepts `wrapServer`, to instrument each server before its tools register.
+
+### Patch Changes
+
+- 0fb912a: Run your app with the receiver, see Web Vitals, and read what happened around an error.
+
+  - `autotel-devtools run -- <command>` starts the receiver and your app together, points `OTEL_EXPORTER_OTLP_*` at it, and exits with the app's code. Add `--verify` to exit 1 when no telemetry arrives, and `--timeout <seconds>` to check a server: it stops the app and passes at the first telemetry.
+  - The full viewer has a Web Vitals tab: LCP, INP, CLS, FCP and TTFB per page, with the element, resource and timings behind each visit.
+  - An open error shows the source line that threw, a link to your editor (now including Zed), the user's steps and the request's logs. "Copy for AI" copies it as a prompt for a coding agent.
+  - Issues sent to Slack, webhooks and agents carry the failing request's own steps and logs, oldest first.
+  - Log events without a body show their event name.
+  - The `debug-missing-spans` skill that `autotel-mcp` serves uses `autotel-devtools run --verify` to check that telemetry leaves the app.
+
+- e9024e8: Lambda invocations that time out leave a span, security signals say what they saw, and the MCP manifest digest covers the whole definition.
+
+  - **`autotel-aws`**: 500 ms before the Lambda timeout, a running handler's span is ended as an error (`lambda.near_timeout: true`) and exported. Set `timeoutMargin` to change the margin, or `false` to turn it off.
+  - **`autotel`**: `flush()` exports ended spans at once, runs overlapping flushes in turn and delivers events to each subscriber independently. New: `forceKeep(span)`, `keepMarkedSpans(sampler)`, `withEnvParent(context)` and `getContextSpan(ctx)`.
+  - **`autotel-audit`**: new security outcome `detected`, for a signal that was observed.
+  - **`autotel-genai`** (breaking): plan-risk, sequence, shared-channel and honey-token events have the outcome `detected`. Update alerts and type comparisons that use `denied` or `blocked`.
+  - **`autotel-mcp-instrumentation`** (breaking): bridged security events have the outcome `detected`; upgrade `autotel-audit` with it. `mcp.security.manifest.digest` covers titles, schemas, annotations and metadata, and follows `update()`. Every digest changes once, so record new baselines. Classifiers and parameter budgets read Zod parameter descriptions.
+  - **`autotel-plugins`**: `instrumentBigQuery` supports callbacks and promises on every wrapped method, traces `createQueryStream()` until the read ends, and keeps strings and comments out of query summaries.
+  - **`autotel-mcp`**: the published debugging skill covers Lambda timeouts.
+
+- Updated dependencies [e9024e8]
+- Updated dependencies [a947ffd]
+  - autotel@9.13.0
+  - autotel-mcp-instrumentation@63.0.0
+  - autotel-db@0.1.3
+
 ## 30.0.2
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # autotel-bedrock
 
+## 4.0.3
+
+### Patch Changes
+
+- Updated dependencies [e9024e8]
+- Updated dependencies [a947ffd]
+  - autotel-genai@2.0.0
+
 ## 4.0.2
 
 ### Patch Changes

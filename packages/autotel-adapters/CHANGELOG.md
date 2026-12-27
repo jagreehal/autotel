@@ -1,5 +1,13 @@
 # autotel-adapters
 
+## 3.2.4
+
+### Patch Changes
+
+- Updated dependencies [e9024e8]
+- Updated dependencies [a947ffd]
+  - autotel@9.13.0
+
 ## 3.2.3
 
 ### Patch Changes
