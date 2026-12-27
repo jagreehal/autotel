@@ -1,5 +1,13 @@
 # autotel-message-contract
 
+## 20.0.39
+
+### Patch Changes
+
+- Updated dependencies [e9024e8]
+- Updated dependencies [a947ffd]
+  - autotel@9.13.0
+
 ## 20.0.38
 
 ### Patch Changes

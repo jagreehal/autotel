@@ -1,5 +1,13 @@
 # autotel-schema
 
+## 21.0.1
+
+### Patch Changes
+
+- Updated dependencies [e9024e8]
+- Updated dependencies [a947ffd]
+  - autotel@9.13.0
+
 ## 21.0.0
 
 ### Major Changes

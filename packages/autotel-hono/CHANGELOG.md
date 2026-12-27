@@ -1,5 +1,14 @@
 # autotel-hono
 
+## 0.7.4
+
+### Patch Changes
+
+- Updated dependencies [e9024e8]
+- Updated dependencies [a947ffd]
+  - autotel@9.13.0
+  - autotel-adapters@3.2.4
+
 ## 0.7.3
 
 ### Patch Changes

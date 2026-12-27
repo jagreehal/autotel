@@ -1,5 +1,13 @@
 # autotel-cloudflare
 
+## 19.0.23
+
+### Patch Changes
+
+- Updated dependencies [e9024e8]
+- Updated dependencies [a947ffd]
+  - autotel-genai@2.0.0
+
 ## 19.0.22
 
 ### Patch Changes
