@@ -1,5 +1,12 @@
 # autotel-skybridge
 
+## 0.1.16
+
+### Patch Changes
+
+- Updated dependencies [2c2ab43]
+  - autotel-mcp-instrumentation@63.1.0
+
 ## 0.1.15
 
 ### Patch Changes

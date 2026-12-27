@@ -1,5 +1,12 @@
 # autotel-backends
 
+## 3.0.22
+
+### Patch Changes
+
+- Updated dependencies [2c2ab43]
+  - autotel@9.14.0
+
 ## 3.0.21
 
 ### Patch Changes

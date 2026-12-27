@@ -1,5 +1,14 @@
 # autotel-mcp
 
+## 30.1.1
+
+### Patch Changes
+
+- Updated dependencies [2c2ab43]
+  - autotel@9.14.0
+  - autotel-mcp-instrumentation@63.1.0
+  - autotel-db@0.1.3
+
 ## 30.1.0
 
 ### Minor Changes
