@@ -66,6 +66,24 @@ plan comes from a separate connection in a rolled-back transaction, so your
 transaction's statements run exactly as they would without instrumentation.
 `'analyze'` runs reads only; writes get a plain `EXPLAIN`.
 
+Postgres plans each statement with the values you ran it with, including the
+ones you pass to `execute()` for `sql.placeholder()`:
+
+```typescript
+const byAuthor = db
+  .select()
+  .from(posts)
+  .where(eq(posts.authorId, sql.placeholder('authorId')))
+  .prepare('posts_by_author');
+
+await byAuthor.execute({ authorId: 42 }); // planned with authorId = 42
+```
+
+Postgres plans each `EXPLAIN` from scratch, and may reuse a generic plan for
+your named prepared statement. With `'analyze'`, compare the span's duration
+with `db.plan.execution_ms`. If the span takes much longer, check
+`generic_plans` in `pg_prepared_statements`.
+
 ## Examples
 
 - [`example-drizzle`](https://github.com/jagreehal/autotel/tree/main/apps/example-drizzle): Drizzle ORM with PostgreSQL, MySQL, and SQLite tracing.

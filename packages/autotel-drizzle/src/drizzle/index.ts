@@ -5,27 +5,20 @@ import {
   asQueryClient,
   isolatedExplainClient,
   isDriverObject,
-  isThenable,
-  parseExplainResponse,
   readFlag,
   readMethod,
   readObject,
-  readParams,
+  readDirectParams,
+  readPreparedParams,
   readConnection,
   readQueryClient,
   readQueryText,
   type DriverObject,
   type DriverValue,
-  type ExplainPayload,
   type QueryCallback,
   type QueryClient,
 } from './boundary';
-import {
-  SpanKind,
-  SpanStatusCode,
-  trace,
-  type TracerProvider,
-} from '@opentelemetry/api';
+import { SpanKind, trace, type TracerProvider } from '@opentelemetry/api';
 import {
   SEMATTRS_DB_COLLECTION_NAME,
   SEMATTRS_DB_NAME,
@@ -41,13 +34,16 @@ import {
   SEMATTRS_NET_PEER_PORT,
 } from '../common/constants';
 import { finalizeSpan, runWithSpan } from 'autotel/trace-helpers';
+import { hashStatement, planUnavailableAttributes } from 'autotel-db';
+import { collectPlan, type ExplainMode } from './explain';
+import { executeWithSpan, runAlongsidePlan, thenAfter } from './span-lifecycle';
 import {
-  hashStatement,
-  planUnavailableAttributes,
-  planAttributes as toPlanAttributes,
-  type PlanAttributes,
-  type QueryPlan,
-} from 'autotel-db';
+  extractOperation,
+  extractTableName,
+  sanitizeQueryText,
+} from './statement';
+
+export type { ExplainMode } from './explain';
 
 const TRANSACTION_ATTRIBUTE = 'db.transaction';
 const REENTRY_FLAG = `${'__autotelDrizzleInstrumented'}:running` as const;
@@ -74,21 +70,6 @@ type AttributeMap = Record<string, AttributeValue>;
 type InstrumentableObject = DriverObject;
 
 type DrizzleSessionLike = DriverObject;
-
-/**
- * How much the query planner is asked to reveal.
- *
- * - `'plan'` runs `EXPLAIN`, which plans the statement without running it. One
- *   extra round trip per query, nothing executed twice.
- * - `'analyze'` runs `EXPLAIN (ANALYZE, BUFFERS)`, which executes the
- *   statement a second time to measure it. It reports the rows actually read
- *   rather than the planner's estimate, and it is restricted to read-only
- *   statements so an insert or update never runs twice.
- *
- * Both modes double the round trips to the database. Turn them on in
- * development, in CI, or behind a sample of production traffic.
- */
-export type ExplainMode = 'plan' | 'analyze';
 
 /**
  * Which OpenTelemetry database attribute names to emit.
@@ -189,13 +170,20 @@ interface MethodInstrumentationOptions {
   callbackStyle?: 'last-arg';
   extraAttributes?: AttributeMap;
   /** Bound values for the statement, so EXPLAIN plans the query as it runs. */
-  explainParams?: (args: DriverValue[]) => DriverValue;
+  explainParams: (args: DriverValue[]) => DriverValue[];
   /**
    * Skip the span when this object is already running one of its own traced
    * methods. See the guard in instrumentMethod.
    */
   guardReentry?: boolean;
 }
+
+/** How a method that takes the statement itself hands over SQL and values. */
+const DIRECT_QUERY = {
+  queryText: (args: DriverValue[]) => readQueryText(args[0]),
+  explainParams: readDirectParams,
+  callbackStyle: 'last-arg',
+} as const;
 
 /**
  * Reads OpenTelemetry's own migration switch. The spec defines
@@ -220,46 +208,6 @@ function semconvFromEnvironment(): SemconvMode {
   }
 
   return 'legacy';
-}
-
-/**
- * An identifier, however the dialect quotes one. postgres and sqlite use
- * double quotes, mysql uses backticks, and an unquoted name is legal in all of
- * them. A leading `schema.` is dropped so the same table groups under one name
- * whether or not the statement qualified it.
- */
-const IDENTIFIER =
-  '(?:"(?:[^"]+"\\.")?(?<dquoted>[^"]+)"|`(?:[^`]+`\\.`)?(?<backticked>[^`]+)`|(?:[A-Za-z_][\\w$]*\\.)?(?<bare>[A-Za-z_][\\w$]*))';
-
-function tablePattern(prefix: string): RegExp {
-  return new RegExp(String.raw`\b${prefix}\s+${IDENTIFIER}`, 'iu');
-}
-
-const TABLE_PATTERNS = [
-  tablePattern(String.raw`insert\s+into`),
-  tablePattern(String.raw`update(?:\s+only)?`),
-  tablePattern(String.raw`delete\s+from(?:\s+only)?`),
-  tablePattern(String.raw`from(?:\s+only)?`),
-];
-
-/**
- * The table a statement is aimed at, for `db.collection.name`. This is a
- * deliberately shallow read of the SQL: it names the first table the statement
- * touches so spans can be grouped by table, and gives up rather than guessing
- * on anything it does not recognise. A join reports the driving table, and a
- * statement it cannot parse reports nothing.
- */
-function extractTableName(queryText: string): string | undefined {
-  for (const pattern of TABLE_PATTERNS) {
-    const groups = pattern.exec(queryText)?.groups;
-    const name = groups?.dquoted ?? groups?.backticked ?? groups?.bare;
-
-    if (name !== undefined) {
-      return name;
-    }
-  }
-
-  return undefined;
 }
 
 function resolveConfig(config?: InstrumentDrizzleConfig): ResolvedConfig {
@@ -366,128 +314,6 @@ function coversQueries(target: InstrumentableObject): boolean {
   );
 }
 
-function sanitizeQueryText(queryText: string, maxLength: number): string {
-  if (queryText.length <= maxLength) {
-    return queryText;
-  }
-
-  return `${queryText.slice(0, Math.max(0, maxLength))}...`;
-}
-
-function extractOperation(queryText: string): string | undefined {
-  const trimmed = queryText.trimStart();
-  const match = /^(?<operation>\w+)/u.exec(trimmed);
-  return match?.groups?.operation?.toUpperCase();
-}
-
-/**
- * A statement that only reads. `EXPLAIN ANALYZE` executes what it measures, so
- * anything that could write is never run through it: the cost of being wrong
- * here is a duplicated insert, not a missing attribute.
- *
- * Leading CTEs are the trap. `WITH x AS (...) SELECT` reads, while
- * `WITH x AS (DELETE ... RETURNING *) SELECT` deletes, and both open with the
- * same keyword, so a WITH statement qualifies only when no writing keyword
- * appears anywhere in it.
- */
-function isReadOnlyStatement(queryText: string): boolean {
-  const operation = extractOperation(queryText);
-
-  if (operation === 'SELECT') {
-    return !WRITE_KEYWORDS.test(queryText);
-  }
-
-  if (operation === 'WITH') {
-    return !WRITE_KEYWORDS.test(queryText);
-  }
-
-  return false;
-}
-
-const WRITE_KEYWORDS =
-  /\b(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|ALTER|CREATE|GRANT|REVOKE)\b/iu;
-
-function buildExplainStatement(mode: ExplainMode, queryText: string): string {
-  const options =
-    mode === 'analyze' ? 'ANALYZE, BUFFERS, FORMAT JSON' : 'FORMAT JSON';
-
-  return `EXPLAIN (${options}) ${queryText}`;
-}
-
-/**
- * Reads a decoded Postgres plan as autotel-db's {@link QueryPlan}, which owns
- * the attribute names, so a Postgres plan and a MongoDB one land on a span the
- * same way. The set is deliberately small: enough to answer whether an index
- * was used, how much of the table was read, and whether the plan changed,
- * without shipping the whole tree.
- */
-/** Postgres nodes that read every input row before returning the first. */
-const SORT_NODES = new Set(['Sort', 'Incremental Sort']);
-
-function planAttributes(
-  payload: ExplainPayload,
-  mode: ExplainMode,
-): PlanAttributes {
-  const [root] = payload.nodes;
-
-  if (root === undefined) {
-    return {};
-  }
-
-  const plan: QueryPlan = {
-    nodes: [],
-    fullScan: false,
-    blockingSort: false,
-    mode,
-    indexes: [],
-    cost: root.totalCost,
-    rowsEstimated: root.planRows,
-  };
-  let rowsExamined = 0;
-  let blocks = 0;
-
-  for (const node of payload.nodes) {
-    if (node.nodeType !== undefined) {
-      plan.nodes.push(node.nodeType);
-      plan.fullScan ||= node.nodeType === 'Seq Scan';
-      plan.blockingSort ||= SORT_NODES.has(node.nodeType);
-    }
-
-    if (
-      node.indexName !== undefined &&
-      !plan.indexes.includes(node.indexName)
-    ) {
-      plan.indexes.push(node.indexName);
-    }
-
-    // Rows examined is counted at the leaves only. A parent node reports the
-    // rows its children handed up, so adding every level together counts the
-    // same row once per level of the tree.
-    if (node.isLeaf) {
-      rowsExamined += node.actualRows;
-      // Rows the scan read and then threw away. This is the gap an index
-      // closes, and it is invisible in the row count the query returns.
-      rowsExamined += node.rowsRemovedByFilter;
-      rowsExamined += node.rowsRemovedByIndexRecheck;
-    }
-
-    // Cached blocks count as work. Reporting only the blocks read from disk
-    // shows zero for a table that happens to be in memory, which reads as
-    // "touched nothing" when the scan walked the whole heap.
-    blocks += node.sharedHitBlocks;
-    blocks += node.sharedReadBlocks;
-  }
-
-  if (mode === 'analyze') {
-    plan.rowsExamined = rowsExamined;
-    plan.rowsReturned = root.actualRows;
-    plan.blocks = blocks;
-    plan.executionMs = payload.executionMs;
-  }
-
-  return toPlanAttributes(plan);
-}
-
 /**
  * The connection EXPLAIN runs on outside a transaction: the client drizzle
  * hangs off the prepared query, else the one from `db.$client`. The driver
@@ -543,114 +369,6 @@ function openTransaction(connections: object[]): () => void {
       else openTransactions.delete(connection);
     }
   };
-}
-
-/** Runs `run`, then `after` once it has settled, sync or async. */
-function thenAfter<T>(run: () => T, after: () => void): T {
-  let result: T;
-  try {
-    result = run();
-  } catch (error) {
-    after();
-    throw error;
-  }
-  if (isThenable(result)) {
-    // SAFETY: the probe above found a thenable; settling it runs `after`
-    // whichever way it ends, and the caller gets the same outcome.
-    return Promise.resolve(result).finally(after) as T;
-  }
-  after();
-  return result;
-}
-
-/**
- * Statements Postgres can EXPLAIN. Anything else (DDL, `SET`, `COPY`) is
- * rejected by EXPLAIN with an error, so it is never sent.
- */
-const EXPLAINABLE = new Set([
-  'SELECT',
-  'WITH',
-  'INSERT',
-  'UPDATE',
-  'DELETE',
-  'MERGE',
-  'VALUES',
-  'TABLE',
-]);
-
-/**
- * Runs EXPLAIN for a statement about to run and returns the attributes for
- * its span. Never throws: a plan is commentary on a query, and failing to
- * collect it must never fail the query.
- *
- * Inside a transaction the plan comes from a separate pooled connection
- * (`isolatedExplainClient`), or none is taken: the transaction's own
- * connection belongs to the application, and its statements keep their order
- * against its COMMIT or ROLLBACK. Transactions are recognised through
- * db.transaction().
- */
-async function collectPlan(
-  state: InstrumentationState,
-  explainClient: { client: QueryClient } | undefined,
-  queryText: string,
-  params: DriverValue,
-  inTransaction: boolean,
-): Promise<PlanAttributes | undefined> {
-  const requested = state.config.explain;
-
-  if (!requested) {
-    return undefined;
-  }
-
-  if (!EXPLAINABLE.has(extractOperation(queryText) ?? '')) {
-    return planUnavailableAttributes('unsupported', { mode: requested });
-  }
-
-  // ANALYZE executes the statement, so a write is planned without running
-  // it: the plan still shows the scan, only the measured counts are absent.
-  const mode: ExplainMode =
-    requested === 'analyze' && !isReadOnlyStatement(queryText)
-      ? 'plan'
-      : requested;
-
-  const client = inTransaction
-    ? state.isolatedExplainClient
-    : explainClient?.client;
-
-  if (client === undefined) {
-    return inTransaction
-      ? // No connection but the transaction's own: no plan, rather than risk it.
-        planUnavailableAttributes('unsupported', { mode })
-      : planUnavailableAttributes('failed', {
-          mode,
-          error: 'no client to run EXPLAIN on',
-        });
-  }
-
-  try {
-    const result = await client.query(
-      buildExplainStatement(mode, queryText),
-      readParams(params),
-    );
-    const payload = parseExplainResponse(result);
-
-    if (payload === undefined) {
-      return planUnavailableAttributes('failed', {
-        mode,
-        error: 'EXPLAIN returned no plan autotel-drizzle reads',
-      });
-    }
-
-    return planAttributes(payload, mode);
-  } catch (error) {
-    // An unplannable statement, a driver that does not take raw SQL, a
-    // permissions error, a lock the transaction holds: the query still runs
-    // and still gets its span, and the span says why it has no plan.
-    return planUnavailableAttributes('failed', {
-      mode,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
 }
 
 /**
@@ -750,87 +468,6 @@ function buildSpan(
   return span;
 }
 
-/**
- * Runs `fn` under `span` without waiting for `planned`, then ends the span
- * once both have settled, at the time `fn` finished, with the plan on it.
- * The caller gets `fn`'s result as soon as it has one.
- */
-function runAlongsidePlan<T>(
-  span: any,
-  planned: Promise<PlanAttributes | undefined>,
-  fn: () => T,
-): T {
-  const end = (failure?: Error) => {
-    const endTime = performance.timeOrigin + performance.now();
-    void planned
-      .then((attributes) => {
-        if (attributes) span.setAttributes(attributes);
-      })
-      .finally(() => {
-        if (failure) {
-          span.recordException(failure);
-          span.setStatus({ code: SpanStatusCode.ERROR });
-        } else {
-          span.setStatus({ code: SpanStatusCode.OK });
-        }
-        span.end(endTime);
-      });
-  };
-  return runWithSpan(span, () => {
-    try {
-      const result = fn();
-      if (isThenable(result)) {
-        // SAFETY: the guard narrowed the result to a thenable; the caller
-        // gets the same outcome back.
-        return result.then(
-          (value) => {
-            end();
-            return value;
-          },
-          (error) => {
-            end(error instanceof Error ? error : new Error(String(error)));
-            throw error;
-          },
-        ) as T;
-      }
-      end();
-      return result;
-    } catch (error) {
-      end(error instanceof Error ? error : new Error(String(error)));
-      throw error;
-    }
-  });
-}
-
-function executeWithSpan<T>(span: any, fn: () => T): T {
-  return runWithSpan(span, () => {
-    try {
-      const result = fn();
-
-      if (isThenable(result)) {
-        // SAFETY: isPromiseLike narrowed the result to a thenable, so the
-        // assertion inside this call only restates what the guard established.
-        return result.then(
-          (value) => {
-            finalizeSpan(span);
-            return value;
-          },
-          (error) => {
-            finalizeSpan(span, error);
-            throw error;
-          },
-        ) as T;
-      }
-
-      finalizeSpan(span);
-      return result;
-    } catch (error) {
-      finalizeSpan(span, error);
-      throw error;
-    }
-  });
-}
-
 function instrumentMethod(
   target: InstrumentableObject,
   methodName: string,
@@ -876,15 +513,25 @@ function instrumentMethod(
 
     const queryText = options.queryText(args);
 
-    // The plan is collected before the span opens, so the round trip that
-    // fetches it never lands in the duration the span reports. A traced query
-    // measures the query.
-    if (state.config.explain && queryText !== undefined && !callback) {
+    const { explain } = state.config;
+
+    if (explain && queryText !== undefined && !callback) {
       const explainClient = resolveExplainClient(readSelf(this), state);
       const inTransaction =
         options.extraAttributes?.[TRANSACTION_ATTRIBUTE] === true ||
         (explainClient?.connection !== undefined &&
           openTransactions.has(explainClient.connection));
+      const planQuery = () =>
+        collectPlan({
+          mode: explain,
+          queryText,
+          readParams: () => options.explainParams(args),
+          client: inTransaction
+            ? state.isolatedExplainClient
+            : explainClient?.client,
+          inTransaction,
+        });
+
       if (inTransaction) {
         // Inside a transaction the statement goes out exactly when it would
         // without instrumentation. Waiting for a plan first, even one from
@@ -893,27 +540,14 @@ function instrumentMethod(
         // fetched alongside, and the span ends at the statement's own end
         // time once both have settled.
         const span = buildSpan(state, queryText, options.extraAttributes);
-        const planned = collectPlan(
-          state,
-          explainClient,
-          queryText,
-          options.explainParams?.(args),
-          true,
-        );
-        return runAlongsidePlan(span, planned, () =>
+        return runAlongsidePlan(span, planQuery(), () =>
           originalMethod.call(this, ...args),
         );
       }
 
       // Outside a transaction the plan is collected before the span opens,
       // so the round trip that fetches it stays out of the duration.
-      return collectPlan(
-        state,
-        explainClient,
-        queryText,
-        options.explainParams?.(args),
-        inTransaction,
-      ).then((planAttributes) =>
+      return planQuery().then((planAttributes) =>
         executeWithSpan(
           buildSpan(state, queryText, {
             ...options.extraAttributes,
@@ -993,8 +627,7 @@ function instrumentPreparedQuery(
         queryText: () => queryText,
         extraAttributes,
         guardReentry: true,
-        explainParams: () =>
-          isDriverObject(querySource) ? querySource.params : undefined,
+        explainParams: ([values]) => readPreparedParams(querySource, values),
       }) || instrumented;
   }
 
@@ -1068,18 +701,14 @@ function instrumentTransactionTarget(
     instrumented =
       instrumentMethod(target, 'query', state, {
         flagSuffix: 'transaction:query',
-        queryText: (args) => readQueryText(args[0]),
-        explainParams: (args) => readParams(args[0]),
-        callbackStyle: 'last-arg',
+        ...DIRECT_QUERY,
         extraAttributes: transactionAttributes,
       }) || instrumented;
 
     instrumented =
       instrumentMethod(target, 'execute', state, {
         flagSuffix: 'transaction:execute',
-        queryText: (args) => readQueryText(args[0]),
-        explainParams: (args) => readParams(args[0]),
-        callbackStyle: 'last-arg',
+        ...DIRECT_QUERY,
         extraAttributes: transactionAttributes,
       }) || instrumented;
   }
@@ -1108,17 +737,13 @@ function instrumentSession(
     instrumented =
       instrumentMethod(session, 'query', state, {
         flagSuffix: 'session:query',
-        queryText: (args) => readQueryText(args[0]),
-        explainParams: (args) => readParams(args[0]),
-        callbackStyle: 'last-arg',
+        ...DIRECT_QUERY,
       }) || instrumented;
 
     instrumented =
       instrumentMethod(session, 'execute', state, {
         flagSuffix: 'session:execute',
-        queryText: (args) => readQueryText(args[0]),
-        explainParams: (args) => readParams(args[0]),
-        callbackStyle: 'last-arg',
+        ...DIRECT_QUERY,
       }) || instrumented;
   }
 
@@ -1217,17 +842,13 @@ export function instrumentDrizzle<TClient>(
   instrumented =
     instrumentMethod(target, 'query', state, {
       flagSuffix: 'client:query',
-      queryText: (args) => readQueryText(args[0]),
-      explainParams: (args) => readParams(args[0]),
-      callbackStyle: 'last-arg',
+      ...DIRECT_QUERY,
     }) || instrumented;
 
   instrumented =
     instrumentMethod(target, 'execute', state, {
       flagSuffix: 'client:execute',
-      queryText: (args) => readQueryText(args[0]),
-      explainParams: (args) => readParams(args[0]),
-      callbackStyle: 'last-arg',
+      ...DIRECT_QUERY,
     }) || instrumented;
 
   if (instrumented) {

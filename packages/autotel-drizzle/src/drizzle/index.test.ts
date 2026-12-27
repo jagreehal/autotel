@@ -722,6 +722,7 @@ describe('explain', () => {
     'Total Cost': 12.4,
     'Plan Rows': 398,
     'Actual Rows': 400,
+    'Shared Hit Blocks': 404,
     Plans: [
       {
         'Node Type': 'Bitmap Index Scan',
@@ -849,6 +850,37 @@ describe('explain', () => {
     expect(getSpan(0).attributes['db.plan.rows_examined']).toBeUndefined();
   });
 
+  it.each([
+    { call: ['SELECT $1::int', [42]], form: '(text, values)' },
+    {
+      call: [{ text: 'SELECT $1::int', values: [42] }],
+      form: '{ text, values }',
+    },
+    {
+      call: [{ sql: 'SELECT $1::int', params: [42] }],
+      form: '{ sql, params }',
+    },
+  ])(
+    'plans a direct query given as $form with its values',
+    async ({ call }) => {
+      const client = { query: vi.fn(async () => planPayload(seqScan)) };
+      const db = {
+        $client: client,
+        session: {
+          query: vi.fn(async (..._args: unknown[]) => ({ rows: [] })),
+        },
+      };
+      instrumentDrizzleClient(db, testConfig({ explain: 'plan' }));
+
+      await db.session.query(...call);
+
+      expect(client.query).toHaveBeenCalledWith(
+        'EXPLAIN (FORMAT JSON) SELECT $1::int',
+        [42],
+      );
+    },
+  );
+
   it('counts rows the scan discarded, not only the rows returned', async () => {
     const { db } = buildDb(planPayload(seqScan, 6.65));
 
@@ -894,6 +926,8 @@ describe('explain', () => {
     // The heap scan and the index scan below it both report 400 rows. Only the
     // leaf counts, or an index lookup looks twice as expensive as it is.
     expect(getSpan(0).attributes['db.plan.rows_examined']).toBe(400);
+    // Postgres already includes the index scan's buffers in the heap scan's.
+    expect(getSpan(0).attributes['db.plan.blocks']).toBe(404);
     expect(getSpan(0).attributes['db.plan.indexes']).toBe('idx_events_tenant');
     expect(getSpan(0).attributes['db.plan.full_scan']).toBe(false);
   });

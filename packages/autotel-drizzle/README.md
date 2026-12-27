@@ -280,6 +280,12 @@ CI, or behind a sample of production traffic.
   values, documents and key details stripped from it.
 - Postgres only. With another `dbSystem`, spans record
   `db.plan.status: unsupported` rather than reading as if explain were off.
+- Postgres plans each statement with the values you ran it with, including the
+  ones you pass to `execute()` for `sql.placeholder()`.
+- Postgres plans each `EXPLAIN` from scratch, and may reuse a generic plan for
+  your named prepared statement. With `'analyze'`, compare the span's duration
+  with `db.plan.execution_ms`. If the span takes much longer, check
+  `generic_plans` in `pg_prepared_statements`.
 - Plans also carry `db.plan.stages`, `db.plan.mode`, and
   `db.plan.blocking_sort` (a `Sort` node).
 - Inside a transaction the plan comes from a separate pooled connection, so it
