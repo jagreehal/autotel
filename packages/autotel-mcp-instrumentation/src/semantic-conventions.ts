@@ -72,6 +72,8 @@ export const MCP_SEMCONV = {
   // can pause too, and a tool-namespaced key on those spans splits their
   // duration series under a label nothing else there uses.
   INPUT_REQUIRED: 'mcp.input_required',
+  /** The client gave up before the answer: neither a success nor a failure. */
+  REQUEST_CANCELLED: 'mcp.request.cancelled',
 
   // MCP Events (SEP-3415). autotel extensions of the `mcp.*` namespace: the
   // OTel MCP conventions predate the extension and say nothing about it.
@@ -183,6 +185,8 @@ export const MCP_SEMCONV = {
   EVENT_SESSION_ID: 'session.id',
   USER_AGENT: 'user_agent.original',
   CLIENT_VENDOR: 'mcp.client.vendor',
+  /** ISO 3166-1 alpha-2, as the hosting platform reports it. */
+  COUNTRY: 'geo.country.iso_code',
   TOOL_DESCRIPTION: 'gen_ai.tool.description',
   TOOL_ARGUMENT_NAMES: 'mcp.tool.arguments.names',
   TOOLS_LISTED: 'mcp.tools.listed',

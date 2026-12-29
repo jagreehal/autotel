@@ -49,6 +49,7 @@ import {
   contextWithBaggage,
   getContextStorage,
   markSpanOk,
+  recordThrown,
 } from './trace-context';
 import { runInOperationContext } from './operation-context';
 import { flattenToAttributes } from './flatten-attributes';
@@ -852,9 +853,7 @@ export function span<T = unknown>(
                 message: errorMessage,
               });
 
-              span.recordException(
-                error instanceof Error ? error : new Error(String(error)),
-              );
+              recordThrown(span, error);
               span.end();
               throw error;
             });
@@ -877,9 +876,7 @@ export function span<T = unknown>(
           message: errorMessage,
         });
 
-        span.recordException(
-          error instanceof Error ? error : new Error(String(error)),
-        );
+        recordThrown(span, error);
         span.end();
         throw error;
       }
@@ -950,9 +947,7 @@ export async function withNewContext<T = unknown>(
       markSpanOk(span);
       return result;
     } catch (error) {
-      span.recordException(
-        error instanceof Error ? error : new Error(String(error)),
-      );
+      recordThrown(span, error);
       span.setStatus({ code: SpanStatusCode.ERROR });
       throw error;
     } finally {

@@ -18,6 +18,7 @@ import type { TraceContext } from './core/trace-context';
 import {
   createTraceContext,
   hasExplicitSpanStatus,
+  recordThrown,
   setSpanName,
 } from './core/trace-context';
 import {
@@ -126,9 +127,7 @@ function failNativeContext(ctx: TraceContext, cause: unknown): never {
       cause instanceof Error ? cause.message : String(cause ?? 'Unknown cause'),
     ),
   });
-  ctx.recordException(
-    cause instanceof Error ? cause : new Error(String(cause)),
-  );
+  recordThrown(ctx, cause, ctx);
   throw cause;
 }
 
@@ -309,9 +308,7 @@ function wrapWithTracingSync<TArgs extends any[], TReturn>(
           );
           span.setAttribute('code.function', spanName);
           span.setStatus({ code: SpanStatusCode.ERROR, message });
-          span.recordException(
-            cause instanceof Error ? cause : new Error(String(cause)),
-          );
+          recordThrown(span, cause, span);
           span.end();
           throw cause;
         };
@@ -331,9 +328,7 @@ function wrapWithTracingSync<TArgs extends any[], TReturn>(
         );
         span.setAttribute('code.function', spanName);
         span.setStatus({ code: SpanStatusCode.ERROR, message });
-        span.recordException(
-          error instanceof Error ? error : new Error(String(error)),
-        );
+        recordThrown(span, error, span);
         span.end();
         throw error;
       }
@@ -652,7 +647,7 @@ export function span<T = unknown>(
     : nameOrOptions;
   const tracer = otelTrace.getTracer('autotel-edge');
 
-  const execute = (span: Span) => {
+  const execute = (span: Span, owner: Span | TraceContext = span) => {
     setSpanName(span, options.name);
 
     try {
@@ -680,9 +675,7 @@ export function span<T = unknown>(
             );
             span.setAttribute('code.function', options.name);
             span.setStatus({ code: SpanStatusCode.ERROR, message });
-            span.recordException(
-              error instanceof Error ? error : new Error(String(error)),
-            );
+            recordThrown(span, error, owner);
             span.end();
             throw error;
           });
@@ -700,9 +693,7 @@ export function span<T = unknown>(
       );
       span.setAttribute('code.function', options.name);
       span.setStatus({ code: SpanStatusCode.ERROR, message });
-      span.recordException(
-        error instanceof Error ? error : new Error(String(error)),
-      );
+      recordThrown(span, error, owner);
       span.end();
       throw error;
     }
@@ -717,12 +708,15 @@ export function span<T = unknown>(
         nativeTracer.correlationId,
       );
       return runWithNativeTraceContext(traceContext, () =>
-        execute(createNativeSpanShim(nativeSpan, nativeTracer.correlationId)),
+        execute(
+          createNativeSpanShim(nativeSpan, nativeTracer.correlationId),
+          traceContext,
+        ),
       );
     });
   }
 
-  return tracer.startActiveSpan(options.name, execute);
+  return tracer.startActiveSpan(options.name, (span) => execute(span));
 }
 
 /**

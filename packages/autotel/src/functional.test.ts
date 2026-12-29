@@ -347,6 +347,64 @@ describe('Functional API', () => {
       });
     });
 
+    it('claims neither success nor failure when the operation set UNSET', async () => {
+      const collector = createTraceCollector();
+      const signal = { type: 'cancelled' };
+      const unset = (ctx: TraceContext) =>
+        ctx.setStatus({ code: SpanStatusCode.UNSET });
+
+      await trace.run('request.paused', async (ctx) => unset(ctx));
+      await expect(
+        traceOptionsFactory(
+          { name: 'request.cancelled', isError: () => false },
+          (ctx: TraceContext) => async () => {
+            unset(ctx);
+            throw signal;
+          },
+        )(),
+      ).rejects.toBe(signal);
+
+      for (const name of ['request.paused', 'request.cancelled']) {
+        const [span] = collector.getSpansByName(name);
+        expect(span?.status.code).toBe(SpanStatusCode.UNSET);
+        expect(span?.attributes).not.toHaveProperty(['operation.success']);
+        expect(span?.attributes).not.toHaveProperty('error');
+      }
+    });
+
+    it('records an error once when it is recorded and then thrown', async () => {
+      const collector = createTraceCollector();
+      const error = new TypeError('declined');
+      const exceptions = (name: string) =>
+        collector
+          .getSpansByName(name)[0]
+          ?.events.filter((event) => event.name === 'exception');
+
+      await expect(
+        trace.run('charge', async (ctx) => {
+          ctx.recordError(error);
+          throw error;
+        }),
+      ).rejects.toBe(error);
+      await expect(
+        span('charge.span', async () => {
+          ctx.recordError(error);
+          throw error;
+        }),
+      ).rejects.toBe(error);
+      // Another error than the one recorded is news.
+      await expect(
+        trace.run('charge.other', async (ctx) => {
+          ctx.recordError(new Error('first'));
+          throw error;
+        }),
+      ).rejects.toBe(error);
+
+      expect(exceptions('charge')).toHaveLength(1);
+      expect(exceptions('charge.span')).toHaveLength(1);
+      expect(exceptions('charge.other')).toHaveLength(2);
+    });
+
     it('honors isError for async factory functions', async () => {
       const collector = createTraceCollector();
       const signal = { type: 'control-flow' };

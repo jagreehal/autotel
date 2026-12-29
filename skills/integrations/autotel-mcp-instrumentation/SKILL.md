@@ -56,6 +56,14 @@ creates no spans, and `_meta` keys the caller set take precedence.
 **Frameworks with a request hook.** `traceMcpHandler(handler, { type, name, config })`
 traces one handler with the same spans and metrics, for frameworks that expose
 middleware in place of the SDK's `register*` methods. `autotel-skybridge` uses it.
+For an mcp-use server, use `autotel-mcp-use`.
+
+**Rejected calls.** `traceWholeRequest: true` starts each `McpServer` span before
+the SDK validates the request. The span covers argument and output checks, and a
+call the SDK rejects has a span. A low-level `Server` works this way already.
+
+**Cancelled calls** have `mcp.request.cancelled` on the span, the duration metric
+and the `trackCalls` event, with status UNSET.
 
 ## Entry points
 

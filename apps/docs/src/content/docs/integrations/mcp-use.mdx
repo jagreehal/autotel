@@ -1,0 +1,67 @@
+---
+title: mcp-use
+description: OpenTelemetry for mcp-use servers and MCP Apps.
+---
+
+[mcp-use](https://www.npmjs.com/package/mcp-use) builds MCP servers and MCP Apps
+for ChatGPT, Claude and other MCP clients. `autotel-mcp-use` traces their tool
+calls, resource reads and prompts, with the spans and attributes of
+[`autotel-mcp-instrumentation`](/integrations/mcp/).
+
+## Installation
+
+```bash
+npm install autotel autotel-mcp-use mcp-use
+```
+
+## Usage
+
+```typescript
+import { init } from 'autotel';
+import { instrumentMcpUse, mcpUseTracing } from 'autotel-mcp-use';
+import { isBuilding, MCPServer } from 'mcp-use';
+
+// `mcp-use build` loads this file too.
+if (!isBuilding()) init({ service: 'my-app' }); // reads OTEL_EXPORTER_OTLP_*
+
+const server = instrumentMcpUse(
+  new MCPServer({
+    name: 'my-app',
+    version: '1.0.0',
+    extensions: [mcpUseTracing()],
+  }),
+);
+
+export default server;
+```
+
+`mcpUseTracing()` makes the spans. `instrumentMcpUse()` sends the last spans when
+the server closes. View URIs appear without their `?v=` cache key.
+
+## Spans
+
+| Request          | Span name              | Key attributes                        |
+| ---------------- | ---------------------- | ------------------------------------- |
+| `tools/call`     | `tools/call <tool>`    | `gen_ai.tool.name`, `mcp.method.name` |
+| `resources/read` | `resources/read`       | `mcp.resource.uri`                    |
+| `prompts/get`    | `prompts/get <prompt>` | `gen_ai.prompt.name`                  |
+
+Each span covers argument validation, your handler and output validation. A call
+to an unknown tool gets the bare method name.
+
+The caller's `traceparent` in `_meta` parents the span, and spans you start
+inside a tool nest under it. Calls from one ChatGPT conversation share
+`gen_ai.conversation.id`.
+
+## Options
+
+`mcpUseTracing` takes the options of
+[`instrumentMcpServer`](/integrations/mcp/):
+
+```typescript
+mcpUseTracing({
+  captureToolArgs: true, // may hold personal data
+  trackCalls: true, // one analytics event per request
+  captureIntent: true, // asks the agent why it calls the tool
+});
+```

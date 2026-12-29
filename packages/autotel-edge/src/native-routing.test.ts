@@ -258,3 +258,27 @@ describe('default native tracer outside any wrapper (native DO / Workflow)', () 
     }
   });
 });
+
+describe('an error recorded and then thrown', () => {
+  it('reaches the native span once, from a wrapper and from span()', async () => {
+    const tracer = recordingTracer();
+    const error = new Error('declined');
+
+    await withNative(tracer, async () => {
+      await expect(
+        withTracing({ name: 'charge' })((ctx) => async () => {
+          ctx.recordError(error);
+          throw error;
+        })(),
+      ).rejects.toBe(error);
+      await expect(
+        span('charge.span', async () => {
+          getActiveTraceContext()?.recordError(error);
+          throw error;
+        }),
+      ).rejects.toBe(error);
+    });
+
+    expect(tracer.spans.map((s) => s.exceptions)).toEqual([[error], [error]]);
+  });
+});

@@ -120,6 +120,17 @@ describe('Functional API', () => {
       expect(mockSpan.end).toHaveBeenCalled();
     });
 
+    it('records an error once when it is recorded and then thrown', async () => {
+      const error = new Error('declined');
+      const fails = withTracing({ name: 'charge' })((ctx) => async () => {
+        ctx.recordError(error);
+        throw error;
+      });
+
+      await expect(fails()).rejects.toBe(error);
+      expect(mockSpan.recordException).toHaveBeenCalledTimes(1);
+    });
+
     it('should handle non-Error exceptions', async () => {
       const testFunction = trace(async function failingFunction() {
         throw 'string error';

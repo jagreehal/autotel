@@ -1106,13 +1106,13 @@ describe('digest of a whole definition', () => {
       expect(await digestsAt(now)).toEqual(
         await digestsAt('2027-02-03T04:05:06Z'),
       );
+      expect(await at(`a ${Date.now()}`)).not.toBe(await at(`b ${Date.now()}`));
     } finally {
       vi.useRealTimers();
     }
     expect(await at('run-1')).not.toBe(await at('run-2'));
     // An id, not a time, however much it looks like one.
     expect(await at('order-1700000000')).not.toBe(await at('order-1700000001'));
-    expect(await at(`a ${Date.now()}`)).not.toBe(await at(`b ${Date.now()}`));
   });
 
   it('sees which schema a recursive one points back to', async () => {

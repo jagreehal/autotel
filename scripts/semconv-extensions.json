@@ -146,6 +146,7 @@
   "mcp.missing_tool.description": "autotel extension (autotel-mcp-instrumentation)",
   "mcp.prompt_get": "autotel extension (autotel-mcp-instrumentation)",
   "mcp.prompts_list": "autotel extension (autotel-mcp-instrumentation)",
+  "mcp.request.cancelled": "autotel extension (autotel-mcp-instrumentation)",
   "mcp.resource_read": "autotel extension (autotel-mcp-instrumentation)",
   "mcp.resources_list": "autotel extension (autotel-mcp-instrumentation)",
   "mcp.result.size": "autotel extension (autotel-mcp-instrumentation)",
