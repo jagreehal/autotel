@@ -1,5 +1,13 @@
 # autotel-cli
 
+## 3.0.1
+
+### Patch Changes
+
+- Updated dependencies [0021bb0]
+  - autotel@9.15.0
+  - autotel-mcp@30.1.2
+
 ## 3.0.0
 
 ### Major Changes
