@@ -174,6 +174,15 @@ export interface McpInstrumentationConfig {
   trackCalls?: boolean | { content?: boolean; otel?: boolean };
 
   /**
+   * Start the span before the SDK checks the request. The span then covers
+   * argument and output validation, and a call the SDK rejects has one too.
+   * `customAttributes` and the classifier see arguments as the client sent them.
+   * Applies to an `McpServer`; a low-level `Server` always works this way.
+   * @default false
+   */
+  traceWholeRequest?: boolean;
+
+  /**
    * Enable metrics (operation duration histograms).
    * @default true
    */
@@ -340,6 +349,7 @@ export function resolveConfig(config?: McpInstrumentationConfig): Required<
     | 'redactPayload'
     | 'redact'
     | 'resolveOriginalTool'
+    | 'traceWholeRequest'
   >
 > & {
   redactPayload?: McpInstrumentationConfig['redactPayload'];

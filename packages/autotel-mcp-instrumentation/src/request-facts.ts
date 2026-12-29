@@ -24,6 +24,8 @@ export interface RequestFacts {
   headerClient?: unknown;
   /** One HTTP header of the request; absent off HTTP. */
   header?: (name: string) => string | undefined;
+  /** The SDK aborts it when the client cancels the request or disconnects. */
+  signal?: UnknownRecord;
   /** A retried request's answers to its `inputRequests` (2026-07-28). */
   inputResponses?: UnknownRecord;
 }
@@ -75,6 +77,7 @@ export function readRequestFacts(args: unknown[]): RequestFacts {
           envelope?.[MCP_CLIENT_INFO_META_KEY] ??
           meta?.[MCP_CLIENT_INFO_META_KEY],
         header,
+        signal: asRecord(readProperty(arg.mcpReq, 'signal')),
         // A 2025-era client on this SDK: see below.
         ...(!envelope && headerIdentity(asString(arg.sessionId), header)),
         inputResponses: asRecord(readProperty(arg.mcpReq, 'inputResponses')),
@@ -90,11 +93,43 @@ export function readRequestFacts(args: unknown[]): RequestFacts {
         meta: asRecord(arg._meta),
         sessionId: asString(arg.sessionId),
         header,
+        signal: asRecord(arg.signal),
         ...headerIdentity(asString(arg.sessionId), header),
       };
     }
   }
   return {};
+}
+
+/** Whether the client has cancelled the request; ask once the handler settled. */
+export function isCancelled({ signal }: RequestFacts): boolean {
+  return signal?.aborted === true;
+}
+
+/** Whether an error reports the cancellation itself. */
+export function isAbortOf(
+  { signal }: RequestFacts,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- whatever the handler threw; only its identity and name are read.
+  error: unknown,
+): boolean {
+  return (
+    error === signal?.reason || readProperty(error, 'name') === 'AbortError'
+  );
+}
+
+/** Set by Cloudflare, Vercel and CloudFront; trusted only behind one of them. */
+const COUNTRY_HEADERS = [
+  'cf-ipcountry',
+  'x-vercel-ip-country',
+  'cloudfront-viewer-country',
+];
+
+export function countryOf({ header }: RequestFacts): string | undefined {
+  return (
+    COUNTRY_HEADERS.map((name) => header?.(name)?.toUpperCase())
+      // Cloudflare answers XX for unknown and T1 for Tor.
+      .find((code) => code && /^[A-Z]{2}$/.test(code) && code !== 'XX')
+  );
 }
 
 /** The client named by the session id we issued on stateless HTTP. */

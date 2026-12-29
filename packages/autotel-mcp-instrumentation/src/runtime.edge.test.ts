@@ -22,10 +22,14 @@ describe('edge runtime split', () => {
   });
 
   it('routes server and client through the runtime shim, not Node autotel', () => {
-    for (const file of ['server.ts', 'client.ts']) {
-      const source = readFileSync(path.join(root, 'src', file), 'utf8');
-      expect(source).not.toMatch(/^import\s+[^;]*from ['"]autotel['"]/m);
-      expect(source).toMatch(/from ['"]#runtime['"]/);
+    const nodeImport = /^import\s+[^;]*from ['"]autotel['"]/m;
+    const read = (file: string) =>
+      readFileSync(path.join(root, 'src', file), 'utf8');
+    for (const file of ['server.ts', 'request-tracing.ts'])
+      expect(read(file)).not.toMatch(nodeImport);
+    for (const file of ['traced-handler.ts', 'client.ts']) {
+      expect(read(file)).not.toMatch(nodeImport);
+      expect(read(file)).toMatch(/from ['"]#runtime['"]/);
     }
   });
 

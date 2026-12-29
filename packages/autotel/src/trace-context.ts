@@ -4,6 +4,7 @@
 
 import type {
   AttributeValue as OtelAttributeValue,
+  Exception,
   Span,
   Baggage,
   BaggageEntry,
@@ -26,7 +27,7 @@ import { flattenToAttributes, toAttributeValue } from './flatten-attributes';
 import { recordStructuredError, toError } from './structured-error';
 import { track } from './track';
 import type { UnknownRecord } from './values';
-import { isFunction } from './values';
+import { asRecord, isFunction } from './values';
 
 const explicitSpanStatuses = new WeakMap<Span, SpanStatusCode>();
 
@@ -44,6 +45,31 @@ export function explicitSpanStatus(span: Span): SpanStatusCode | undefined {
   return recorded === undefined || recorded === SpanStatusCode.UNSET
     ? undefined
     : recorded;
+}
+
+const recordedErrors = new WeakMap<Span, WeakSet<object>>();
+
+/**
+ * Record what the traced code threw, once: `ctx.recordError()` may have put
+ * the same error on the span before the code rethrew it.
+ */
+export function recordThrown(
+  span: Span,
+  cause: unknown,
+  exception: Exception = cause instanceof Error
+    ? cause
+    : new Error(String(cause)),
+): void {
+  const error = asRecord(cause);
+  if (error && recordedErrors.get(span)?.has(error)) return;
+  span.recordException(exception);
+}
+
+function noteRecorded(span: Span, cause: unknown): void {
+  const error = asRecord(cause);
+  if (!error) return;
+  const errors = recordedErrors.get(span) ?? new WeakSet();
+  recordedErrors.set(span, errors.add(error));
 }
 
 /** Mark a span that finished without throwing as OK, keeping a status the code chose. */
@@ -656,6 +682,7 @@ export function createTraceContext<
     recordError: (cause: unknown) => {
       try {
         recordStructuredError(traceCtx, toError(cause));
+        noteRecorded(span, cause);
       } catch {
         // Recording an error never fails the traced code.
       }

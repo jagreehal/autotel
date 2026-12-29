@@ -96,6 +96,40 @@ export function registryKey(
   return Object.keys(entries).find((key) => entries[key] === registered);
 }
 
+export type RegisteredType = 'tool' | 'resource' | 'prompt';
+
+/**
+ * What an McpServer serves a request with, looked up as the SDK does: in its
+ * own registry, whose order decides between templates that both match.
+ */
+export function servedRegistration(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- an McpServer of either SDK era; only its registries are read, and checked.
+  server: unknown,
+  type: RegisteredType,
+  asked: string,
+): UnknownRecord | undefined {
+  const registry = (name: string) => asRecord(readProperty(server, name)) ?? {};
+  if (type === 'tool') return asRecord(registry('_registeredTools')[asked]);
+  if (type === 'prompt') return asRecord(registry('_registeredPrompts')[asked]);
+
+  const { href } = new URL(asked);
+  const owner = asRecord(server);
+  // v2 also finds a URI registered in another spelling; v1 does not.
+  const find = readProperty(owner, 'findStaticResource');
+  const fixed =
+    owner && isFunction(find)
+      ? callMethod(find, owner, [{ href }])
+      : registry('_registeredResources')[href];
+  if (fixed) return asRecord(fixed);
+  for (const entry of Object.values(registry('_registeredResourceTemplates'))) {
+    const template = readProperty(entry, 'resourceTemplate');
+    const pattern = asRecord(readProperty(template, 'uriTemplate'));
+    if (pattern && callMethod(readProperty(pattern, 'match'), pattern, [href]))
+      return asRecord(entry);
+  }
+  return undefined;
+}
+
 interface NotedChanges {
   name?: string;
   uri?: string;
@@ -231,6 +265,50 @@ export function unlessItThrows<T>(read: () => T): T | undefined {
   } catch {
     return undefined;
   }
+}
+
+type CheckOutput = (
+  live: LiveRegistration,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- a tool's result, passthrough-typed by the SDK, whose own check reads it.
+  result: unknown,
+) => Promise<void>;
+
+/**
+ * The SDK's own check of a tool's result, to run inside the span: the SDK runs
+ * it after the callback, when the span has ended. Checked here, a result is not
+ * checked again. Undefined for a server without one.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- an McpServer of either SDK era; only its output check is read, and checked.
+export function outputCheckOf(server: unknown): CheckOutput | undefined {
+  const owner = asRecord(server);
+  const check = readProperty(owner, 'validateToolOutput');
+  if (!owner || !isFunction(check)) return undefined;
+  // Concurrent calls can return one cached object, so entries stay. Keyed by
+  // tool too: the SDK still checks a tool registered outside the proxy.
+  const checked = new WeakMap<object, WeakSet<object>>();
+  owner.validateToolOutput = async (...args: unknown[]) => {
+    const [tool, result] = args.map((arg) => asRecord(arg));
+    if (!tool || !result || !checked.get(result)?.has(tool))
+      await callMethod(check, owner, args);
+  };
+  return async (live, value) => {
+    const result = asRecord(value);
+    const tool = asRecord(live.registered);
+    if (!result || !tool) return;
+    try {
+      await callMethod(check, owner, [tool, result, live.name]);
+    } catch (error) {
+      // The SDK's error carries a caller-error code, and the tool made this one.
+      // The SDK answers with the message, so keep it.
+      const failure = new Error(
+        error instanceof Error ? error.message : String(error),
+        { cause: error },
+      );
+      failure.name = 'OutputValidationError';
+      throw failure;
+    }
+    checked.set(result, (checked.get(result) ?? new WeakSet()).add(tool));
+  };
 }
 
 /** What the classifier reads. */

@@ -221,6 +221,7 @@ interface McpInstrumentationConfig {
   trackCalls?: boolean | { content?: boolean; otel?: boolean }; // One product-analytics event per request (default: false)
   enableMetrics?: boolean; // Operation-duration histograms (default: true)
   captureDiscoveryOperations?: boolean; // tools/list, server/discover, ... (default: true)
+  traceWholeRequest?: boolean; // span covers the SDK's validation, and rejected calls (default: false)
   // Read per request in preference to this, so it stays correct on a server
   // handling many callers. Set it only for legacy stdio, whose transport has
   // no session at all. Modern requests ignore it because they are sessionless.
@@ -230,6 +231,8 @@ interface McpInstrumentationConfig {
   // ...plus the security options documented below
 }
 ```
+
+Set `traceWholeRequest: true` to start each `McpServer` span before the SDK validates the request. The span covers argument and output checks, and calls the SDK rejects get a span too.
 
 **Span Attributes Set** (per the
 [OTel MCP semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/mcp/)):
@@ -255,6 +258,7 @@ interface McpInstrumentationConfig {
   and no `error.type`, and its duration metric carries no `error.type`
 - `mcp.input_required` - the call paused for input instead of completing (span
   status is left UNSET, since a pause is neither success nor failure)
+- `mcp.request.cancelled` - the client cancelled the request (status UNSET)
 - `gen_ai.tool.call.arguments` / `gen_ai.tool.call.result` - opt-in only
 
 #### `traceMcpHandler(handler, options)`
@@ -541,9 +545,9 @@ Instrument the server before you register tools. The event goes out when the req
 | `mcp.resources_list`, `mcp.prompts_list` | The other listings                                                                   |
 | `mcp.initialize`                         | A 2025-era handshake                                                                 |
 
-Each event carries the span's attributes, plus `session.id`, `mcp.server.name`, `mcp.server.version`, `mcp.call.started_at`, `mcp.call.duration_ms`, `mcp.call.is_error` and `user_agent.original`. A tool call adds the tool's description and its argument names. A failure adds `exception.type` and `exception.stacktrace`. `userId` is there when `identify` answered before the call ended, so cache a slow lookup.
+Each event carries the span's attributes, plus `session.id`, `mcp.server.name`, `mcp.server.version`, `mcp.call.started_at`, `mcp.call.duration_ms`, `mcp.call.is_error`, `user_agent.original` and, behind Cloudflare, Vercel or CloudFront, `geo.country.iso_code`. A tool call adds the tool's description and its argument names. A failure adds `exception.type` and `exception.stacktrace`. `userId` is there when `identify` answered before the call ended, so cache a slow lookup.
 
-Filter on `mcp.input_required` to find calls that paused to ask the user something, and on `mcp.task.augmented` for calls accepted as a background task.
+Filter on `mcp.input_required` to find calls that paused to ask the user something, on `mcp.task.augmented` for calls accepted as a background task, and on `mcp.request.cancelled` for calls the client gave up on. A cancelled call has `mcp.call.is_error: false` and span status UNSET.
 
 ### Where events go
 

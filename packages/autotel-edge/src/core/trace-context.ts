@@ -10,7 +10,7 @@ import {
   type TimeInput,
 } from '@opentelemetry/api';
 import { inheritNativeExceptions } from './native-bridge';
-import { errorTypeOf, toError } from '../values';
+import { asRecord, errorTypeOf, toError } from '../values';
 
 /**
  * WeakMap to store span names for active spans.
@@ -83,10 +83,32 @@ function messageOf(error: Error): string | undefined {
   }
 }
 
+/** The span errors are recorded on, or the context of a native one. */
+type ErrorTarget = Pick<SpanMethods, 'recordException'>;
+
+const recordedErrors = new WeakMap<ErrorTarget, WeakSet<object>>();
+
+/**
+ * Record what the traced code threw, once: `recordError()` may have put the
+ * same error on `owner` before the code rethrew it.
+ */
+export function recordThrown(
+  target: ErrorTarget,
+  cause: unknown,
+  owner: ErrorTarget,
+): void {
+  const error = asRecord(cause);
+  if (error && recordedErrors.get(owner)?.has(error)) return;
+  target.recordException(
+    cause instanceof Error ? cause : new Error(String(cause)),
+  );
+}
+
 /** The one `recordError` behind every edge TraceContext. Never throws. */
 export function recordErrorOn(
   ctx: Pick<SpanMethods, 'setStatus' | 'setAttribute' | 'recordException'>,
   cause: unknown,
+  owner: ErrorTarget = ctx,
 ): void {
   const error = toError(cause);
   // Each step on its own, so one that throws cannot drop the others.
@@ -94,7 +116,13 @@ export function recordErrorOn(
     () =>
       ctx.setStatus({ code: SpanStatusCode.ERROR, message: messageOf(error) }),
     () => ctx.setAttribute('error.type', errorTypeOf(error)),
-    () => ctx.recordException(error),
+    () => {
+      ctx.recordException(error);
+      const thrown = asRecord(cause);
+      if (!thrown) return;
+      const errors = recordedErrors.get(owner) ?? new WeakSet();
+      recordedErrors.set(owner, errors.add(thrown));
+    },
   ]) {
     try {
       step();
@@ -129,7 +157,7 @@ export function createTraceContext(span: Span): TraceContext {
     addLinks: span.addLinks.bind(span),
     updateName: span.updateName.bind(span),
     isRecording: span.isRecording.bind(span),
-    recordError: (cause) => recordErrorOn(ctx, cause),
+    recordError: (cause) => recordErrorOn(ctx, cause, span),
   };
   // A span backed by a native one keeps its exceptions on the platform.
   inheritNativeExceptions(span, ctx);

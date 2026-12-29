@@ -1,7 +1,7 @@
 ---
 name: autotel-skybridge
 description: >
-  Use this skill when adding OpenTelemetry to a Skybridge MCP App (skybridge/server): the skybridgeTracing() middleware for tool, resource and prompt spans, trace context from _meta, thrown tool errors on the span, and deploying the app to Vercel with spans flushed per request.
+  Use this skill when adding OpenTelemetry to a Skybridge MCP App (skybridge/server): the skybridgeTracing() middleware for tool, resource and prompt spans, trace context from _meta, thrown tool errors on the span, view errors through viewErrorTool(), and deploying the app to Vercel with spans flushed per request.
 ---
 
 # autotel-skybridge
@@ -68,6 +68,53 @@ arguments are the ones the client sent. A call to an unknown tool gets the
 bare method name and no metric label, and
 resource URIs stay off the metric because a URI can expand a template. Tool annotations and manifest
 classification come from `instrumentMcpServer`, which sees each registration.
+
+## View errors
+
+Register `viewErrorTool()` to trace errors your views throw. The tool is visible
+to the view and hidden from the model. `linkViews` gives the view the trace to
+link its report to:
+
+```typescript
+import { skybridgeTracing, viewErrorTool } from 'autotel-skybridge';
+
+server
+  .registerTool(...viewErrorTool())
+  .mcpMiddleware(skybridgeTracing({ linkViews: true }));
+```
+
+```tsx
+// src/helpers.ts
+import { useCallTool, useToolInfo } from 'skybridge/web';
+
+type ViewError = {
+  name: string;
+  message: string;
+  stack?: string;
+  traceparent?: string;
+};
+
+export function useReportError() {
+  const { responseMetadata } = useToolInfo<{
+    responseMetadata: { traceparent?: string };
+  }>();
+  const { callTool } = useCallTool<ViewError>('report-view-error');
+  return ({ name, message, stack }: Error) =>
+    callTool({
+      name,
+      message,
+      stack,
+      traceparent: responseMetadata?.traceparent,
+    });
+}
+```
+
+Call `useReportError()` in the view and pass the returned function the errors you
+catch, for example from an error boundary.
+
+Each report is a failed `tools/call report-view-error` span with
+`mcp.view.error`, linked to the call that rendered the view. Set
+`captureErrorMessages` to record the message and stack.
 
 ## Vercel
 

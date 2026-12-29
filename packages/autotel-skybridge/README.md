@@ -41,6 +41,47 @@ export const app = new Skybridge({
 - Skybridge answers a thrown tool error with an `isError` result. The span records `ERROR` with the failure text as its status message, `error.type=_OTHER`, `mcp.failure.*` grouping, and the original exception. A `createStructuredError` keeps its `why`, `fix` and `code` as `error.*` attributes.
 - Payload sizes, the `mcp.server.operation.duration` metric, and the security signals from `autotel-mcp-instrumentation`.
 
+## View errors
+
+Register `viewErrorTool()` to trace errors your views throw. The tool is visible to the view and hidden from the model. `linkViews` gives the view the trace to link its report to:
+
+```ts
+server
+  .registerTool(...viewErrorTool())
+  .mcpMiddleware(skybridgeTracing({ linkViews: true }));
+```
+
+```tsx
+// src/helpers.ts
+import { useCallTool, useToolInfo } from 'skybridge/web';
+
+type ViewError = {
+  name: string;
+  message: string;
+  stack?: string;
+  traceparent?: string;
+};
+
+export function useReportError() {
+  const { responseMetadata } = useToolInfo<{
+    responseMetadata: { traceparent?: string };
+  }>();
+  const { callTool } = useCallTool<ViewError>('report-view-error');
+  return ({ name, message, stack }: Error) =>
+    callTool({
+      name,
+      message,
+      stack,
+      traceparent: responseMetadata?.traceparent,
+    });
+}
+```
+
+Call `useReportError()` in the view and pass the returned function the errors you
+catch, for example from an error boundary.
+
+The report is a failed `tools/call report-view-error` span with `mcp.view.error`, linked to the call that rendered the view. The message and stack are recorded only with `captureErrorMessages`. The caller gets an `isError` result, which the view can ignore.
+
 ## Options
 
 `skybridgeTracing(config)` takes the same `McpInstrumentationConfig` as `instrumentMcpServer`, for example:

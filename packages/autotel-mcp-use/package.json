@@ -1,0 +1,77 @@
+{
+  "name": "autotel-mcp-use",
+  "version": "0.0.0",
+  "description": "OpenTelemetry for mcp-use servers and MCP Apps, powered by autotel",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "type-check": "tsc --noEmit",
+    "lint": "oxlint -c oxlint.json --disable-nested-config src",
+    "test": "vitest run",
+    "clean": "rimraf dist"
+  },
+  "keywords": [
+    "opentelemetry",
+    "otel",
+    "mcp-use",
+    "mcp",
+    "mcp-apps",
+    "chatgpt",
+    "observability",
+    "instrumentation"
+  ],
+  "author": "Jag Reehal <jag@jagreehal.com> (https://jagreehal.com)",
+  "dependencies": {
+    "autotel-mcp-instrumentation": "workspace:*"
+  },
+  "peerDependencies": {
+    "autotel": ">=9.11.0",
+    "mcp-use": "^2.14.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/context-async-hooks": "^3.2.0",
+    "@opentelemetry/core": "^3.2.0",
+    "@opentelemetry/sdk-trace": "^3.2.0",
+    "@types/node": "^26.6.5",
+    "autotel": "workspace:*",
+    "tsdown": "^0.23.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7",
+    "mcp-use": "^2.15.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jagreehal/autotel",
+    "directory": "packages/autotel-mcp-use"
+  },
+  "bugs": {
+    "url": "https://github.com/jagreehal/autotel/issues"
+  },
+  "homepage": "https://github.com/jagreehal/autotel/tree/main/packages/autotel-mcp-use#readme"
+}

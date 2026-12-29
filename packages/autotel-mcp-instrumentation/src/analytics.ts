@@ -32,7 +32,12 @@ import {
   failureTextFromError,
   MCP_FAILURE_CATEGORY,
 } from './failure';
-import { clientOf, readRequestFacts } from './request-facts';
+import {
+  clientOf,
+  countryOf,
+  isCancelled,
+  readRequestFacts,
+} from './request-facts';
 import { handlerOwner, patchRequestHandlers } from './request-handlers';
 import { MCP_CALL_EVENT, MCP_SEMCONV } from './semantic-conventions';
 import {
@@ -309,12 +314,16 @@ function describe(
     facts.protocolVersion === undefined
       ? (facts.sessionId ?? config.sessionId)
       : undefined;
-  const failure = describeFailure(call, outcome, config, name);
+  const cancelled = isCancelled(facts);
+  const failure = cancelled
+    ? undefined
+    : describeFailure(call, outcome, config, name);
   // The handler asked, but the client could not be: the call ended here.
   if (failure) delete told[MCP_SEMCONV.INPUT_REQUIRED];
   const attributes: Attributes = {
     [MCP_SEMCONV.METHOD_NAME]: method,
     [MCP_SEMCONV.CALL_IS_ERROR]: failure !== undefined,
+    [MCP_SEMCONV.REQUEST_CANCELLED]: cancelled || undefined,
     [MCP_SEMCONV.EVENT_SESSION_ID]: sessionOf(
       told,
       transportSession,
@@ -327,6 +336,7 @@ function describe(
     [MCP_SEMCONV.CLIENT_VERSION]: client.version,
     [MCP_SEMCONV.USER_AGENT]: facts.header?.('user-agent'),
     [MCP_SEMCONV.CLIENT_VENDOR]: facts.header?.('x-anthropic-client'),
+    [MCP_SEMCONV.COUNTRY]: countryOf(facts),
     [MCP_SEMCONV.PROTOCOL_VERSION]:
       facts.protocolVersion ??
       facts.header?.('mcp-protocol-version') ??

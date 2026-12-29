@@ -49,7 +49,8 @@
   },
   "peerDependencies": {
     "autotel": ">=9.11.0",
-    "skybridge": ">=2.0.4"
+    "skybridge": ">=2.0.4",
+    "zod": "^4.2.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.6.0",

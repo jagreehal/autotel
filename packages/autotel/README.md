@@ -683,7 +683,7 @@ export const createUser = withTracing({})(
 
 Available helpers: `traceId`, `spanId`, `correlationId`, `setAttribute`, `setAttributes`, `setStatus`, `getBaggage`, `setBaggage`, `deleteBaggage`, `getAllBaggage`.
 
-An operation that returns normally counts as a success. To report a failure you return as a value, such as an HTTP 502, call `ctx.setStatus({ code: SpanStatusCode.ERROR })` before returning: the span gets `operation.success: false` and `error: true`, and metrics and tail sampling count it as failed. When the function returns Results, pass `result: true` instead: `trace({ name: 'order.save', result: true }, saveOrder)` does the same for a returned `{ ok: false, error }` and sets `error.type` from the error.
+An operation that returns normally counts as a success. To report a failure you return as a value, such as an HTTP 502, call `ctx.setStatus({ code: SpanStatusCode.ERROR })` before returning: the span gets `operation.success: false` and `error: true`, and metrics and tail sampling count it as failed. An explicit `UNSET`, for an operation that was cancelled or paused, leaves `operation.success` off the span. When the function returns Results, pass `result: true` instead: `trace({ name: 'order.save', result: true }, saveOrder)` does the same for a returned `{ ok: false, error }` and sets `error.type` from the error.
 
 > **Errors and events:** prefer `recordStructuredError(ctx, error)` and the
 > request logger over the raw `Span.recordException` / `Span.addEvent` APIs.

@@ -43,6 +43,7 @@ import {
   getActiveContextWithBaggage,
   runWithTraceContextStorage,
   explicitSpanStatus,
+  recordThrown,
   type TraceContext,
 } from './trace-context';
 import { withEnvParent } from './env-trace-context';
@@ -339,6 +340,16 @@ function truncateErrorMessage(message: string): string {
     : `${message.slice(0, FUNCTIONAL_ERROR_MESSAGE_LIMIT)}... (truncated)`;
 }
 
+/** Nothing for an explicit UNSET: a cancelled or paused operation is neither. */
+function outcomeAttributes(
+  explicitStatus: SpanStatusCode | undefined,
+  success: boolean,
+): Attributes {
+  return explicitStatus === SpanStatusCode.UNSET
+    ? {}
+    : { 'operation.success': success };
+}
+
 function finalizeThrownSpan(
   error: unknown,
   isError: ((cause: unknown) => boolean) | undefined,
@@ -381,7 +392,10 @@ function finalizeThrownSpan(
       if (explicitStatus === undefined) {
         span.setStatus({ code: SpanStatusCode.OK });
       }
-      span.setAttributes({ ...baseAttributes, 'operation.success': success });
+      span.setAttributes({
+        ...baseAttributes,
+        ...outcomeAttributes(explicitStatus, success),
+      });
       if (!success) span.setAttribute('error', true);
       handleTailSampling(success, duration);
       return;
@@ -420,7 +434,7 @@ function finalizeThrownSpan(
         stack.slice(0, FUNCTIONAL_ERROR_MESSAGE_LIMIT),
       );
     }
-    span.recordException(exception);
+    recordThrown(span, error, exception);
     // The original error, so a sampler can check its class or code.
     handleTailSampling(false, duration, thrown);
   } catch {
@@ -646,7 +660,7 @@ function wrapWithTracingSync<TArgs extends unknown[], TReturn>(
                 'operation.name': spanName,
                 'code.function': spanName,
                 'operation.duration': duration,
-                'operation.success': success,
+                ...outcomeAttributes(explicitStatus, success),
               });
               if (!success) span.setAttribute('error', true);
               if (failure && !success) setErrorType(span, failure.type);
