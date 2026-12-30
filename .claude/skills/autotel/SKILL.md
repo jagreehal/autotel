@@ -347,8 +347,8 @@ init({
 });
 ```
 
-- `default`: Emails, phones, SSNs, credit cards (last 4), sensitive keys
-- `strict`: Plus JWTs, Bearer tokens, IBANs, API keys
+- `default`: Emails, phones, SSNs, credit cards (last 4), Bearer tokens, JWTs, sensitive keys
+- `strict`: Plus IBANs, API keys in values
 - `pci-dss`: Focused on payment card data
 
 Custom:

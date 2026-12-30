@@ -194,6 +194,13 @@ export const GEN_AI = {
  */
 export const CONTENT_ORIGINAL_SIZE_SUFFIX = '.original_size';
 
+/**
+ * Suffix on a content attribute naming the byte cap you set for it with
+ * `maxContentBytes` (autotel extension), where 0 or less is no cap. autotel's
+ * redactor keeps the content within it.
+ */
+export const CONTENT_MAX_SIZE_SUFFIX = '.max_size';
+
 /** Union of every canonical `gen_ai.*` attribute key. */
 export type GenAiAttributeKey = (typeof GEN_AI)[keyof typeof GEN_AI];
 

@@ -104,7 +104,7 @@ Built-in masking scrubs sensitive data from span attributes and log records **be
 | `bearer`     | `Bearer sk_live_abc…` | `Bearer ***`                   |
 | `iban`       | `FR76 3000 6000 …189` | `FR76****189`                  |
 
-Three presets ship out of the box: `'default'` (all built-in masks plus sensitive keys like `password` / `token` / `authorization`), `'strict'` (adds `bearer` / `jwt` key patterns and API keys in values), `'pci-dss'` (cards only, plus `card` / `cvv` / `pan` / `expir` keys).
+Three presets ship out of the box: `'default'` (every built-in mask but `ipv4` and `iban`, plus SSNs and sensitive keys like `password` / `token` / `authorization`), `'strict'` (adds `iban`, `bearer` / `jwt` key patterns and API keys in values), `'pci-dss'` (cards only, plus `card` / `cvv` / `pan` / `expir` keys).
 
 ```typescript
 init({

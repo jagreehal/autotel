@@ -34,6 +34,7 @@ import type {
 import type { Context, AttributeValue, Attributes } from '@opentelemetry/api';
 import {
   asBoolean,
+  asNumber,
   asRecord,
   asString,
   isFunction,
@@ -43,6 +44,9 @@ import {
   isMongoQueryText,
   scrubMongoQueryLiterals,
 } from './mongo-query-literals';
+import { createPayloadRedactor } from './payload-redaction';
+import { privateKeyLines } from './private-key-lines';
+import { createSecretKeyTest, PAYLOAD_KEY } from './secret-keys';
 import {
   passesLuhn,
   redactSecretPairs,
@@ -144,6 +148,15 @@ export interface AttributeRedactingProcessorOptions {
 }
 
 /**
+ * A JWT. Joined to a word (`session_eyJ…`), its claims must start with `eyJ`
+ * too. The header stops where another match could start, so no start position
+ * rescans it. Any further parts are taken, since what comes first may be a word
+ * that looks like a header.
+ */
+const JWT =
+  /(?:\beyJ(?:(?!-eyJ)[\w-])*\.[\w-]*|eyJ(?:(?!eyJ)[\w-])*\.eyJ[\w-]*)\.[\w-]*(?:\.[\w-]+)*/g;
+
+/**
  * Built-in patterns for detecting sensitive data
  */
 export const REDACTOR_PATTERNS = {
@@ -156,7 +169,7 @@ export const REDACTOR_PATTERNS = {
   // A value in brackets or escaped quotes is left to redactSecretPairs, which finds its end.
   apiKeyInValue:
     /(?:api[_-]?key|api_secret)[=:]\s*(?:"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|(?![[{\\])[^\s"'&]+)/gi,
-  jwt: /eyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*/g,
+  jwt: JWT,
 
   // Key patterns (match attribute names - redacts entire value)
   // Any key ending in a credential word: `newPassword`, `client_secret`,
@@ -169,13 +182,19 @@ export const REDACTOR_PATTERNS = {
     /^(iban|bic(_?swift)?|swift(_?(code|bic))?|sort_?code|routing_?number|(bank_?)?acc(oun)?t_?(number|no)|date_?of_?birth|birth_?date|dob)$/i,
 } as const;
 
-const MASK_FIRST = new Set<string>([
+/** Masked first, in this order: another pattern may match only part of one. */
+const MASK_FIRST = [
   'privateKey',
   'urlPassword',
-  'apiKeys',
   'bearer',
+  'jwt',
+  'apiKeys',
   'iban',
-]);
+];
+const maskRank = ({ name }: ValuePatternConfig): number => {
+  const rank = MASK_FIRST.indexOf(name);
+  return rank === -1 ? MASK_FIRST.length : rank;
+};
 
 /** Vendor token prefixes `apiKeys` recognises, longest first so `sk-ant-` wins over `sk-`. */
 const API_KEY_PREFIX =
@@ -245,14 +264,14 @@ export const builtinPatterns = {
   },
   /** JWT tokens → eyJ***.*** */
   jwt: {
-    // The header stops at the next `-eyJ`, where another match could start,
-    // so no start position rescans it.
-    pattern: /\beyJ(?:(?!-eyJ)[\w-])*\.[\w-]*\.[\w-]*\b/g,
+    pattern: JWT,
     mask: () => 'eyJ***.***',
   },
   /** Bearer tokens → Bearer *** */
   bearer: {
-    pattern: /\bBearer\s+[\w\-.~+/]{8,}=*/gi,
+    // A short one has letters and digits, so `Bearer token` stays readable.
+    pattern:
+      /\bBearer\s+(?:[\w\-.~+/]{8,}|(?=[\w\-.~+/]*\d)(?=[\w\-.~+/]*[a-z])[\w\-.~+/]+)=*/gi,
     mask: () => 'Bearer ***',
   },
   /**
@@ -318,6 +337,15 @@ function toRegExpArray(value: unknown): RegExp[] | undefined {
   return out.length > 0 ? out : [];
 }
 
+/** By its pattern: an app may give a rule of its own a built-in name. */
+function isBuiltin({ pattern }: ValuePatternConfig): boolean {
+  return [
+    ...Object.values(builtinPatterns).map((builtin) => builtin.pattern),
+    REDACTOR_PATTERNS.ssn,
+    REDACTOR_PATTERNS.apiKeyInValue,
+  ].some(({ source }) => source === pattern.source);
+}
+
 function builtinToValuePattern(name: BuiltinPatternName): ValuePatternConfig {
   const b = builtinPatterns[name];
   return { name, pattern: cloneRegex(b.pattern), mask: b.mask };
@@ -330,6 +358,8 @@ const DEFAULT_VALUE_PATTERNS: ValuePatternConfig[] = [
   builtinToValuePattern('apiKeys'),
   builtinToValuePattern('privateKey'),
   builtinToValuePattern('urlPassword'),
+  builtinToValuePattern('bearer'),
+  builtinToValuePattern('jwt'),
   builtinToValuePattern('email'),
   builtinToValuePattern('phone'),
   { name: 'ssn', pattern: REDACTOR_PATTERNS.ssn },
@@ -343,7 +373,7 @@ export const REDACTOR_PRESETS = {
   /**
    * Default preset - covers common PII patterns with smart masking
    * Detects: emails (a***@***.com), phone numbers, SSNs, credit cards (****1111),
-   * vendor tokens (ghp_***, sk-ant-***, AKIA***), PEM private keys, URL passwords
+   * Bearer tokens, JWTs, vendor tokens (ghp_***, sk-ant-***, AKIA***), PEM private keys, URL passwords
    * Redacts keys ending in password, secret, token, apiKey, credential(s) or
    * authorization (newPassword, client_secret, accessToken), `auth`, plus
    * bank details (iban, bic, account number, sort code) and date of birth
@@ -362,8 +392,7 @@ export const REDACTOR_PRESETS = {
 
   /**
    * Strict preset - more aggressive redaction for high-security environments
-   * Includes everything in default plus: Bearer tokens, JWTs, IBAN, API keys in
-   * values
+   * Includes everything in default plus: IBANs, API keys in values
    */
   strict: {
     keyPatterns: [
@@ -374,8 +403,6 @@ export const REDACTOR_PRESETS = {
     ],
     valuePatterns: [
       ...DEFAULT_VALUE_PATTERNS,
-      builtinToValuePattern('jwt'),
-      builtinToValuePattern('bearer'),
       builtinToValuePattern('iban'),
       { name: 'apiKeyInValue', pattern: REDACTOR_PATTERNS.apiKeyInValue },
     ],
@@ -537,22 +564,6 @@ function resolveConfig(
 }
 
 /**
- * A key pattern matches the full attribute key or its last dot segment, so an
- * anchored name pattern (`^password$`) also catches `user.password` and
- * `http.request.header.authorization`. Only the last segment: `auth.method`
- * names metadata about auth, not a credential.
- */
-function keyIsSensitive(key: string, keyPatterns: RegExp[]): boolean {
-  const lastSegment = key.slice(key.lastIndexOf('.') + 1);
-  return keyPatterns.some((pattern) => {
-    pattern.lastIndex = 0;
-    if (pattern.test(key)) return true;
-    pattern.lastIndex = 0;
-    return lastSegment !== key && pattern.test(lastSegment);
-  });
-}
-
-/**
  * Create a redactor function from config
  */
 function createRedactorFromConfig(
@@ -563,27 +574,19 @@ function createRedactorFromConfig(
     return config.redactor;
   }
 
-  const keyPatterns = config.keyPatterns ?? [];
   const valuePatterns = config.valuePatterns ?? [];
-  const paths = config.paths ?? [];
-  const pathSet = new Set(paths);
+  const isSecretKey = createSecretKeyTest(config);
   const customPatterns = config.patterns ?? [];
   const defaultReplacement = config.replacement ?? '[REDACTED]';
 
-  // Build masker list from valuePatterns that have mask functions. Bearer and
-  // IBAN mask first, whole, before the card and JWT patterns see parts of
-  // them. The sort is stable, so the rest keep their order.
+  // Build masker list from valuePatterns that have mask functions. The sort is
+  // stable, so those without a rank keep their order.
   const maskers: [RegExp, MaskFn][] = valuePatterns
     .filter((vp) => vp.mask)
-    .toSorted(
-      (a, b) => Number(MASK_FIRST.has(b.name)) - Number(MASK_FIRST.has(a.name)),
-    )
+    .toSorted((a, b) => maskRank(a) - maskRank(b))
     .map((vp) => [cloneRegex(vp.pattern), vp.mask!]);
 
-  const isSecretName = (name: string): boolean =>
-    keyIsSensitive(name, keyPatterns) || pathSet.has(name);
-
-  const redactText = (key: string, text: string): string => {
+  const redactValues = (key: string, text: string): string => {
     const masked = redactStringValue(
       text,
       valuePatterns,
@@ -592,13 +595,34 @@ function createRedactorFromConfig(
       defaultReplacement,
     );
     // After the patterns, so each of them sees a whole credential.
-    const replaced =
-      config.urlQueryValues && URL_KEYS.has(key)
-        ? masked
-        : redactSecretParams(masked, isSecretName, defaultReplacement);
+    return config.urlQueryValues && URL_KEYS.has(key)
+      ? masked
+      : redactSecretParams(masked, isSecretKey, defaultReplacement);
+  };
+  const redactProse = (text: string, key = ''): string =>
+    redactSecretPairs(redactValues(key, text), isSecretKey, defaultReplacement);
+
+  const hidesPrivateKeys = valuePatterns.some(
+    ({ pattern }) =>
+      pattern.source === builtinPatterns.privateKey.pattern.source,
+  );
+  const redactPayload = createPayloadRedactor({
+    isSecret: isSecretKey,
+    redactValue: (text) => redactValues('', text),
+    redactProse,
+    appPatterns: [
+      ...valuePatterns.filter((rule) => !isBuiltin(rule)),
+      ...customPatterns.map((pattern) => ({ name: 'custom', pattern })),
+    ],
+    hidesPrivateKeys,
+    replacement: defaultReplacement,
+  });
+
+  const redactText = (key: string, text: string, maxBytes?: number): string => {
+    if (PAYLOAD_KEY.test(key)) return redactPayload(key, text, maxBytes);
     return FREE_TEXT_KEY.test(key)
-      ? redactSecretPairs(replaced, isSecretName, defaultReplacement)
-      : replaced;
+      ? redactProse(text, key)
+      : redactValues(key, text);
   };
 
   return (
@@ -625,19 +649,36 @@ function createRedactorFromConfig(
     const isStringArray =
       Array.isArray(value) &&
       value.every((item) => asString(item) !== undefined);
-    if ((text !== undefined || isStringArray) && isSecretName(key)) {
+    if ((text !== undefined || isStringArray) && isSecretKey(key)) {
       return Array.isArray(value)
         ? value.map(() => defaultReplacement)
         : defaultReplacement;
     }
 
-    if (text !== undefined) return redactText(key, text);
+    // Inside a captured payload a number under a secret name is one too, as it
+    // is when the payload is JSON.
+    if (PAYLOAD_KEY.test(key) && isSecretKey(key)) {
+      if (asNumber(value) !== undefined) return defaultReplacement;
+      if (Array.isArray(value)) return value.map(() => defaultReplacement);
+    }
+
+    if (text !== undefined) {
+      // autotel-genai records the cap an app sets for its content.
+      return redactText(key, text, asNumber(attributes?.[`${key}.max_size`]));
+    }
     if (!Array.isArray(value)) return value;
+    const array = { end: Infinity };
+    const strings = value.flatMap((item, at) => {
+      const itemText = asString(item);
+      return itemText === undefined ? [] : [{ at, text: itemText, array }];
+    });
+    const keyLines = hidesPrivateKeys ? privateKeyLines(strings) : new Set();
     // SAFETY: redacting each element of an attribute array yields an array of
     // the same kind; redactText returns a string for a string.
-    return value.map((item) => {
+    return value.map((item, at) => {
       const itemText = asString(item);
-      return itemText === undefined ? item : redactText(key, itemText);
+      if (itemText === undefined) return item;
+      return keyLines.has(at) ? defaultReplacement : redactText(key, itemText);
     }) as AttributeValue;
   };
 }
@@ -826,10 +867,8 @@ export function createSensitiveKeyTest(
   config: AttributeRedactorConfig | AttributeRedactorPreset,
 ): (key: string) => boolean {
   const resolved = resolveConfig(config);
-  const keyPatterns = resolved.keyPatterns ?? [];
-  const paths = new Set(resolved.paths);
-  return (key) =>
-    key !== '' && (keyIsSensitive(key, keyPatterns) || paths.has(key));
+  const isSecretKey = createSecretKeyTest(resolved);
+  return (key) => key !== '' && isSecretKey(key);
 }
 
 /**

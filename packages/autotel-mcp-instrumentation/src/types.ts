@@ -60,7 +60,8 @@ export interface McpInstrumentationConfig {
   /**
    * Transform captured arguments and results before they are recorded
    * (`captureToolArgs`, `captureToolResults`). Return what to record; throwing
-   * records nothing. Nothing is scrubbed for you.
+   * records nothing. autotel's `attributeRedactor` runs on spans after this; it
+   * knows secret names and common patterns, not names or addresses.
    */
   // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- Public redactor hook: receives a captured client payload of whatever shape the caller sent and returns whatever the application chooses to record.
   redactPayload?: (value: unknown, info: PayloadInfo) => unknown;

@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { REDACTOR_PATTERNS } from './attribute-redacting-processor';
 import { resolveAttributeRedactor } from './init';
 
 const ORIGINAL = process.env.AUTOTEL_REDACT_PII;
@@ -23,13 +24,15 @@ describe('resolveAttributeRedactor', () => {
     expect(resolveAttributeRedactor(undefined, 'PRODUCTION')).toBe('default');
   });
 
-  it('masks only URL query values in non-production environments', () => {
+  it('masks URL query values and credential keys, with built-in patterns on, outside production', () => {
     delete process.env.AUTOTEL_REDACT_PII;
     expect(resolveAttributeRedactor(undefined, 'development')).toEqual({
       urlQueryValues: true,
+      keyPatterns: [REDACTOR_PATTERNS.sensitiveKey],
     });
     expect(resolveAttributeRedactor(undefined, 'staging')).toEqual({
       urlQueryValues: true,
+      keyPatterns: [REDACTOR_PATTERNS.sensitiveKey],
     });
   });
 

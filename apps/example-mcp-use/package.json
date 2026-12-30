@@ -1,0 +1,32 @@
+{
+  "name": "@jagreehal/example-mcp-use",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "mcp-use MCP App traced with autotel-mcp-use",
+  "scripts": {
+    "dev": "MCP_USE_ANONYMIZED_TELEMETRY=false mcp-use dev",
+    "build": "MCP_USE_ANONYMIZED_TELEMETRY=false mcp-use build",
+    "start": "MCP_USE_ANONYMIZED_TELEMETRY=false mcp-use start",
+    "call": "tsx scripts/call.ts",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "autotel": "workspace:*",
+    "autotel-mcp-use": "workspace:*",
+    "mcp-use": "^2.15.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^26.6.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autotel-mcp-instrumentation": "workspace:*",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.4"
+  }
+}

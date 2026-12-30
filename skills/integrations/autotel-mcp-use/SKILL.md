@@ -52,3 +52,8 @@ through `captureToolArgs`, `captureToolResults` and `captureErrorMessages`,
 because payloads can carry PII. `trackCalls: true` sends one product-analytics
 event per request. `captureIntent` and `reportMissingTools` change the tools
 agents see. See `autotel-mcp-instrumentation`.
+
+## Example
+
+`apps/example-mcp-use`: an mcp-use app with a React view, a tool that throws,
+and `pnpm call`, a traced client script.

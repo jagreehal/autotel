@@ -25,6 +25,7 @@ import type { TraceContext } from 'autotel';
 import { evidenceAttribute } from 'autotel/evidence';
 import { redactBinaryContent, serializeWithinBudget } from './redaction.js';
 import {
+  CONTENT_MAX_SIZE_SUFFIX,
   CONTENT_ORIGINAL_SIZE_SUFFIX,
   GEN_AI,
   GEN_AI_EVENT,
@@ -181,6 +182,8 @@ export function setGenAiContent(
   ): void => {
     const result = serializeContent(value, settings);
     attrs[key] = result.text;
+    if (settings?.maxContentBytes !== undefined)
+      attrs[key + CONTENT_MAX_SIZE_SUFFIX] = settings.maxContentBytes;
     if (result.truncated) {
       attrs[key + CONTENT_ORIGINAL_SIZE_SUFFIX] = result.originalBytes;
       lost[side] = 'truncated';

@@ -8,9 +8,10 @@
  * standing up an SDK.
  */
 
-import type {
-  AttributeRedactorConfig,
-  AttributeRedactorPreset,
+import {
+  REDACTOR_PATTERNS,
+  type AttributeRedactorConfig,
+  type AttributeRedactorPreset,
 } from './attribute-redacting-processor';
 import { requireModule } from './node-require';
 import { asString } from './values';
@@ -24,10 +25,11 @@ import type { AutotelConfig } from './autotel-config';
 /**
  * Resolve the effective attribute redactor. Explicit config wins (`false`
  * disables). Otherwise the `AUTOTEL_REDACT_PII` env var controls it, and as a
- * final default PII redaction is auto-enabled in production (any case, so
- * `Production` and `PRODUCTION` count). Every other environment still masks
- * URL query values: staging exports to real backends too, and a query string
- * carries tokens and emails that no value pattern recognises.
+ * final default the `'default'` preset applies in production (any case, so
+ * `Production` and `PRODUCTION` count). Every other environment masks URL query
+ * values, credential keys (`password`, `token`) and, as `builtins` is on unless
+ * set to `false`, the built-in value patterns: staging exports to real backends
+ * too. A preset adds SSNs, bank details and dates of birth.
  */
 export function resolveAttributeRedactor(
   explicit:
@@ -52,7 +54,10 @@ export function resolveAttributeRedactor(
 
   return environment.trim().toLowerCase() === 'production'
     ? 'default'
-    : { urlQueryValues: true };
+    : {
+        urlQueryValues: true,
+        keyPatterns: [REDACTOR_PATTERNS.sensitiveKey],
+      };
 }
 
 /**

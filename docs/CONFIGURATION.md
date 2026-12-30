@@ -176,7 +176,7 @@ See `packages/autotel/.env.example` for a complete template.
 
 ## PII Redaction
 
-Redaction is auto-enabled in production. When you leave `attributeRedactor` unset and the resolved environment is `production` (`config.environment` or `NODE_ENV`), autotel applies the `'default'` preset so span attributes, span events, links and log records never carry raw PII to your backend. In every other environment only URL query values are masked (`url.full`, `url.query`, `http.url`, `http.target` keep parameter names, lose values), since staging exports to real backends too and a query string carries tokens no pattern recognises. Everything else shows real values for local debugging. `attributeRedactor: false` or `AUTOTEL_REDACT_PII=off` exports queries as sent.
+Redaction is auto-enabled in production. When you leave `attributeRedactor` unset and the resolved environment is `production` (`config.environment` or `NODE_ENV`), autotel applies the `'default'` preset so span attributes, span events, links and log records never carry raw PII to your backend. Every other environment masks URL query values (`url.full`, `url.query`, `http.url`, `http.target` keep parameter names, lose values) and the built-in value patterns: emails, phone numbers, cards, IPv4 addresses, IBANs, JWTs, Bearer tokens, vendor API keys, private keys and URL passwords. It also redacts credential keys such as `user.password` and `accessToken`. SSNs, bank details and dates of birth show real values until you set a preset. The `'default'` preset leaves IPv4 addresses and IBANs in text readable; `'strict'` also masks IBANs. `attributeRedactor: false` or `AUTOTEL_REDACT_PII=off` exports queries as sent.
 
 Set a stronger preset, or control the default, three ways:
 

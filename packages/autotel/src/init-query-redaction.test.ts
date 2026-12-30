@@ -5,11 +5,10 @@ import { flush, shutdown } from './shutdown';
 import { trace } from './functional';
 
 /**
- * Outside production, init() masks URL query values and nothing else: a query
- * string carries tokens and emails that no value pattern recognises, and
- * staging exports to real backends too.
+ * Outside production, init() masks URL query values, credential keys and what
+ * the built-in value patterns match, since staging exports to real backends too.
  */
-describe('URL query values outside production', () => {
+describe('default redaction outside production', () => {
   const exporter = createMemoryExporter();
   init({
     service: 'query-redaction-test',
@@ -33,5 +32,22 @@ describe('URL query values outside production', () => {
       'https://shop.example/search?q=REDACTED&token=REDACTED',
     );
     expect(span?.attributes['user.email']).toBe('a@b.c');
+  });
+
+  it('masks built-in value patterns and credential keys', async () => {
+    await trace.run('POST /signup', async (ctx) => {
+      ctx.setAttributes({
+        note: 'ada@example.com 4111 1111 1111 1111',
+        'user.password': 'hunter2',
+        'gen_ai.tool.call.arguments': '{"password":"hunter2","id":"BA117"}',
+      });
+    });
+    await flush();
+    const span = exporter.findSpan('POST /signup');
+    expect(span?.attributes.note).toBe('a***@***.com ****1111');
+    expect(span?.attributes['user.password']).toBe('[REDACTED]');
+    expect(span?.attributes['gen_ai.tool.call.arguments']).toBe(
+      '{"password":"[REDACTED]","id":"BA117"}',
+    );
   });
 });
