@@ -298,8 +298,8 @@ init({
 
 **Presets:**
 
-- `default`: Emails, phone numbers, SSNs, credit cards (last 4), sensitive keys (password, token, etc.)
-- `strict`: All of default plus JWTs, Bearer tokens, IBANs, API keys in values
+- `default`: Emails, phone numbers, SSNs, credit cards (last 4), Bearer tokens, JWTs, sensitive keys (password, token, etc.)
+- `strict`: All of default plus IBANs, API keys in values
 - `pci-dss`: Focused on payment card data
 
 **Custom configuration:**
@@ -327,7 +327,10 @@ segment too. A string array under a matching key has each element replaced.
 
 Key patterns also apply where text writes the name out: `password=hunter2` or
 `{"apiKey":"…"}` in an error message, stack, span status message or log body,
-and `?access_token=…` in any string. Card numbers are masked only when they pass
+and `?access_token=…` in any string. They reach, at any depth, inside captured
+tool arguments and results (`gen_ai.tool.call.arguments`,
+`gen_ai.tool.call.result`) and chat messages (`gen_ai.input.messages`,
+`gen_ai.output.messages`). Card numbers are masked only when they pass
 the Luhn checksum, so order numbers stay readable.
 
 Log records follow the same rules: key rules, paths, built-in patterns and a

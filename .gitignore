@@ -65,3 +65,6 @@ temp/
 # Skybridge build output (apps/example-skybridge)
 .skybridge/
 .vercel/
+
+# mcp-use build output (apps/example-mcp-use)
+.mcp-use/

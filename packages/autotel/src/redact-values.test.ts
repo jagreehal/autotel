@@ -43,26 +43,33 @@ describe('createStringRedactor', () => {
     });
   });
 
-  describe('strict preset', () => {
-    let redact: StringRedactor;
+  describe.each(['default', 'strict'] as const)(
+    '%s preset tokens',
+    (preset) => {
+      let redact: StringRedactor;
 
-    beforeEach(() => {
-      redact = createStringRedactor('strict');
-    });
+      beforeEach(() => {
+        redact = createStringRedactor(preset);
+      });
 
-    it('smart-masks JWTs', () => {
-      const jwt =
-        'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123_-def';
-      expect(redact(`Token: ${jwt}`)).toBe('Token: eyJ***.***');
-    });
+      it('leaves prose about tokens readable', () => {
+        expect(redact('Bearer token expired')).toBe('Bearer token expired');
+      });
 
-    it('smart-masks bearer tokens', () => {
-      expect(redact('sent Bearer abc123.xyz')).toBe('sent Bearer ***');
-      expect(redact('Authorization: Bearer abc123.xyz')).toBe(
-        'Authorization: [REDACTED]',
-      );
-    });
-  });
+      it('smart-masks JWTs', () => {
+        const jwt =
+          'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123_-def';
+        expect(redact(`Token: ${jwt}`)).toBe('Token: eyJ***.***');
+      });
+
+      it('smart-masks bearer tokens', () => {
+        expect(redact('sent Bearer abc123.xyz')).toBe('sent Bearer ***');
+        expect(redact('Authorization: Bearer abc123.xyz')).toBe(
+          'Authorization: [REDACTED]',
+        );
+      });
+    },
+  );
 
   describe('custom config', () => {
     it('accepts custom config with custom patterns', () => {

@@ -40,10 +40,17 @@ const REDACTOR_PATTERNS = {
   // No lookbehind: Safari before 16.4 cannot parse one.
   creditCard: /\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}(?!\w|-\w)/g,
   bearerToken: /Bearer\s+[A-Za-z0-9._~+/=-]+/gi,
+  // A short one has letters and digits, so `Bearer token expired` stays readable.
+  likelyBearerToken:
+    /\bBearer\s+(?:[A-Za-z0-9._~+/=-]{8,}|(?=[A-Za-z0-9._~+/=-]*\d)(?=[A-Za-z0-9._~+/=-]*[a-z])[A-Za-z0-9._~+/=-]+)/gi,
   // A value in brackets or escaped quotes is left to redactSecretPairs, which finds its end.
   apiKeyInValue:
     /(?:api[_-]?key|api_secret)[=:]\s*(?:"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|(?![[{\\])[^\s"'&]+)/gi,
-  jwt: /eyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*/g,
+  // Inside a word (`keyJson.a.b`) the claims must start with `eyJ` too. Any
+  // further parts are taken, since what comes first may be a word that looks
+  // like a header. A header alone also matches, so a long run of them is not
+  // rescanned from each `eyJ`; `hasTokenBody` leaves it as it is.
+  jwt: /\beyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){2}(?:\.[A-Za-z0-9_-]+)*|eyJ[A-Za-z0-9_-]*(?:\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)?/g,
   sensitiveKey:
     /(?:password|passwd|pwd|secret|token|api[_-]?key|credentials?|private[_-]?key|authorization)$|^auth$/i,
 } as const;
@@ -54,7 +61,16 @@ const CREDIT_CARD: ValuePatternConfig = {
   matches: passesLuhn,
 };
 
+const hasTokenBody = (match: string): boolean => match.includes('.');
+
 const DEFAULT_VALUE_PATTERNS: ValuePatternConfig[] = [
+  // Tokens first: another pattern may match only part of one.
+  { name: 'bearerToken', pattern: REDACTOR_PATTERNS.likelyBearerToken },
+  {
+    name: 'jwt',
+    pattern: REDACTOR_PATTERNS.jwt,
+    matches: hasTokenBody,
+  },
   { name: 'email', pattern: REDACTOR_PATTERNS.email },
   { name: 'phone', pattern: REDACTOR_PATTERNS.phone },
   { name: 'ssn', pattern: REDACTOR_PATTERNS.ssn },
@@ -72,7 +88,6 @@ const REDACTOR_PRESETS = {
       ...DEFAULT_VALUE_PATTERNS,
       { name: 'bearerToken', pattern: REDACTOR_PATTERNS.bearerToken },
       { name: 'apiKeyInValue', pattern: REDACTOR_PATTERNS.apiKeyInValue },
-      { name: 'jwt', pattern: REDACTOR_PATTERNS.jwt },
     ],
     keyPatterns: [REDACTOR_PATTERNS.sensitiveKey],
     replacement: '[REDACTED]',

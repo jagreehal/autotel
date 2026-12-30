@@ -47,6 +47,54 @@ describe('createStringRedactor', () => {
     expect(performance.now() - start).toBeLessThan(1000);
   });
 
+  it.each(['default', 'strict'] as const)(
+    'replaces a JWT whose header holds another `eyJ` with the %s preset',
+    (preset) => {
+      const redact = createStringRedactor(preset);
+      expect(redact('a eyJabc-eyJdef.eyJpayload.signature b')).toBe(
+        'a [REDACTED] b',
+      );
+      // Empty claims, and claims with a space after the brace.
+      for (const claims of ['e30', 'eyAic3ViIjoiMSJ9']) {
+        expect(redact(`a eyJhbGciOiJIUzI1NiJ9.${claims}.c2ln b`)).toBe(
+          'a [REDACTED] b',
+        );
+      }
+      // After a dotted word that looks like its header.
+      for (const word of ['eyJson.foo', 'x_eyJson.eyJ', 'eyJson'])
+        expect(redact(`${word}.eyJhbGci.eyJzdWIi.c2ln b`)).not.toMatch(
+          /zdWIi|c2ln/,
+        );
+      expect(redact('x_eyJhbGci.eyJzdWIi.c2ln')).toBe('x_[REDACTED]');
+      expect(redact('keyJson.parse.x failed')).toBe('keyJson.parse.x failed');
+      expect(redact('id eyJabc is not a token')).toBe(
+        'id eyJabc is not a token',
+      );
+    },
+  );
+
+  it('redacts a short bearer token by default, but not the words after it', () => {
+    const redact = createStringRedactor('default');
+    expect(redact('sent Bearer aB3x9 ok')).toBe('sent [REDACTED] ok');
+    for (const text of ['Bearer token expired', 'Bearer 401'])
+      expect(redact(text)).toBe(text);
+  });
+
+  it('strict stays fast on many token-like prefixes', () => {
+    const redact = createStringRedactor('strict');
+    const start = performance.now();
+    for (const part of [
+      'eyJ',
+      'eyJ-',
+      'eyJ_',
+      'eyJ.',
+      'Bearer ',
+      'Bearer eyJ-',
+    ])
+      redact(part.repeat(50_000));
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   it('strict replaces a whole API key', () => {
     const redact = createStringRedactor('strict');
     expect(redact('failed api_key=SG.abcdefgh.s1 {"apiKey":["s1"]}')).toBe(
@@ -72,9 +120,28 @@ describe('createStringRedactor', () => {
     expect(redact('hello world')).toBe('hello world');
   });
 
-  it('redacts bearer tokens with strict preset', () => {
-    const redact = createStringRedactor('strict');
-    expect(redact('Auth: Bearer abc123.xyz')).toBe('Auth: [REDACTED]');
+  it.each(['default', 'strict'] as const)(
+    'redacts bearer tokens and JWTs with the %s preset',
+    (preset) => {
+      const redact = createStringRedactor(preset);
+      expect(redact('Auth: Bearer abc123.xyz')).toBe('Auth: [REDACTED]');
+      expect(redact('got eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln')).toBe(
+        'got [REDACTED]',
+      );
+    },
+  );
+
+  it.each(['default', 'strict'] as const)(
+    'redacts a whole token that holds a phone-shaped part with the %s preset',
+    (preset) => {
+      const redact = createStringRedactor(preset);
+      expect(redact('Bearer 555-123-4567-secretSuffix')).toBe('[REDACTED]');
+    },
+  );
+
+  it('default leaves prose about tokens readable', () => {
+    const redact = createStringRedactor('default');
+    expect(redact('Bearer token expired')).toBe('Bearer token expired');
   });
 
   it('pci-dss preset only redacts credit cards', () => {
@@ -83,6 +150,11 @@ describe('createStringRedactor', () => {
     expect(redact('Card: 4111-1111-1111-1111')).toBe('Card: [REDACTED]');
     // Email is NOT redacted in pci-dss
     expect(redact('user@example.com')).toBe('user@example.com');
+  });
+
+  it('still redacts short bearer credentials in the strict preset', () => {
+    const redact = createStringRedactor('strict');
+    expect(redact('sent Bearer aB3x9')).toBe('sent [REDACTED]');
   });
 
   it('accepts custom config with custom patterns', () => {

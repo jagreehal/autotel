@@ -256,6 +256,14 @@ describe('setGenAiContent binary + size limits', () => {
     expect(attrs['autotel.evidence.output']).toBe('truncated');
   });
 
+  it('records a cap you set, and none by default', () => {
+    const size = 'gen_ai.output.messages.max_size';
+    const content = { outputMessages: 'short' };
+    expect(capture(content, { maxContentBytes: 100 })[size]).toBe(100);
+    expect(capture(content, { maxContentBytes: 0 })[size]).toBe(0);
+    expect(capture(content)[size]).toBeUndefined();
+  });
+
   it('records nothing about size when the content fits', () => {
     const attrs = capture({ outputMessages: 'short' });
     expect(attrs['gen_ai.output.messages.original_size']).toBeUndefined();

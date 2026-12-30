@@ -73,6 +73,11 @@ mcpUseTracing({
 tool, so agents see both. Read more in
 [Product analytics per call](../autotel-mcp-instrumentation#product-analytics-per-call).
 
+## Example
+
+[`apps/example-mcp-use`](../../apps/example-mcp-use) is an mcp-use app with a
+React view, a tool that throws, and a traced client script.
+
 ## Notes
 
 - Runs on Node.js.

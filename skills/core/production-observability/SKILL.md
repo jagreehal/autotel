@@ -238,9 +238,11 @@ startup.
 
 ### HIGH: Trusting the default redaction outside production
 
-`attributeRedactor` is automatic only when the environment resolves to
-`production`. A staging deploy with `NODE_ENV=staging` ships raw attributes.
-Set it explicitly.
+The `'default'` preset is automatic only when the environment resolves to
+`production`. A staging deploy with `NODE_ENV=staging` masks URL query
+values, the built-in value patterns (emails, cards, tokens) and credential keys
+(`user.password`), but ships SSNs, bank details and dates of birth. Set
+`attributeRedactor` explicitly.
 
 ### HIGH: A per-signal URL as the endpoint
 

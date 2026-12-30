@@ -1111,13 +1111,15 @@ export interface AutotelConfig {
    * Critical for compliance (GDPR, PCI-DSS, HIPAA) and data security.
    *
    * Auto-enabled in production: when this is left unset and the resolved
-   * environment is `production`, the `'default'` preset is applied. Override
-   * with the `AUTOTEL_REDACT_PII` env var (`off` / `strict` / `pci-dss` / ...)
-   * or pass `false` to disable redaction entirely.
+   * environment is `production`, the `'default'` preset is applied. Any other
+   * environment masks URL query values, credential keys (password, token) and
+   * the built-in value patterns (emails, phones, cards, tokens). Override with
+   * the `AUTOTEL_REDACT_PII` env var (`off` / `strict` / `pci-dss` / ...) or
+   * pass `false` to disable redaction entirely.
    *
    * Can be a preset name, custom configuration, or `false` to disable:
-   * - `'default'`: Emails, phones, SSNs, credit cards, sensitive keys (password, secret, token)
-   * - `'strict'`: Default + Bearer tokens, JWTs, API keys in values
+   * - `'default'`: Emails, phones, SSNs, credit cards, Bearer tokens, JWTs, sensitive keys (password, secret, token)
+   * - `'strict'`: Default + IBANs, API keys in values
    * - `'pci-dss'`: Payment card industry focus (credit cards, CVV, card-related keys)
    *
    * @example Use default preset
