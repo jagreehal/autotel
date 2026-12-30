@@ -1,11 +1,38 @@
 import type { AttributeRedactorConfig } from './attribute-redacting-processor';
 
 /**
- * Captured tool arguments and results, and the chat messages that repeat them:
- * JSON as text, or on a log record nested values under a longer key.
+ * GenAI content: tool arguments, results and definitions, chat messages and
+ * system instructions. JSON as text, or on a log record nested values under a
+ * longer key.
  */
 export const PAYLOAD_KEY =
-  /^gen_ai\.(?:tool\.call\.(?:arguments|result)|(?:input|output)\.messages)(?:\.|$)/;
+  /^gen_ai\.(?:tool\.(?:call\.(?:arguments|result)|definitions)|(?:input|output)\.messages|system_instructions)(?:\.|$)/;
+
+const DEFINITIONS = 'gen_ai.tool.definitions.';
+/** Where a JSON Schema holds a value, unless it is an input of that name. */
+const SCHEMA_VALUE =
+  /(?<!\.properties)\.(?:default|const|enum|examples?)(?=\.|$)/;
+/** The words around an input's name, and the name itself, which may be one. */
+const SCHEMA_WORD =
+  /\.properties(\.[^.]+)|\.(?:items|anyOf|oneOf|allOf)(?:\.\d+)?(?=\.|$)/g;
+
+/**
+ * The key to check for one in a tool definition. Under `properties` a name
+ * describes an input, so `password.type` holds no secret. A value there, such
+ * as `password.default`, reads as that input: `password`.
+ */
+function definitionKey(key: string): string | undefined {
+  const start = key.indexOf('.properties.');
+  if (start === -1) return key;
+  const schema = key.slice(start);
+  const value = SCHEMA_VALUE.exec(schema);
+  if (!value) return undefined;
+  const input = schema
+    .slice(0, value.index)
+    .replaceAll(SCHEMA_WORD, (_, name = '') => name);
+  const rest = schema.slice(value.index + value[0].length);
+  return `${DEFINITIONS.slice(0, -1)}${input}${rest}`;
+}
 
 /**
  * A key pattern matches the full attribute key or its last dot segment, so an
@@ -75,7 +102,7 @@ export function createSecretKeyTest({
     return isOpenEnded && key.lastIndexOf('.', dot - 1) >= start;
   };
 
-  return (key, parents = Infinity) => {
+  const isSecret: SecretKeyTest = (key, parents = Infinity) => {
     if (matches(key, keyPatterns)) return true;
     const payload = PAYLOAD_KEY.exec(key)?.[0].replace(/\.$/, '');
     if (payload === undefined) return false;
@@ -88,5 +115,16 @@ export function createSecretKeyTest({
       if (end <= payload.length) return false;
     }
     return parents > MAX_PARENTS;
+  };
+  // A rule written for the attribute itself applies to its keys as they are.
+  const fullKeyPatterns = keyPatterns.filter(({ source }) =>
+    source.includes('gen_ai'),
+  );
+  return (key, parents) => {
+    if (!key.startsWith(DEFINITIONS)) return isSecret(key, parents);
+    if (matches(key, fullKeyPatterns)) return true;
+    const described = definitionKey(key);
+    if (described === undefined) return false;
+    return isSecret(described, described === key ? parents : undefined);
   };
 }

@@ -338,7 +338,7 @@ setGenAiContent(ctx, content, {
 ```
 
 Set your own `maxContentBytes` and `<attribute>.max_size` records it. autotel
-keeps messages within that cap when it redacts them.
+keeps the content within that cap when it redacts it.
 
 `redactBinaryContent()` and `truncateUtf8()` are exported for payloads that
 never reach a span — an event body, a log line, your own exporter.

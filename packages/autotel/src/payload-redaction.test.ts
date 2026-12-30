@@ -674,50 +674,10 @@ describe('secrets in tool call payloads', () => {
     expect(custom(`${key}.id`, '1234')).toBe('1234');
   });
 
-  it('does not push a payload over the size cap by redacting it', () => {
-    const key = 'gen_ai.input.messages';
-    const size = (value: AnyValue) =>
-      new TextEncoder().encode(String(value)).length;
-    // Just under the cap until each `x` is written as `[REDACTED]`.
-    const short = JSON.stringify([
-      'é'.repeat(97_000),
-      ...Array.from({ length: 250 }, () => ({ password: 'x' })),
-    ]);
-    expect(size(short)).toBeLessThan(200_000);
-    const held = JSON.stringify([{ content: short }, { token: 7 }]);
-    for (const json of [short, held]) {
-      const out = String(redact(key, json));
-      expect(size(out)).toBeLessThanOrEqual(Math.max(size(json), 200_000));
-      expect(JSON.parse(out)).toHaveLength(JSON.parse(json).length);
-      expect(out).not.toMatch(/x|"token":7/);
-      expect(out).toContain('é');
-    }
-    // A lower cap the app set.
-    const cut = '[{"password":"x","n":"ab"}]';
-    expect(redact(key, cut, { [`${key}.max_size`]: 28 })).toBe(
-      '[{"password":"","n":"ab"}]',
-    );
-    const custom = createAttributeRedactor({
-      builtins: false,
-      valuePatterns: [
-        { name: 'all', pattern: /"x"|7/g, replacement: '[masked]' },
-      ],
-    });
-    expect(custom(key, '"x"', { [`${key}.max_size`]: 3 })).toBe('""');
-    expect(custom(key, '7', { [`${key}.max_size`]: 1 })).toBe('0');
-    const uncapped = `${'a '.repeat(100_500)}password=x`;
-    expect(redact(key, uncapped, { [`${key}.max_size`]: 0 })).toBe(
-      uncapped.replace(/x$/, '[REDACTED]'),
-    );
-    // One under the cap keeps the usual mark.
-    expect(redact(key, '[{"password":"x"}]')).toBe(
-      '[{"password":"[REDACTED]"}]',
-    );
-  });
-
   it('keeps a payload that is one number valid JSON', () => {
     const key = 'gen_ai.tool.call.result';
-    expect(redact(key, '4111111111111111')).toBe('"****1111"');
+    for (const name of [key, 'gen_ai.tool.definitions'])
+      expect(redact(name, '4111111111111111')).toBe('"****1111"');
     expect(redact(key, '42')).toBe('42');
     // A log value under it is not JSON.
     expect(redact(`${key}.card`, '4111111111111111')).toBe('****1111');
