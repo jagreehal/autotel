@@ -1,5 +1,13 @@
 # autotel-vitest
 
+## 0.6.4
+
+### Patch Changes
+
+- Updated dependencies [248943f]
+  - autotel@9.16.0
+  - autotel-schema@21.0.4
+
 ## 0.6.3
 
 ### Patch Changes

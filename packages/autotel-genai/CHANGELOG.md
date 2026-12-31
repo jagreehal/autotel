@@ -1,5 +1,21 @@
 # autotel-genai
 
+## 3.1.0
+
+### Minor Changes
+
+- 248943f: Mask credentials in more places by default.
+
+  - `attributeRedactor` reads the JSON in tool calls, tool definitions, chat messages and system instructions: `{"password":"…"}` exports as `{"password":"[REDACTED]"}`. Content stays within your `maxContentBytes`.
+  - The `'default'` preset masks Bearer tokens and JWTs, in Node and in the browser.
+  - Development and staging redact credential keys such as `user.password`. Set `AUTOTEL_REDACT_PII=off` to see the values.
+
+### Patch Changes
+
+- Updated dependencies [248943f]
+  - autotel@9.16.0
+  - autotel-audit@1.4.2
+
 ## 3.0.1
 
 ### Patch Changes
