@@ -1,5 +1,12 @@
 # autotel-subscribers
 
+## 60.0.25
+
+### Patch Changes
+
+- Updated dependencies [248943f]
+  - autotel@9.16.0
+
 ## 60.0.24
 
 ### Patch Changes

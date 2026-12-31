@@ -1,5 +1,12 @@
 # autotel-kafka
 
+## 1.0.24
+
+### Patch Changes
+
+- Updated dependencies [248943f]
+  - autotel@9.16.0
+
 ## 1.0.23
 
 ### Patch Changes
