@@ -33,6 +33,16 @@ function fitsPayload(
   return bytes <= maxBytes || bytes <= utf8.encode(original).length;
 }
 
+/** The start of a redacted text, as long as its cap or the original allows. */
+function cutToFit(
+  redacted: string,
+  original: string,
+  maxBytes: number,
+): string {
+  const room = new Uint8Array(Math.max(maxBytes, utf8.encode(original).length));
+  return redacted.slice(0, utf8.encodeInto(redacted, room).read);
+}
+
 const PAYLOAD_START = /^\s*[[{"]/;
 /** `{"nextToken":null}` and `{"token":true}` hold no secret. */
 const NOT_SECRET = new Set(['null', 'true', 'false', '""']);
@@ -55,7 +65,7 @@ interface ScanRules extends PayloadRules {
   mayGrow: boolean;
 }
 
-/** Redacts the text of an attribute that `PAYLOAD_KEY` matches. */
+/** Redacts the text of an attribute that `PAYLOAD_KEY` matches, within its cap. */
 export type PayloadRedactor = (
   key: string,
   text: string,
@@ -81,10 +91,12 @@ export function createPayloadRedactor(rules: PayloadRules): PayloadRedactor {
     };
     const full = redact(true);
     if (fitsPayload(full, text, maxBytes)) return full;
-    return (
-      [redact(false), hidden].find((one) => fitsPayload(one, text, maxBytes)) ??
-      (maxBytes < 2 ? '0' : '""')
-    );
+    // Text that is not JSON, or was cut, can lose its end and still be read.
+    if (!isJson(text)) return cutToFit(full, text, maxBytes);
+    const compact = redact(false);
+    if (fitsPayload(compact, text, maxBytes)) return compact;
+    if (fitsPayload(hidden, text, maxBytes)) return hidden;
+    return maxBytes < 2 ? '0' : '""';
   };
 }
 

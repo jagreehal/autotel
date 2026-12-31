@@ -234,7 +234,7 @@ serialised attribute — a byte-offset cut lands mid-token and consumers drop th
 whole thing. Both losses are declared: `<key>.original_size` plus
 `autotel.evidence.input` / `.output` as `truncated` or `redacted`. A custom
 `maxContentBytes` is recorded as `<key>.max_size`, and autotel's redactor keeps
-messages within it.
+the content within it.
 
 Both are exported for payloads that never reach a span — an event body, a log
 line, your own exporter:

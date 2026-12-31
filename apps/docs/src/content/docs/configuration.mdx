@@ -329,8 +329,10 @@ Key patterns also apply where text writes the name out: `password=hunter2` or
 `{"apiKey":"…"}` in an error message, stack, span status message or log body,
 and `?access_token=…` in any string. They reach, at any depth, inside captured
 tool arguments and results (`gen_ai.tool.call.arguments`,
-`gen_ai.tool.call.result`) and chat messages (`gen_ai.input.messages`,
-`gen_ai.output.messages`). Card numbers are masked only when they pass
+`gen_ai.tool.call.result`), chat messages (`gen_ai.input.messages`,
+`gen_ai.output.messages`), system instructions and tool definitions. A tool
+definition keeps the input names in its schema and masks a secret input's
+`default`, `const`, `enum` and examples. Card numbers are masked only when they pass
 the Luhn checksum, so order numbers stay readable.
 
 Log records follow the same rules: key rules, paths, built-in patterns and a
